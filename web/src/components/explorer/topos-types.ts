@@ -16,6 +16,11 @@ export interface ToposSource {
   lastAt: number | null
   /** Flat [hour, messages, hour, messages, …], hours since 1970 UTC, ascending. */
   hours: number[]
+  /**
+   * Devices only: where its messages pass before a thread, as Organigram draws it. "web:log" is the built-in Log web
+   * gateway; "app:<grant>" an account the device signs in to. Absent means Log web.
+   */
+  routes?: Array<{ to: string; kind: "web" | "account" }>
 }
 
 export interface ToposOrgan {

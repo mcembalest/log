@@ -1,7 +1,9 @@
 // 4D Timewire history view inside Topos (#topos/timewire).
 // Renders Log's full history as a braided fiber-optic cable on live data from GET /api/explorer/timewire:
 // Main chat is the core fiber, top-level rooms are outer wire bundles, threads are phyllotaxis fibers,
-// AI worker jobs form the gold shield, shell jobs a faint grey braid outside it, and cross-talk arcs bridge active fibers on the cut face.
+// AI worker jobs form the gold braid, shell jobs a faint grey braid outside it, and cross-talk arcs bridge active fibers on the cut face.
+// Devices reach Log through Log web and their accounts, as in Organigram. One filter at a time (room, thread, pair, device or
+// account); the filter bar, the Selected readout, Esc and a click on empty canvas all clear it.
 import {
   useCallback,
   useEffect,
@@ -10,38 +12,48 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react"
-import { ArrowLeftRight, Cpu, Info, Orbit, Pause, Play, RefreshCw, RotateCcw } from "lucide-react"
 import { openArtifact } from "@/components/ArtifactCard"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   drawTimewireCanvas,
+  pickBond,
+  pickFiber,
+  pickSource,
   type BondHitPoint,
   type DayLinkEntry,
   type HitPoint,
   type SourceHitPoint,
 } from "@/components/explorer/timewire-canvas"
+import {
+  TimewireLegend,
+  TimewireMoments,
+  TimewireScrubber,
+  TimewireSliders,
+  TimewireStats,
+  TimewireToolbar,
+  type SlicePreset,
+} from "@/components/explorer/TimewireControls"
 import { useTimewireData } from "@/components/explorer/timewire-data"
 import { TimewireDrilldown } from "@/components/explorer/TimewireDrilldown"
 import {
+  TimewireFilterBar,
+  TimewireHoverPill,
+  TimewireSourceDrilldown,
+  TimewireSourceStrip,
+  type FilterItem,
+} from "@/components/explorer/TimewireSourceDrilldown"
+import {
   buildBondsByDay,
   buildCableGeometry,
-  buildSourceWires,
+  buildSourceTopology,
   computeStrandAnalysis,
   formatIsoDay,
-  formatMomentLabel,
-  groupHueRgb,
-  rawCountAt,
-  sharesOf,
-  SHELL_SHIELD_COLOR_DARK,
-  SHELL_SHIELD_COLOR_LIGHT,
-  SHIELD_COLOR_DARK,
-  SHIELD_COLOR_LIGHT,
   shieldJobsAt,
   shieldJobsSummary,
   type DayBond,
   type PlacedFiber,
-  type SourceWire,
+  type SourceNode,
+  type SourceTopology,
   type TimewireLink,
 } from "@/components/explorer/timewire-model"
 import { useTopos } from "@/components/explorer/topos-data"
@@ -57,14 +69,12 @@ export type SharedTimeFocus = {
   threadId?: number | null
 }
 
-type SlicePreset = "whole" | "14" | "3"
-
 const SIDE_VIEW = { yaw: 48, pitch: 16 }
 /** Straight down the cable from its cut end, where the face reads as the Organigram. */
 const FROM_ABOVE = { yaw: 90, pitch: 0 }
 const CAMERA_MS = 700
 
-const STATUS_TEXT = { active: "connected, nothing sent yet", host: "serves the models", unconnected: "not connected", past: "no longer connected" } as const
+const EMPTY_TOPOLOGY: SourceTopology = { nodes: [], byKey: new Map(), accounts: [], devices: [], deviceLinks: [], hostLinks: [] }
 
 const openThreadOrMain = (id: number, root = MAIN) => {
   if (id === root || id === MAIN) closeAll()
@@ -96,7 +106,7 @@ export function TimewireView({
   const topos = useTopos()
   const order = useVisualIdentity().organigram.order
   const geom = useMemo(() => (data && topos ? buildCableGeometry(data, topos, order) : null), [data, topos, order])
-  const wires = useMemo(() => (data && topos ? buildSourceWires(data, topos) : []), [data, topos])
+  const topo = useMemo(() => (data && topos ? buildSourceTopology(data, topos) : null), [data, topos])
   const moments = useMemo(() => data?.moments ?? [], [data])
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -275,8 +285,9 @@ export function TimewireView({
       geom,
       linksByDay,
       bondsByDay,
-      wires,
-      wire: wires.find((w) => w.source.key === (hoveredWireRef.current ?? wireRef.current)) ?? null,
+      topo: topo ?? EMPTY_TOPOLOGY,
+      // Hovering previews; the chosen device or account comes back the moment the pointer leaves.
+      wire: topo?.byKey.get((hoveredWireRef.current ?? (hoveredRef.current ? null : wireRef.current)) ?? "") ?? null,
       cutT: cutRef.current,
       win: winRef.current,
       yawDeg: yawRef.current,
@@ -294,11 +305,11 @@ export function TimewireView({
     hitPointsRef.current = result.fibers
     bondHitsRef.current = result.bonds
     wireHitsRef.current = result.sources
-  }, [data, geom, linksByDay, bondsByDay, wires])
+  }, [data, geom, linksByDay, bondsByDay, topo])
 
   useEffect(() => {
     drawFrame()
-  }, [drawFrame, themeTick, pinnedFiber, partnerFiber, helixMode, bondsOn, hoverPartnerIds])
+  }, [drawFrame, themeTick, pinnedFiber, partnerFiber, helixMode, bondsOn, hoverPartnerIds, chosenWire, isolatedGroup])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -407,77 +418,101 @@ export function TimewireView({
     turnCamera(on ? FROM_ABOVE : sideView.current)
   }
 
-  const pickWire = (clientX: number, clientY: number): SourceWire | null => {
+  const local = (clientX: number, clientY: number): [number, number] | null => {
     const rect = canvasRef.current?.getBoundingClientRect()
-    if (!rect) return null
-    let best: SourceHitPoint | null = null
-    for (const pt of wireHitsRef.current) {
-      const near = Math.abs(pt.x - (clientX - rect.left)) < pt.radius && Math.abs(pt.y - (clientY - rect.top)) < Math.min(pt.radius, 12)
-      if (near && (!best || pt.z > best.z)) best = pt
-    }
-    return best?.wire ?? null
+    return rect ? [clientX - rect.left, clientY - rect.top] : null
   }
-  const chooseWire = (key: string | null) => {
-    wireRef.current = key
-    setChosenWire(key)
-    if (key) selectStrandForAnalysis(null, null, false)
-    else if (!playRef.current) drawFrame()
+  const pickWire = (clientX: number, clientY: number): SourceNode | null => {
+    const at = local(clientX, clientY)
+    return at ? pickSource(wireHitsRef.current, at[0], at[1]) : null
   }
-
   const pickHit = (clientX: number, clientY: number): PlacedFiber | null => {
-    const canvas = canvasRef.current
-    if (!canvas) return null
-    const rect = canvas.getBoundingClientRect()
-    const mx = clientX - rect.left
-    const my = clientY - rect.top
-    let bestZ = -Infinity
-    let best: PlacedFiber | null = null
-    for (const pt of hitPointsRef.current) {
-      if (pt.z > bestZ && Math.hypot(pt.x - mx, pt.y - my) < pt.radius) {
-        bestZ = pt.z
-        best = pt.fiber
-      }
-    }
-    return best
+    const at = local(clientX, clientY)
+    return at ? pickFiber(hitPointsRef.current, at[0], at[1]) : null
   }
 
   const pickBondHit = (clientX: number, clientY: number): DayBond | null => {
-    const canvas = canvasRef.current
-    if (!canvas) return null
-    const rect = canvas.getBoundingClientRect()
-    const mx = clientX - rect.left
-    const my = clientY - rect.top
-    let bestZ = -Infinity
-    let best: DayBond | null = null
-    for (const pt of bondHitsRef.current) {
-      if (pt.z > bestZ && Math.hypot(pt.x - mx, pt.y - my) < pt.radius) {
-        bestZ = pt.z
-        best = pt.bond
-      }
-    }
-    return best
+    const at = local(clientX, clientY)
+    return at ? pickBond(bondHitsRef.current, at[0], at[1]) : null
   }
 
-  const selectStrandForAnalysis = useCallback(
-    (fiber: PlacedFiber | null, partner: PlacedFiber | null = null, nextHelix = false) => {
-      if (fiber) {
-        wireRef.current = null
-        setChosenWire(null)
-      }
-      pinnedRef.current = fiber
-      partnerRef.current = partner
-      helixRef.current = !!(fiber && partner && nextHelix)
-      setPinnedFiber(fiber)
-      setPartnerFiber(partner)
-      setHelixMode(helixRef.current)
-      onFocusChange?.({
-        threadId: fiber?.thread.id ?? null,
-        dayIso: data?.days[Math.min(maxDay, Math.floor(cutRef.current))] ?? null,
-      })
-      if (!playRef.current) drawFrame()
-    },
-    [data, maxDay, onFocusChange, drawFrame],
-  )
+  // One filter at a time: a room, a thread (or a pair of them), or a device or account. Choosing one drops the others,
+  // so whatever was clicked last is always what the canvas shows.
+  const setGroup = (next: number | null) => {
+    isolatedGroupRef.current = next
+    setIsolatedGroup(next)
+  }
+  const setWire = (key: string | null) => {
+    wireRef.current = key
+    setChosenWire(key)
+  }
+  const setStrand = (fiber: PlacedFiber | null, partner: PlacedFiber | null, nextHelix: boolean) => {
+    pinnedRef.current = fiber
+    partnerRef.current = partner
+    helixRef.current = !!(fiber && partner && nextHelix)
+    setPinnedFiber(fiber)
+    setPartnerFiber(partner)
+    setHelixMode(helixRef.current)
+  }
+
+  const selectStrandForAnalysis = (fiber: PlacedFiber | null, partner: PlacedFiber | null = null, nextHelix = false) => {
+    if (fiber) {
+      setWire(null)
+      setGroup(null)
+    }
+    setStrand(fiber, partner, nextHelix)
+    onFocusChange?.({
+      threadId: fiber?.thread.id ?? null,
+      dayIso: data?.days[Math.min(maxDay, Math.floor(cutRef.current))] ?? null,
+    })
+    if (!playRef.current) drawFrame()
+  }
+
+  const chooseWire = (key: string | null) => {
+    const had = !!pinnedRef.current
+    setWire(key)
+    if (key) {
+      setGroup(null)
+      setStrand(null, null, false)
+      if (had) onFocusChange?.({ threadId: null })
+    }
+    if (!playRef.current) drawFrame()
+  }
+
+  const toggleGroupIsolate = (groupIndex: number) => {
+    const next = isolatedGroupRef.current === groupIndex ? null : groupIndex
+    if (next !== null) {
+      const had = !!pinnedRef.current
+      setWire(null)
+      setStrand(null, null, false)
+      if (had) onFocusChange?.({ threadId: null })
+    }
+    setGroup(next)
+    if (!playRef.current) drawFrame()
+  }
+
+  /** Drops every filter: room, thread, pair, device or account. */
+  const clearSelection = () => {
+    setGroup(null)
+    setWire(null)
+    setStrand(null, null, false)
+    onFocusChange?.({ threadId: null })
+    if (!playRef.current) drawFrame()
+  }
+  const clearRef = useRef(clearSelection)
+  clearRef.current = clearSelection
+  const anyFilter = isolatedGroup !== null || !!pinnedFiber || !!chosenWire
+  useEffect(() => {
+    if (!anyFilter) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return
+      clearRef.current()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [anyFilter])
 
   const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return
@@ -511,7 +546,7 @@ export function TimewireView({
       }
       return
     }
-    const onWire = pickWire(e.clientX, e.clientY)?.source.key ?? null
+    const onWire = pickWire(e.clientX, e.clientY)?.key ?? null
     if (onWire !== hoveredWireRef.current) {
       hoveredWireRef.current = onWire
       setHoveredWire(onWire)
@@ -540,7 +575,7 @@ export function TimewireView({
     dragRef.current = null
     if (!drag.moved) {
       const onWire = pickWire(e.clientX, e.clientY)
-      if (onWire) return chooseWire(wireRef.current === onWire.source.key ? null : onWire.source.key)
+      if (onWire) return chooseWire(wireRef.current === onWire.key ? null : onWire.key)
       const hit = pickHit(e.clientX, e.clientY)
       if (hit) {
         // Click drills down on analysis in place — never transports away to artifacts.
@@ -575,10 +610,8 @@ export function TimewireView({
           return
         }
       }
-      if (wireRef.current) chooseWire(null)
-      if (pinnedRef.current) {
-        selectStrandForAnalysis(null, null, false)
-      }
+      // Empty canvas: back to everything.
+      if (wireRef.current || pinnedRef.current || isolatedGroupRef.current !== null) clearSelection()
     }
   }
 
@@ -631,29 +664,25 @@ export function TimewireView({
     turnCamera(SIDE_VIEW)
   }
 
-  const toggleGroupIsolate = (groupIndex: number) => {
-    const next = isolatedGroupRef.current === groupIndex ? null : groupIndex
-    isolatedGroupRef.current = next
-    setIsolatedGroup(next)
-    if (!playRef.current) drawFrame()
-  }
-
-  const activeFiber = hoveredFiber ?? pinnedFiber
   const activeDay = Math.max(0, Math.min(maxDay, cutDay))
   const dayLabel = data ? formatIsoDay(data.days[activeDay]) : "—"
   const dayUser = data?.daily.user[activeDay] ?? 0
   const dayJobs = data ? shieldJobsAt(data.daily, activeDay) : { agent: 0, shell: 0 }
   const dayThreads = data?.daily.activeThreads[activeDay] ?? 0
   const dayCrossTalk = (linksByDay.get(activeDay) ?? []).reduce((sum, l) => sum + l.count, 0)
-  const activeFiberCount = activeFiber ? rawCountAt(activeFiber.thread, activeDay) : 0
-  const activeFiberGroup = activeFiber && geom ? geom.groups[activeFiber.groupIndex]?.title : undefined
 
-  const shownWire = wires.find((w) => w.source.key === (hoveredWire ?? chosenWire)) ?? null
-  const writers = wires.filter((w) => w.total > 0)
-  const silent = wires.filter((w) => w.total === 0)
-  const dayCounts = writers.map((w) => rawCountAt(w, activeDay))
-  const dayShares = sharesOf(dayCounts)
-  const allShares = sharesOf(writers.map((w) => w.total))
+  const chosenNode = (chosenWire && topo?.byKey.get(chosenWire)) || null
+  const hoverNode = (hoveredWire && topo?.byKey.get(hoveredWire)) || null
+  const pickedGroup = isolatedGroup !== null ? geom?.groups[isolatedGroup] : undefined
+  const filters: FilterItem[] = pickedGroup
+    ? [{ kind: "Room", label: pickedGroup.title }]
+    : pinnedFiber && partnerFiber
+      ? [{ kind: "Comparing", label: `${pinnedFiber.thread.title} ⇄ ${partnerFiber.thread.title}` }]
+      : pinnedFiber
+        ? [{ kind: "Thread", label: pinnedFiber.thread.title }]
+        : chosenNode
+          ? [{ kind: chosenNode.kind === "device" ? "Device" : chosenNode.kind === "web" ? "Gateway" : "Account", label: chosenNode.label }]
+          : []
 
   const isDark =
     typeof document !== "undefined" && document.documentElement.classList.contains("dark")
@@ -664,117 +693,31 @@ export function TimewireView({
 
   return (
     <div className="log-mesh flex min-h-0 flex-1 flex-col overflow-hidden" data-timewire>
-      {/* Top control strip matching Timeweave toolbar height */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1 sm:gap-2 sm:px-5 sm:py-1.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={slice}
-            onValueChange={(v) => {
-              if (!v) return
-              const next = v as SlicePreset
-              setSlice(next)
-              animateSliceTo(next === "whole" ? D : Math.min(D, Number(next)))
-            }}
-            className="[&_button]:h-7 [&_button]:px-2 [&_button]:text-meta sm:[&_button]:px-2.5 sm:[&_button]:text-xs"
-            data-timewire-slice
-          >
-            <ToggleGroupItem value="whole">All time</ToggleGroupItem>
-            <ToggleGroupItem value="14" disabled={D < 4}>
-              2 weeks
-            </ToggleGroupItem>
-            <ToggleGroupItem value="3" disabled={D < 2}>
-              3 days
-            </ToggleGroupItem>
-          </ToggleGroup>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => lookFromAbove(!above)}
-            aria-pressed={above}
-            title="See this day as the Organigram, from above"
-            data-timewire-above
-            className={cn(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-meta font-medium transition-colors sm:px-2.5 sm:text-xs",
-              above
-                ? "border-foreground/40 bg-muted/60 text-foreground"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Orbit className="size-3.5 shrink-0" />
-            <span>From above</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const next = !bondsRef.current
-              bondsRef.current = next
-              setBondsOn(next)
-              if (!playRef.current) drawFrame()
-            }}
-            aria-pressed={bondsOn}
-            title="Show or hide messages between threads"
-            data-timewire-bonds
-            className={cn(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-meta font-medium transition-colors sm:px-2.5 sm:text-xs",
-              bondsOn
-                ? "border-foreground/40 bg-muted/60 text-foreground"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <ArrowLeftRight className="size-3.5 shrink-0" />
-            <span>{bondsOn ? "Messages" : "Messages off"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const next = !shieldRef.current
-              shieldRef.current = next
-              setShieldOn(next)
-              if (!playRef.current) drawFrame()
-            }}
-            aria-pressed={shieldOn}
-            title="Show or hide background worker activity"
-            data-timewire-shield
-            className={cn(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-meta font-medium transition-colors sm:px-2.5 sm:text-xs",
-              shieldOn
-                ? "border-foreground/40 bg-muted/60 text-foreground"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Cpu className={cn("size-3.5 shrink-0", !shieldOn && "opacity-50")} />
-            <span>{shieldOn ? "Workers" : "Workers off"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={resetCamera}
-            title="Reset camera angle and twist"
-            aria-label="Reset camera angle and twist"
-            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <RotateCcw className="size-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setNonce((n) => n + 1)}
-            title="Refresh live history"
-            aria-label="Refresh live history"
-            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-          </button>
-        </div>
-      </div>
+      <TimewireToolbar
+        slice={slice}
+        days={D}
+        onSlice={(next) => {
+          setSlice(next)
+          animateSliceTo(next === "whole" ? D : Math.min(D, Number(next)))
+        }}
+        above={above}
+        onAbove={() => lookFromAbove(!above)}
+        bondsOn={bondsOn}
+        onBonds={() => {
+          bondsRef.current = !bondsRef.current
+          setBondsOn(bondsRef.current)
+          if (!playRef.current) drawFrame()
+        }}
+        workersOn={shieldOn}
+        onWorkers={() => {
+          shieldRef.current = !shieldRef.current
+          setShieldOn(shieldRef.current)
+          if (!playRef.current) drawFrame()
+        }}
+        onReset={resetCamera}
+        onRefresh={() => setNonce((n) => n + 1)}
+        loading={loading}
+      />
 
       {/* Main scrollable body */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5 sm:py-4">
@@ -791,63 +734,12 @@ export function TimewireView({
               <Skeleton className="h-[360px] w-full rounded-lg" />
               <Skeleton className="h-12 w-full" />
             </div>
-          ) : data && geom && data.days.length > 0 ? (
+          ) : data && geom && topo && data.days.length > 0 ? (
             <>
-              {/* Legend + honest missing-data note */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-meta text-muted-foreground sm:gap-x-3.5 sm:gap-y-1 sm:text-xs" data-timewire-legend>
-                  {geom.groups.map((g, idx) => {
-                    const rgb = groupHueRgb(g, isDark)
-                    const color = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`
-                    const active = isolatedGroup === idx
-                    return (
-                      <button
-                        key={`${g.id}-${idx}`}
-                        type="button"
-                        onClick={() => toggleGroupIsolate(idx)}
-                        aria-pressed={active}
-                        className={cn(
-                          "inline-flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:text-foreground",
-                          active && "bg-muted font-medium text-foreground ring-1 ring-foreground/25",
-                          isolatedGroup !== null && !active && "opacity-45",
-                        )}
-                      >
-                        <span className="inline-block size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-                        <span>{g.title}</span>
-                      </button>
-                    )
-                  })}
-                  <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
-                    <span
-                      className="inline-block size-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: isDark ? SHIELD_COLOR_DARK : SHIELD_COLOR_LIGHT }}
-                    />
-                    <span>AI workers</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
-                    {/* Hollow, so it can't be mistaken for the solid grey "Other" room dot. */}
-                    <span
-                      className="inline-block size-2.5 shrink-0 rounded-full border-[1.5px] border-dotted"
-                      style={{ borderColor: isDark ? SHELL_SHIELD_COLOR_DARK : SHELL_SHIELD_COLOR_LIGHT }}
-                    />
-                    <span>Shell tasks</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
-                    <ArrowLeftRight className="size-3 shrink-0 opacity-80" />
-                    <span>Thread messages (double line = both ways)</span>
-                  </span>
-                </div>
+              <TimewireLegend groups={geom.groups} isDark={isDark} isolated={isolatedGroup} onIsolate={toggleGroupIsolate} />
+              <TimewireFilterBar items={filters} onClear={clearSelection} />
 
-                <p className="flex items-start gap-1.5 text-meta leading-snug text-muted-foreground" data-timewire-missing-note>
-                  <Info className="mt-0.5 size-3 shrink-0 opacity-75" />
-                  <span>
-                    Messages between threads go back to Nov 8 and are complete from Dec 25 onward — earlier gaps are
-                    missing sender metadata, not silence.
-                  </span>
-                </p>
-              </div>
-
-              {/* 3D braided cable / DNA double-helix canvas */}
+              {/* 3D braided cable / double-helix canvas */}
               <div className="relative w-full">
                 <canvas
                   ref={canvasRef}
@@ -860,54 +752,11 @@ export function TimewireView({
                   onPointerCancel={onPointerCancel}
                   onPointerLeave={onPointerLeave}
                   className={cn(
-                    "block h-[min(320px,82vw)] w-full select-none touch-pan-y sm:h-[min(460px,52vh)]",
+                    "block h-[min(320px,82vw)] w-full touch-none select-none sm:h-[min(460px,52vh)]",
                     hoveredFiber || hoveredBond || hoveredWire ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
                   )}
                 />
-                {shownWire && !hoveredFiber ? (
-                  <div
-                    className="pointer-events-none absolute top-2 left-2 inline-flex max-w-[min(320px,88%)] items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground"
-                    data-timewire-source-pill
-                  >
-                    <span className="truncate font-medium">{shownWire.source.label}</span>
-                    <span className="shrink-0 font-mono text-meta text-muted-foreground tabular-nums">
-                      {shownWire.total
-                        ? `${rawCountAt(shownWire, activeDay)} on ${dayLabel}, ${shownWire.total.toLocaleString("en-US")} in all`
-                        : STATUS_TEXT[shownWire.source.status]}
-                    </span>
-                  </div>
-                ) : null}
-                {hoveredBond && !hoveredFiber ? (
-                  <div
-                    className="pointer-events-none absolute top-2 right-2 inline-flex max-w-[min(320px,88%)] items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground shadow-xs backdrop-blur-xs"
-                    data-timewire-bond-pill
-                  >
-                    <ArrowLeftRight className="size-3 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">
-                      {geom.fiberById.get(hoveredBond.a)?.thread.title ?? `#${hoveredBond.a}`} ⇄{" "}
-                      {geom.fiberById.get(hoveredBond.b)?.thread.title ?? `#${hoveredBond.b}`}
-                    </span>
-                    <span className="shrink-0 font-mono text-meta text-muted-foreground tabular-nums">
-                      {hoveredBond.total} on {formatIsoDay(data.days[hoveredBond.day])}
-                    </span>
-                  </div>
-                ) : activeFiber ? (
-                  <button
-                    type="button"
-                    onClick={() => selectStrandForAnalysis(activeFiber, partnerFiber, helixMode)}
-                    className="absolute top-2 right-2 inline-flex max-w-[min(300px,88%)] cursor-pointer items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground shadow-xs backdrop-blur-xs hover:bg-muted"
-                    data-timewire-hover-pill
-                    title="Inspect this thread's history"
-                  >
-                    <span className="truncate font-medium">{activeFiber.thread.title}</span>
-                    {activeFiberGroup && (
-                      <span className="shrink-0 text-meta text-muted-foreground">{activeFiberGroup}</span>
-                    )}
-                    <span className="shrink-0 font-mono text-meta text-muted-foreground tabular-nums">
-                      {activeFiberCount} on {dayLabel}
-                    </span>
-                  </button>
-                ) : null}
+                <TimewireHoverPill topo={topo} geom={geom} days={data.days} activeDay={activeDay} node={hoverNode} fiber={hoveredFiber} bond={hoveredBond} />
               </div>
 
               {/* In-place analytical drill-down when a strand or DNA pair is selected */}
@@ -940,225 +789,76 @@ export function TimewireView({
                 />
               )}
 
-              {/* Tufte hairline typographic readout (no boxed stat cards) */}
-              <div
-                className="grid grid-cols-2 gap-x-4 gap-y-2 border-y border-border/70 py-2.5 sm:grid-cols-3 lg:grid-cols-6"
-                data-timewire-stats
-              >
-                <div>
-                  <span className="block text-meta text-muted-foreground">Day</span>
-                  <strong className="block truncate text-lg font-medium tabular-nums">{dayLabel}</strong>
-                </div>
-                <div>
-                  <span className="block text-meta text-muted-foreground">Your messages</span>
-                  <strong className="block truncate text-lg font-medium tabular-nums">{dayUser}</strong>
-                </div>
-                <div>
-                  <span className="block text-meta text-muted-foreground">AI workers</span>
-                  <strong className="block truncate text-lg font-medium tabular-nums">{dayJobs.agent}</strong>
-                </div>
-                <div>
-                  <span className="block text-meta text-muted-foreground">Shell tasks</span>
-                  <strong className="block truncate text-lg font-medium tabular-nums">{dayJobs.shell}</strong>
-                </div>
-                <div>
-                  <span className="block text-meta text-muted-foreground">Active threads</span>
-                  <strong className="block truncate text-lg font-medium tabular-nums">
-                    {dayThreads}
-                    {dayCrossTalk > 0 && (
-                      <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                        {dayCrossTalk} links
-                      </span>
-                    )}
-                  </strong>
-                </div>
-                <div>
-                  <span className="block text-meta text-muted-foreground">Selected</span>
-                  {activeFiber ? (
-                    <button
-                      type="button"
-                      onClick={() => selectStrandForAnalysis(activeFiber, partnerFiber, helixMode)}
-                      className="inline-flex max-w-full cursor-pointer items-center gap-1 text-left text-lg font-medium text-foreground hover:underline"
-                      title="Inspect this thread here"
-                    >
-                      <span className="truncate">{activeFiber.thread.title}</span>
-                    </button>
-                  ) : (
-                    <strong className="block truncate text-sm font-normal leading-7 text-muted-foreground">
-                      Click any thread
-                    </strong>
-                  )}
-                </div>
-              </div>
-
-              {/* Who wrote to Log: each device's and account's share of that day and of the whole history */}
-              {wires.length > 0 && (
-                <div className="text-meta text-muted-foreground" data-timewire-shares>
-                  <p>
-                    Messages into Log by device and account: {dayLabel} (top bar) and the whole history (lower bar)
-                  </p>
-                  <div className="mt-1 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-1.5">
-                    {writers.map((w, i) => (
-                      <button
-                        key={w.source.key}
-                        type="button"
-                        onClick={() => chooseWire(chosenWire === w.source.key ? null : w.source.key)}
-                        aria-pressed={chosenWire === w.source.key}
-                        className="min-w-0 cursor-pointer text-left hover:text-foreground aria-pressed:text-foreground"
-                      >
-                        <span className="flex items-baseline justify-between gap-1.5">
-                          <span className="truncate font-medium text-foreground">{w.source.label}</span>
-                          <span className="shrink-0 font-mono tabular-nums">
-                            {dayCounts[i]} / {w.total.toLocaleString("en-US")}
-                          </span>
-                        </span>
-                        {[dayShares[i], allShares[i]].map((share, k) => (
-                          <span key={k} className="mt-0.5 flex items-center gap-1.5">
-                            <span className="h-[3px] min-w-0 flex-1 bg-muted">
-                              <span
-                                className="block h-full"
-                                style={{
-                                  width: `${share}%`,
-                                  background: w.source.kind === "account" ? "var(--mesh-accent)" : "var(--mesh-scope)",
-                                  opacity: k ? 0.45 : 1,
-                                }}
-                              />
-                            </span>
-                            <span className="w-7 shrink-0 text-right font-mono leading-none tabular-nums">{share}%</span>
-                          </span>
-                        ))}
-                      </button>
-                    ))}
-                  </div>
-                  {silent.length > 0 && (
-                    <p className="mt-1">
-                      No messages: {silent.map((w) => `${w.source.label} (${STATUS_TEXT[w.source.status]})`).join(", ")}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* Play + Cut-at scrubber */}
-              <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
-                <button
-                  type="button"
-                  onClick={togglePlay}
-                  data-timewire-play
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium text-foreground hover:bg-muted"
-                >
-                  {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-                  <span>{playing ? "Pause" : "Play"}</span>
-                </button>
-                <label htmlFor="tw-cut" className="shrink-0">
-                  Date
-                </label>
-                <input
-                  id="tw-cut"
-                  type="range"
-                  min={0}
-                  max={maxDay}
-                  step={1}
-                  value={activeDay}
-                  onChange={(e) => jumpToDay(Number(e.target.value))}
-                  className="h-6 min-w-0 flex-1 accent-foreground"
-                  data-timewire-scrub
+              {chosenNode && (
+                <TimewireSourceDrilldown
+                  node={chosenNode}
+                  topo={topo}
+                  geom={geom}
+                  days={data.days}
+                  activeDay={activeDay}
+                  isDark={isDark}
+                  onSelectNode={(key) => chooseWire(key)}
+                  onJumpDay={jumpToDay}
+                  onSelectThread={(id) => {
+                    const f = geom.fiberById.get(id)
+                    if (f) selectStrandForAnalysis(f, null, false)
+                  }}
+                  onOpenThread={(id) => openThreadOrMain(id, data.root)}
+                  onClose={() => chooseWire(null)}
                 />
-                <span className="w-14 shrink-0 text-right font-mono text-meta tabular-nums">{dayLabel}</span>
-              </div>
-
-              {/* Live-morphing geometry & camera sliders (Twist, Turn, Tilt) */}
-              <div className="grid grid-cols-1 gap-2.5 text-xs text-muted-foreground sm:grid-cols-3">
-                <label className="flex items-center gap-2">
-                  <span className="w-10 shrink-0">Twist</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={layPct}
-                    onChange={(e) => {
-                      const v = Number(e.target.value)
-                      layRef.current = v / 100
-                      setLayPct(v)
-                      if (!playRef.current) drawFrame()
-                    }}
-                    className="h-6 min-w-0 flex-1 accent-foreground"
-                    data-timewire-twist
-                  />
-                  <span className="w-8 shrink-0 text-right font-mono text-meta tabular-nums">{layPct}%</span>
-                </label>
-
-                <label className="flex items-center gap-2">
-                  <span className="w-10 shrink-0">Turn</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={360}
-                    step={1}
-                    value={yawDeg}
-                    onChange={(e) => {
-                      const v = Number(e.target.value)
-                      stopCamera()
-                      setAbove(false)
-                      yawRef.current = v
-                      setYawDeg(v)
-                      if (!playRef.current) drawFrame()
-                    }}
-                    className="h-6 min-w-0 flex-1 accent-foreground"
-                    data-timewire-turn
-                  />
-                  <span className="w-8 shrink-0 text-right font-mono text-meta tabular-nums">{yawDeg}°</span>
-                </label>
-
-                <label className="flex items-center gap-2">
-                  <span className="w-10 shrink-0">Tilt</span>
-                  <input
-                    type="range"
-                    min={-70}
-                    max={70}
-                    step={1}
-                    value={pitchDeg}
-                    onChange={(e) => {
-                      const v = Number(e.target.value)
-                      stopCamera()
-                      setAbove(false)
-                      pitchRef.current = v
-                      setPitchDeg(v)
-                      if (!playRef.current) drawFrame()
-                    }}
-                    className="h-6 min-w-0 flex-1 accent-foreground"
-                    data-timewire-tilt
-                  />
-                  <span className="w-8 shrink-0 text-right font-mono text-meta tabular-nums">{pitchDeg}°</span>
-                </label>
-              </div>
-
-              {/* Server-derived jump moments (zero hardcoded dates) */}
-              {moments.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs" data-timewire-milestones>
-                  <span className="mr-1 text-meta text-muted-foreground">Moments</span>
-                  {moments.map((m) => (
-                    <button
-                      key={`${m.id}-${m.day}`}
-                      type="button"
-                      onClick={() => jumpToDay(m.day)}
-                      aria-pressed={activeDay === m.day}
-                      className={cn(
-                        "cursor-pointer rounded-md border px-2 py-1 text-meta transition-colors",
-                        activeDay === m.day
-                          ? "border-foreground/50 bg-muted font-medium text-foreground"
-                          : "border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-                      )}
-                    >
-                      {formatMomentLabel(m)}
-                    </button>
-                  ))}
-                </div>
               )}
+
+              <TimewireStats
+                day={dayLabel}
+                user={dayUser}
+                jobs={dayJobs}
+                threads={dayThreads}
+                crossTalk={dayCrossTalk}
+                selected={filters[0]?.label ?? null}
+                onClear={clearSelection}
+              />
+
+              <TimewireSourceStrip
+                topo={topo}
+                activeDay={activeDay}
+                dayLabel={dayLabel}
+                chosen={chosenWire}
+                onChoose={(key) => chooseWire(chosenWire === key ? null : key)}
+              />
+
+              <TimewireScrubber playing={playing} onPlay={togglePlay} day={activeDay} maxDay={maxDay} label={dayLabel} onDay={jumpToDay} />
+
+              <TimewireSliders
+                twist={layPct}
+                onTwist={(v) => {
+                  layRef.current = v / 100
+                  setLayPct(v)
+                  if (!playRef.current) drawFrame()
+                }}
+                turn={yawDeg}
+                onTurn={(v) => {
+                  stopCamera()
+                  setAbove(false)
+                  yawRef.current = v
+                  setYawDeg(v)
+                  if (!playRef.current) drawFrame()
+                }}
+                tilt={pitchDeg}
+                onTilt={(v) => {
+                  stopCamera()
+                  setAbove(false)
+                  pitchRef.current = v
+                  setPitchDeg(v)
+                  if (!playRef.current) drawFrame()
+                }}
+              />
+
+              <TimewireMoments moments={moments} activeDay={activeDay} onDay={jumpToDay} />
 
               <p className="text-meta text-muted-foreground">
                 {topos ? threadTally(topos.threads) : ""} {data.days.length} days, {formatIsoDay(data.days[0])} to{" "}
-                {formatIsoDay(data.days[data.days.length - 1])}. Drag to rotate. Click any thread, line, device or account to inspect its history here.
+                {formatIsoDay(data.days[data.days.length - 1])}. Drag to rotate. Click any thread, line, device or account to inspect
+                its history here; click empty space or press Esc to clear.
               </p>
             </>
           ) : (

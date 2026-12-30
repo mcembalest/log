@@ -25,9 +25,20 @@ const within = async (work: (at: { home: string; dbPath: string; add: (thread: n
 				{ id: "claude-home", label: "Claude Home", kind: "unconnected" },
 			],
 			devices: [
-				{ id: "dev-host", label: "Mini", role: "server", links: [] },
+				{
+					id: "dev-host",
+					label: "Mini",
+					role: "server",
+					links: [
+						{ to: "log-web", kind: "direct" },
+						{ to: "gpt-work", kind: "device" },
+						{ to: "gpt", kind: "device" },
+						{ to: "models", kind: "device" },
+						{ to: "nobody", kind: "device" },
+					],
+				},
 				{ id: "dev-laptop", label: "Laptop", links: [] },
-				{ id: "dev-phone", label: "Phone", links: [] },
+				{ id: "dev-phone", label: "Phone", links: [{ to: "mesh", kind: "pwa" }] },
 			],
 		}),
 	);
@@ -89,6 +100,19 @@ test("every Topos view gets the same devices, accounts, organs and threads", () 
 				["app:retired", "retired", "past", 1],
 			],
 		);
+		// Devices reach threads through Log web and the accounts they sign in to, as Organigram draws them.
+		assert.deepEqual(
+			list.sources.filter((s) => s.kind === "device").map((s) => [s.key, s.routes]),
+			[
+				["device:dev-host", [{ to: "web:log", kind: "web" }, { to: "app:gpt", kind: "account" }, { to: "app:models", kind: "account" }]],
+				["device:dev-laptop", []],
+				["device:dev-phone", [{ to: "web:log", kind: "web" }]],
+				["device:kitchen-display", [{ to: "web:log", kind: "web" }]],
+				["device:recorder", [{ to: "web:log", kind: "web" }]],
+				["device:unnamed", [{ to: "web:log", kind: "web" }]],
+			],
+		);
+		assert.ok(list.sources.filter((s) => s.kind === "account").every((s) => s.routes === undefined));
 		const tally = (pairs: Array<[number | string, number]>) => {
 			const out: Record<string, number> = {};
 			for (const [who, n] of pairs) if (typeof who === "string") out[who] = (out[who] ?? 0) + n;

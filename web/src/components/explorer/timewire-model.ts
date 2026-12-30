@@ -3,8 +3,8 @@
 // Main at the core, organs ringed around it, folders outside them, each thread a fiber in its seat's bundle, and devices
 // and accounts as straight wires on the right. A cut across the cable is therefore the Organigram on that day.
 // AI worker jobs as the gold braided shield, shell jobs as a faint grey braid outside it, and cross-talk arcs on the cut cross-section.
-import { angleOf, seatThreads, shownSources } from "@/components/explorer/topos-ring"
-import type { ToposEntities, ToposSource } from "@/components/explorer/topos-types"
+import { angleOf, seatThreads } from "@/components/explorer/topos-ring"
+import type { ToposEntities } from "@/components/explorer/topos-types"
 
 export type TimewireRoom = {
   id: number
@@ -343,52 +343,24 @@ export function buildCableGeometry(data: TimewireData, topos: ToposEntities, ord
   }
 }
 
-// ---------- Devices and accounts ----------
+// ---------- Devices and accounts: see timewire-topology.ts ----------
 
-export type SourceWire = Counted & {
-  source: ToposSource
-  /** Every thread it wrote to over the whole history. */
-  threads: Set<number>
-  /** What it sent each day, by thread. */
-  byDay: Map<number, Array<{ to: number; count: number }>>
-  total: number
-}
-
-/** Each device and account with its messages by day, in the shared order. */
-export function buildSourceWires(data: TimewireData, topos: ToposEntities): SourceWire[] {
-  const wires = new Map(
-    shownSources(topos).map((source): [string, SourceWire] => [
-      source.key,
-      { source, firstDay: 0, counts: new Array<number>(data.days.length).fill(0), threads: new Set(), byDay: new Map(), total: 0 },
-    ]),
-  )
-  for (const l of data.links) {
-    const w = typeof l.from === "string" ? wires.get(l.from) : undefined
-    if (!w) continue
-    w.counts[l.day] += l.count
-    w.total += l.count
-    w.threads.add(l.to)
-    const day = w.byDay.get(l.day)
-    if (day) day.push({ to: l.to, count: l.count })
-    else w.byDay.set(l.day, [{ to: l.to, count: l.count }])
-  }
-  return [...wires.values()]
-}
-
-/**
- * Cable coordinates of each wire. As in Organigram they stand to the right of the ring: accounts first, devices beyond.
- * A narrow canvas has room for one column, with devices above accounts.
- */
-export function sourcePositions(wires: readonly SourceWire[], narrow: boolean): Array<[number, number]> {
-  const column = (list: readonly SourceWire[], x: number, reach: number) =>
-    new Map(list.map((w, i): [string, [number, number]] => [w.source.key, [list.length > 1 ? reach - (2 * reach * i) / (list.length - 1) : 0, -x]]))
-  const devices = wires.filter((w) => w.source.kind === "device")
-  const accounts = wires.filter((w) => w.source.kind === "account")
-  const at = narrow
-    ? column([...devices, ...accounts], 0.86, Math.min(0.7, 0.07 * wires.length))
-    : new Map([...column(accounts, 0.86, Math.min(0.6, 0.1 * accounts.length)), ...column(devices, 1.42, Math.min(0.6, 0.12 * devices.length))])
-  return wires.map((w) => at.get(w.source.key)!)
-}
+export {
+  ACCOUNTS_X,
+  buildSourceTopology,
+  buildSourceWires,
+  DEVICES_X,
+  LOG_WEB_KEY,
+  nodeRole,
+  sourcePositions,
+  sourceTopologyPositions,
+  topologyFocus,
+  type DeviceLink,
+  type SourceNode,
+  type SourceTopology,
+  type SourceWire,
+  type TopologyFocus,
+} from "@/components/explorer/timewire-topology"
 
 /** Whole-percent shares of the messages in `counts`. */
 export function sharesOf(counts: readonly number[]): number[] {
