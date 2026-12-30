@@ -12,10 +12,11 @@
 // Reads stay strictly observational. Every mutation — UI edit, declarative replace, file import, startup and rollback —
 // runs through one validation (`refuse`) and effects path and tracks desired vs applied generations.
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { configHttp } from "./config-http.ts";
 import { basename } from "node:path";
 import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
-import { buildActivitySnapshot, type WorkspaceTree } from "./activity.ts";
+import { buildActivitySnapshot, type ActivitySnapshot, type WorkspaceTree } from "./activity.ts";
 import { instanceDefaultScheme, instanceSchemes, uiPrefs } from "./installation.ts";
 import {
 	mergeVisualSchemes,
@@ -31,11 +32,12 @@ import {
 	type SidebarItem,
 } from "../web/src/lib/sidebar-config.ts";
 import { runSidebarAi, type SidebarAiComplete } from "./sidebar-ai.ts";
-import { bakeLogConfig, configSourceMeta } from "./define-log.ts";
+import { bakeLogConfig, configSourceMeta, type ConfigSourceMeta } from "./define-log.ts";
 import {
 	buildConfigEvidence,
 	buildPolicySummary,
 	recordViewportSample,
+	type PolicyReadModel,
 	type EvidenceStallsInput,
 	type EvidenceUsageInput,
 } from "./config-evidence.ts";
@@ -56,6 +58,7 @@ import {
 	inspectFile,
 	inspectFileAsync,
 	latestGeneration,
+	type Overrides,
 	type Path,
 	reconcileFile,
 	type Refuser,
@@ -102,7 +105,25 @@ export type ConfigHandler = ((req: IncomingMessage, res: ServerResponse, url: UR
 	syncStatus: () => SyncStatus;
 };
 
-const SHOWN = 30;
+export type ConfigRead = {
+	file: string;
+	declarative: Overrides;
+	sync: SyncStatus;
+	ui: { focusRooms: string[] };
+	groups: { id: string; label: string; help: string }[];
+	settings: ConfigSetting[];
+	generations: { n: number; at: number; by: string; why?: string; changes: Change[] }[];
+	watchers: { id: number; thread: number; title?: string; name: string; source: string; every: number; cap: number; on: boolean; capped: boolean; last: number | null }[];
+	policies: PolicyReadModel;
+	activity?: ActivitySnapshot;
+	ir: ConfigSourceMeta;
+	picks?: unknown;
+};
+export type ConfigSetting = Omit<(typeof SCHEMA)[Path], "match" | "problem"> & {
+	path: Path; value: unknown; last?: { n: number; at: number; by: string }; waiting?: boolean;
+};
+export type ConfigFileRead = Overrides & { $ir?: ConfigSourceMeta };
+
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 const defaultSyncStatus = (home: string, refuse?: Refuser): SyncStatus => {
@@ -142,7 +163,7 @@ export const configView = ({
 				...(waiting.has(path) && { waiting: true }),
 			};
 		}),
-		generations: log.slice(0, SHOWN),
+		generations: log.slice(0, configHttp.generations),
 		watchers: allWatchers.map((w) => ({ id: w.id, thread: w.thread, title: threadTitle?.(w.thread), name: w.name, source: w.source, every: w.every, cap: w.cap, on: !w.paused, capped: w.paused === 2, last: w.last_run })),
 		policies: buildPolicySummary({ home, watchers: allWatchers, threadTitle }),
 		...(tree && { activity: buildActivitySnapshot({ home, tree: tree(), watchers: allWatchers }) }),
@@ -442,9 +463,10 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			res.setHeader("cache-control", "no-store");
 			return o.json(req, res, outcome), true;
 		}
-		if (url.pathname === "/api/config/evidence" && req.method === "GET") {
-			const rawDays = Number(url.searchParams.get("days") ?? "7");
-			const days = Number.isFinite(rawDays) && rawDays >= 1 ? Math.min(30, Math.round(rawDays)) : 7;
+		if (url.pathname === configHttp.evidence && req.method === configHttp.method) {
+			const window = configHttp.window;
+			const rawDays = Number(url.searchParams.get(window.param) ?? window.default);
+			const days = Number.isFinite(rawDays) && rawDays >= 1 ? Math.min(window.max, Math.round(rawDays)) : window.default;
 			res.setHeader("cache-control", "no-store");
 			return (
 				o.json(
@@ -472,10 +494,13 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			res.setHeader("cache-control", "no-store");
 			return o.json(req, res, recorded), true;
 		}
-		if (url.pathname === "/api/config/file" && req.method === "GET") {
-			const declarative = exportConfig(o.home, { full: url.searchParams.get("all") === "1" });
-			if (url.searchParams.get("ir") === "0") return o.json(req, res, declarative), true;
-			return o.json(req, res, { ...declarative, $ir: await configSourceMeta(o.home) }), true;
+		if (url.pathname === configHttp.file && req.method === configHttp.method) {
+			const { full, omitSource } = configHttp;
+			const declarative = exportConfig(o.home, { full: url.searchParams.get(full[0]) === full[1] });
+			const data: ConfigFileRead = url.searchParams.get(omitSource[0]) === omitSource[1]
+				? declarative
+				: { ...declarative, $ir: await configSourceMeta(o.home) };
+			return o.json(req, res, data), true;
 		}
 		if (url.pathname === "/api/config/bake" && req.method === "POST") {
 			let dryRun = false;
@@ -516,8 +541,9 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			const tree = o.tree?.() ?? { root: 1, rooms: [], artifacts: [] };
 			return o.json(req, res, buildActivitySnapshot({ home: o.home, tree, watchers: o.watchers?.all() ?? [] })), true;
 		}
-		if (url.pathname === "/api/config" && req.method === "GET") {
-			return o.json(req, res, { ...(await view()), picks: await o.picks?.() }), true;
+		if (url.pathname === configHttp.view && req.method === configHttp.method) {
+			const data: ConfigRead = { ...(await view()), picks: await o.picks?.() };
+			return o.json(req, res, data), true;
 		}
 		if (url.pathname === "/api/config" && req.method === "POST") {
 			let payload: Record<string, unknown>;

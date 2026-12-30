@@ -63,6 +63,30 @@ const makeHarness = (
 	return { route, call };
 };
 
+test("configuration reads distinguish the live settings, source errors and export query flags", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-http-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	writeFileSync(join(home, "log.sqlite"), "");
+	change({ set: { "limits.gates": 17 } }, "fixture", home);
+	const { call } = makeHarness(home, { effects: async () => assert.fail("unexpected effect") });
+	const before = generations(home);
+	const path = configFile(home);
+	writeFileSync(path, "{");
+	const view = await call("GET", "/api/config");
+	assert.equal(view.status, 200);
+	assert.equal(view.json.sync.file.status, "invalid");
+	assert.ok(view.json.ir.errors.length > 0);
+	assert.deepEqual(view.json.picks, {});
+	assert.equal(view.json.declarative["limits.gates"], 17);
+	const file = (await call("GET", "/api/config/file?all=true&ir=false")).json;
+	assert.deepEqual(file.$ir, view.json.ir);
+	assert.deepEqual(file, { ...view.json.declarative, $ir: view.json.ir });
+	const full = (await call("GET", "/api/config/file?all=1&ir=0")).json;
+	assert.deepEqual(full, Object.fromEntries(view.json.settings.map((s: { path: string; value: unknown }) => [s.path, s.value])));
+	assert.equal(readFileSync(path, "utf8"), "{");
+	assert.deepEqual(generations(home), before);
+});
+
 test("reading settings cannot activate a model rejected by readiness checks", async (t) => {
 	const home = mkdtempSync(join(tmpdir(), "log-settings-parity-"));
 	t.after(() => rmSync(home, { recursive: true, force: true }));

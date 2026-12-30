@@ -156,6 +156,22 @@ def check():
             assert f"PID {process.pid}" in cli("setup")
             assert json.loads(config.read_text()) == json.loads(settings)
             assert (home / "token").stat().st_mode & 0o077 == 0
+            # Read only the synthetic JSON config. The model picker on GET /api/config has its own stubbed test.
+            before = config.read_bytes()
+            status, headers, raw = get("/api/config/file")
+            assert status == 200 and headers.get_content_type() == "application/json"
+            settings_export = json.loads(raw)
+            meta = settings_export.pop("$ir")
+            assert meta["kind"] == "json" and meta["exists"] and not meta["errors"]
+            assert settings_export == json.loads(get("/api/config/file?ir=0")[2])
+            full = json.loads(get("/api/config/file?all=1&ir=0")[2])
+            assert "$ir" not in full and settings_export.items() <= full.items() and len(full) > len(settings_export)
+            for days, expected in [("", 7), ("?days=0", 7), ("?days=abc", 7), ("?days=2.5", 3), ("?days=90", 30)]:
+                status, headers, raw = get("/api/config/evidence" + days)
+                assert status == 200 and headers["cache-control"] == "no-store"
+                evidence = json.loads(raw)
+                assert evidence["windowDays"] == expected and isinstance(evidence["proposals"], list)
+            assert config.read_bytes() == before
             # Exercise the documented read-only Mesh routes through the actual front door.
             status, headers, raw = get("/api/mesh/snapshot")
             assert status == 200 and headers.get_content_type() == "application/json"
@@ -224,7 +240,7 @@ def check():
                 status, headers, data = get("/api/file?path=/media/" + fixture.name,
                                             {"Range": "bytes=-4", "Sec-Fetch-Dest": "empty"})
                 assert status == 206 and data == b"tail" and headers["Content-Length"] == "4", (status, ext)
-            print("Fresh host, UI, Mesh JSON/SSE, read-only MCP, rooms, history and media ranges passed")
+            print("Fresh host, UI, config export and evidence, Mesh JSON/SSE, read-only MCP, rooms, history and media ranges passed")
         finally:
             if process.poll() is None:
                 process.terminate()
