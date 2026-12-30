@@ -55,6 +55,7 @@ const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import(
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
 const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
 const { modules: vocabulary } = await import("../web/src/lib/vocabulary.ts");
+const { meshReference } = await import("./docs/http.ts");
 const { compileReference } = await import("./docs/module-reference.ts");
 const { GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
@@ -135,6 +136,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"running-your-own",
 		"history-memory-library",
 		"api-reference",
+		"http-reference",
 		"mcp-reference",
 		"codemode-reference",
 		"architecture",
@@ -458,7 +460,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"api-reference",
 		"API Reference",
 		`
- <div class="links"><a href="#mcp-reference">MCP tools</a><a href="#codemode-reference">Native thread and Code Mode tools</a><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP setup and events</a><a href="#system-map">System map</a><a href="#log.ts">Server entrypoint</a><a href="#settings">Configuration schema</a><a href="#module-reference">Module reference</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
+ <div class="links"><a href="#mcp-reference">MCP tools</a><a href="#http-reference">HTTP API</a><a href="#codemode-reference">Native thread and Code Mode tools</a><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP setup and events</a><a href="#system-map">System map</a><a href="#log.ts">Server entrypoint</a><a href="#settings">Configuration schema</a><a href="#module-reference">Module reference</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
 		"docs/scoped-mcp.md",
 	);
 	page(
@@ -473,6 +475,26 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${mcpReference}
  ${source("server/scoped-mcp.ts")}`,
 		"server/scoped-mcp.ts",
+	);
+	const http = meshReference(refs);
+	page(
+		modules,
+		"http-reference",
+		"HTTP API",
+		`
+ <p class="lead">Read the current Mesh or follow changes as they happen.</p>
+ <p>Both requests use the web interface’s private origin. Neither takes a body or query parameters. Access follows the web server’s network boundary. Scoped MCP grants do not filter these responses.</p>
+ ${heading("http-mesh-snapshot", http.method + " " + http.snapshot)}
+ <p><code>200 application/json</code> returns the current topology and up to ${http.recent} recent events, oldest first. The event list can be incomplete if history is unavailable.</p>
+ ${block("Response", http.snapshotType)}
+ <details><summary>Accounts, devices and clients</summary>${block("Related types", http.metadataTypes)}</details>
+ ${heading("http-mesh-stream", http.method + " " + http.stream)}
+ <p><code>200 text/event-stream</code> sends JSON in each <code>data:</code> frame. Each connection starts with a new snapshot. Reconnects do not resume from <code>Last-Event-ID</code>.</p>
+ ${block("First frame, then updates", `{ type: "${http.initial}" } & MeshSnapshot\n{ type: "${http.update}", event: MeshEvent }`)}
+ <p>Ignore keepalive comments every ${http.heartbeatMs / 1000} seconds. Live updates can lack an <code>entryId</code>. <code>lastEntryId</code> records the highest entry ID observed at snapshot time.</p>
+ ${block("Events", http.eventTypes)}
+ ${related('<a href="#server/mesh-stream.ts">Handler and types</a>', '<a href="#server/origin.ts">Web access rules</a>')}`,
+		"server/mesh-stream.ts",
 	);
 	page(
 		modules,
@@ -861,6 +883,7 @@ function readmeProblems(): string[] {
 // pilot figures, every settings group (#cfg-*) and every module subsystem (#mod-*).
 const REQUIRED_ANCHORS = [
 	"introduction", "system-map", "quickstart", "architecture", "codemode", "activity", "models",
+	"http-reference", "http-mesh-snapshot", "http-mesh-stream",
 	"view-room-artifact", "view-thread-worker", "view-pi-vs-durable", "view-mcp-rex-tailscale",
 	"codemode-context-boundary", "codemode-parallel", "codemode-sql", "codemode-system-one", "classify", "codemode-branch",
 	"codemode-recursive", "codemode-replay", "codemode-pilot", "codemode-live-wiring", "pilot-whole", "pilot-codemode",
@@ -904,6 +927,7 @@ function privateReads(): string[] {
 		if (bad) out.push(`${relative(ROOT, file)}: ${bad[0]} (a docs module reads nothing private)`);
 		for (const m of src.matchAll(/(?:from|import)\s*\(?\s*"(\.\.?\/[^"]+\.ts)"/g)) visit(resolve(file, "..", m[1]), words);
 	};
+	visit(join(ROOT, "scripts/docs/http.ts"));
 	visit(join(ROOT, "scripts/docs/module-reference.ts"));
 	visit(join(ROOT, "scripts/docs/pilot.ts"));
 	if (seen.size < 8) out.push(`scripts/docs/pilot.ts: only ${seen.size} modules followed; expected the teach scene and the js-dataflow pipeline`);

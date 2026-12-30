@@ -137,6 +137,7 @@ describe("mesh-stream", () => {
 			// Push live streaming thinking delta
 			mesh.pushThinking(1, "**Live streaming**\n\nConsulting LogGPT over Mesh.", true);
 			assert.equal(chunks.length, 2);
+			assert.match(chunks[1], /"type":"mesh:event"/);
 			assert.match(chunks[1], /"live":true/);
 			assert.match(chunks[1], /"headline":"Live streaming"/);
 
@@ -152,6 +153,7 @@ describe("mesh-stream", () => {
 			);
 			mesh.poll();
 			assert.equal(chunks.length, 3);
+			assert.match(chunks[2], /"type":"mesh:event"/);
 			assert.match(chunks[2], /"from":"328368"/);
 			assert.match(chunks[2], /"to":"17437"/);
 			assert.match(chunks[2], /"kind":"ask"/);

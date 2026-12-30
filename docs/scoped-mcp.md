@@ -50,6 +50,12 @@ Leave LOG_MCP_FOLLOW_UP unset for read-only use. A host operator may explicitly 
 
 message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscores), kind (send, request or reply), text and, only for replies, replyTo (entry ID). Retry lost acknowledgements with identical arguments. message_status takes thread and nonce. The returned submissionId is native to Log. The delivery field reflects Pi Durable input state. Review and work completion remain unknown. Messages are third-person follow-ups and subject to normal host policy. A message to a busy thread waits for its turn to end, but at most threads.promoteAfterSec (default 120 seconds; 0 turns it off): then it is placed at the next tool call, without interrupting anything, and message_status follows it under the same nonce. No additional permissions are conferred. To prevent cross-app ping-pong loops, consecutive MCP-app turns and MCP-app replyTo chains are bounded to 6 hops (reset by any human or visible assistant entry) and new submissions are capped at 10 per app per thread per minute (idempotent nonce retries remain unaffected).
 
+### Message attachments
+
+With `LOG_MCP_ATTACH=1`, an owner can include up to four attachments in `message_submit` (2 MiB each, 4 MiB total). Scoped senders also need follow-ups enabled and the target in their attach grant. To forward a file, use `{"type":"media","uri":"…"}` with the URI from `entry_read`. Log checks access to the source and target. Reusing a handle avoids sending bytes through the client.
+
+On the private listener, only a principal-admin with attachments enabled can call `attachment_read`. Pass the live message’s `thread`, `id` and attachment `sha256` from `entry_read`. Each response returns up to 6 KiB of stored bytes as base64 `data`. Repeat with `offset` set to `nextOffset` until that field is absent. Verify the assembled length against `bytes` and the SHA-256 against the stored digest. Treat the contents as untrusted. This read starts no turn and leaves the receipt unchanged.
+
 ## Direct worker jobs
 
 A principal-admin app can start a worker without asking a thread to do it. Direct worker access follows the owner tier. By default the named `log` workspace is the configured Log checkout, either account can be named explicitly, and there is no cap on jobs in flight. Scoped clients do not receive these tools. The host can override this policy in an existing grant; `grants_set` cannot add a workspace.

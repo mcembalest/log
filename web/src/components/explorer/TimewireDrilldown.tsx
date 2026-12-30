@@ -1,6 +1,6 @@
 // In-place analytical drill-down panel for a selected Timewire strand or DNA pair.
 // Clicking strands or partners here deepens analysis inside Topos without transporting away.
-import { ArrowLeftRight, ArrowUpRight, Dna, X } from "lucide-react"
+import { ArrowLeftRight, ArrowUpRight, X } from "lucide-react"
 import {
   formatIsoDay,
   groupHueRgb,
@@ -71,7 +71,7 @@ export function TimewireDrilldown({
     <section
       className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5 text-xs"
       data-timewire-drilldown
-      aria-label={`Strand analysis for ${fiber.thread.title}`}
+      aria-label={`Activity for ${fiber.thread.title}`}
     >
       {/* Header: Strand / Pair identity + Double-helix toggle + explicit Open thread escape hatch */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
@@ -94,14 +94,14 @@ export function TimewireDrilldown({
                 type="button"
                 onClick={() => onSelectPartner(null)}
                 className="cursor-pointer rounded px-1.5 py-0.5 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="Show all partners of this strand"
+                title="Show all connected threads"
               >
                 All partners
               </button>
             </>
           ) : (
             <span className="text-meta text-muted-foreground">
-              {partners.length} interacting {partners.length === 1 ? "strand" : "strands"}
+              {partners.length} connected {partners.length === 1 ? "thread" : "threads"}
             </span>
           )}
         </div>
@@ -120,8 +120,8 @@ export function TimewireDrilldown({
                   : "border-border bg-background text-foreground hover:bg-muted",
               )}
             >
-              <Dna className="size-3" />
-              <span>{helixMode ? "Double helix" : "Open double helix"}</span>
+              <ArrowLeftRight className="size-3" />
+              <span>{helixMode ? "Comparing pair" : "Compare pair"}</span>
             </button>
           ) : topPartner ? (
             <button
@@ -133,8 +133,8 @@ export function TimewireDrilldown({
               data-timewire-quick-helix
               className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 text-meta font-medium text-foreground hover:bg-muted"
             >
-              <Dna className="size-3" />
-              <span className="max-w-[140px] truncate">Helix with {topPartner.thread.title}</span>
+              <ArrowLeftRight className="size-3" />
+              <span className="max-w-[140px] truncate">Compare with {topPartner.thread.title}</span>
             </button>
           ) : null}
 
@@ -152,7 +152,7 @@ export function TimewireDrilldown({
           <button
             type="button"
             onClick={onClear}
-            aria-label="Close strand analysis"
+            aria-label="Close details"
             className="flex size-6 cursor-pointer items-center justify-center rounded border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="size-3.5" />
@@ -171,7 +171,7 @@ export function TimewireDrilldown({
               <strong className="font-medium text-foreground">{totalReceived}</strong> received
             </span>
             <span>
-              <strong className="font-medium text-foreground">{activeInteractionDays}</strong> bonded days
+              <strong className="font-medium text-foreground">{activeInteractionDays}</strong> shared days
             </span>
             <span>
               <strong className="font-medium text-foreground">{fiber.thread.total}</strong> total entries
@@ -196,7 +196,7 @@ export function TimewireDrilldown({
             className="h-14 w-full cursor-pointer rounded border border-border/50 bg-background/60"
             data-timewire-dna-timeline
             role="img"
-            aria-label="Daily base-pair interactions over time; click any day to scrub"
+            aria-label="Daily messages between threads; click any day to jump"
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect()
               const frac = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / Math.max(1, rect.width)))
@@ -280,11 +280,11 @@ export function TimewireDrilldown({
         {/* Ranked partners */}
         <div className="min-w-0">
           <div className="mb-1.5 flex items-center justify-between text-meta font-medium text-muted-foreground">
-            <span>Interacting strands</span>
-            <span className="font-normal">Click to pair</span>
+            <span>Connected threads</span>
+            <span className="font-normal">Click to compare</span>
           </div>
           {partners.length === 0 ? (
-            <p className="text-meta text-muted-foreground">No recorded cross-talk links for this strand yet.</p>
+            <p className="text-meta text-muted-foreground">No messages with other threads yet.</p>
           ) : (
             <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto pr-0.5" data-timewire-partners>
               {partners.slice(0, 12).map((p) => {
@@ -320,12 +320,12 @@ export function TimewireDrilldown({
         {/* Cut-day interaction breakdown */}
         <div className="min-w-0">
           <div className="mb-1.5 flex items-center justify-between text-meta font-medium text-muted-foreground">
-            <span>Bonds on {dayLabel}</span>
+            <span>Messages on {dayLabel}</span>
             <span className="font-normal">{visibleCutPartners.length} active</span>
           </div>
           {visibleCutPartners.length === 0 ? (
             <div className="flex flex-col gap-1.5 text-meta text-muted-foreground">
-              <span>No cross-talk on {dayLabel}.</span>
+              <span>No messages between threads on {dayLabel}.</span>
               {peakInteractionDay != null && peakInteractionDay !== activeDay && (
                 <button
                   type="button"
@@ -350,7 +350,7 @@ export function TimewireDrilldown({
                       type="button"
                       onClick={() => onSelectPartner(isPaired ? null : entry.partner)}
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-foreground/90"
-                      title="Pair this strand for DNA comparison"
+                      title="Compare with this thread"
                     >
                       <span className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: pColor }} />
                       <span className="truncate">{entry.partner.thread.title}</span>

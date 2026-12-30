@@ -176,10 +176,11 @@ export function shieldJobsAt(daily: Pick<TimewireDaily, "runsAgent" | "runsShell
   return { agent: daily.runsAgent[day] ?? 0, shell: daily.runsShell[day] ?? 0 }
 }
 
-/** Plain-language job counts, e.g. "1 AI worker job (gold shield) and 3 shell jobs (faint grey shield)". */
+/** Plain-language job counts, e.g. "1 AI worker job and 3 shell tasks". */
 export function shieldJobsSummary(jobs: { agent: number; shell: number }): string {
-  const noun = (n: number) => (n === 1 ? "job" : "jobs")
-  return `${jobs.agent} AI worker ${noun(jobs.agent)} (gold shield) and ${jobs.shell} shell ${noun(jobs.shell)} (faint grey shield)`
+  const job = (n: number) => (n === 1 ? "job" : "jobs")
+  const task = (n: number) => (n === 1 ? "task" : "tasks")
+  return `${jobs.agent} AI worker ${job(jobs.agent)} and ${jobs.shell} shell ${task(jobs.shell)}`
 }
 
 /** Second strand when both strands share a room, and the partner color before one is chosen. */

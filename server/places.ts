@@ -8,9 +8,9 @@
 //   backup   the key of its bundle in backup.ts when it is a git repo it bundles (the key stays [a-z]+: prune groups by it)
 import { installation } from "./installation.ts";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { bootstrapConfig, conf } from "./config.ts";
 import { logHome } from "./home.ts";
 
@@ -143,6 +143,38 @@ export const roots = (home = homedir()): string[] => [
 			.map(([k, p]) => abs(k === "library" || k === "ref" ? libraryRelFor(home) : p.path, home)),
 	),
 ];
+
+// Read only short, regular Git pointer files. Inventory must not run Git in an arbitrary checkout.
+function pointer(file: string): string {
+	const st = lstatSync(file);
+	if (!st.isFile() || st.size > 8192) throw new Error("invalid Git pointer");
+	const line = readFileSync(file, "utf8").replace(/\r?\n$/, "");
+	if (!line || /[\r\n]/.test(line)) throw new Error("invalid Git pointer");
+	return line;
+}
+
+// Only group a linked checkout if its registered gitdir points back to this exact marker.
+// Missing, stale or ambiguous metadata costs an extra backup, never a lost one.
+function backupIdentity(path: string) {
+	try {
+		const marker = join(realpathSync(path), ".git");
+		let common = marker, rank = lstatSync(path).isSymbolicLink() ? 1 : 2;
+		if (!lstatSync(marker).isDirectory()) {
+			const target = /^gitdir: (.+)$/.exec(pointer(marker))?.[1];
+			if (!target) return;
+			const dir = realpathSync(resolve(dirname(marker), target));
+			if (existsSync(join(dir, "commondir"))) {
+				common = realpathSync(resolve(dir, pointer(join(dir, "commondir"))));
+				if (dirname(dir) !== join(common, "worktrees") ||
+					realpathSync(resolve(dir, pointer(join(dir, "gitdir")))) !== marker) return;
+				rank = 0;
+			} else common = dir; // separate gitdir or submodule
+		}
+		if (!lstatSync(join(common, "objects")).isDirectory() || !lstatSync(join(common, "HEAD")).isFile()) return;
+		return { common, rank };
+	} catch {}
+}
+
 // The git repos backup.ts bundles: the places marked backup, and every other repo directly under the code place, keyed
 // by its folder name's letters.
 export const repos = (home = homedir()): Record<string, string> => {
@@ -154,9 +186,23 @@ export const repos = (home = homedir()): Record<string, string> => {
 	const code = abs(PLACES.code.path, home), named = new Set(Object.values(out));
 	let dirs: string[] = [];
 	try { dirs = readdirSync(code); } catch {}
-	for (const d of dirs) {
-		const p = join(code, d), key = d.toLowerCase().replace(/[^a-z]/g, "");
-		if (key && !named.has(p) && !(key in out) && existsSync(join(p, ".git"))) out[key] = p;
+	const fixed = new Set([...named].map((p) => backupIdentity(p)?.common).filter(Boolean));
+	const picked = new Map<string, { path: string; key: string; rank: number }>();
+	for (const d of dirs.sort()) {
+		const path = join(code, d), key = d.toLowerCase().replace(/[^a-z]/g, "");
+		if (!key || named.has(path) || !existsSync(join(path, ".git"))) continue;
+		const info = backupIdentity(path);
+		if (info && fixed.has(info.common)) continue;
+		const id = info?.common ?? `unknown:${path}`, rank = info?.rank ?? 0;
+		if (rank > (picked.get(id)?.rank ?? -1)) picked.set(id, { path, key, rank });
+	}
+	// Preserve existing letter-only bundle names. A normalized key collision isn't a shared repo.
+	const winners = [...picked.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+	const reserved = new Set(winners.map((p) => p.key));
+	for (const { path, key } of winners) {
+		let name = key;
+		while (name in out || (name !== key && reserved.has(name))) name += "x";
+		out[name] = path;
 	}
 	return out;
 };

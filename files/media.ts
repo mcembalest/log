@@ -517,7 +517,8 @@ export async function storePreparedAttachment(mediaDir: string, prepared: Prepar
 	return buildStoredAttachment(mediaDir, meta, prepared.data);
 }
 
-export async function loadStoredAttachment(mediaDir: string, meta: AttachmentMeta): Promise<StoredAttachment> {
+export async function readStoredAttachmentBytes(mediaDir: string, meta: AttachmentMeta): Promise<Buffer> {
+	if (!/^[a-f0-9]{64}$/.test(meta.sha256)) throw Error("Unavailable");
 	const file = `${meta.sha256}${extForMime(meta.mimeType)}`;
 	const dest = join(mediaDir, file);
 	let existing: Buffer;
@@ -531,5 +532,10 @@ export async function loadStoredAttachment(mediaDir: string, meta: AttachmentMet
 		console.warn("mcp media corrupt", meta.sha256);
 		throw Error("Unavailable");
 	}
+	return existing;
+}
+
+export async function loadStoredAttachment(mediaDir: string, meta: AttachmentMeta): Promise<StoredAttachment> {
+	const existing = await readStoredAttachmentBytes(mediaDir, meta);
 	return buildStoredAttachment(mediaDir, { ...meta, bytes: existing.length }, existing);
 }
