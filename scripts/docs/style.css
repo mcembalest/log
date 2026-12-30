@@ -607,12 +607,24 @@ h2:target a {
 	background: var(--paper);
 	overflow: hidden;
 }
-/* codemode-map.svg draws its own card: a second frame would double its edge and clip its corners. */
-.hero-figure[data-diagram="codemode-map"],
+/* thread-overview.svg draws its own card: a second frame would double its edge and clip its corners. */
 .hero-figure[data-diagram="thread-overview"] {
 	border: 0;
 	border-radius: 0;
 	background: none;
+}
+/* The Code Mode detail is drawn inline in the page's diagram roles (theme.ts diagramRolesCss): framed, surfaced and
+   colored as every Code Mode figure under it, in light and dark alike. */
+.hero-figure[data-diagram="codemode-map"] {
+	border-color: var(--frame);
+	background: var(--bg);
+	color: var(--ink);
+}
+.hero-figure[data-diagram="codemode-map"] svg {
+	display: block;
+	width: 100%;
+	height: auto;
+	margin: 0 auto;
 }
 .hero-figure img {
 	display: block;
@@ -754,7 +766,8 @@ summary:hover {
 	max-width: 420px;
 	margin: 0 auto;
 }
-.fig .log-circuit {
+.fig .log-circuit,
+[data-roles="diagram"] .log-circuit {
 	--circuit-ink: var(--ink);
 	--circuit-muted: var(--muted);
 	--circuit-surface: var(--bg);
@@ -763,9 +776,10 @@ summary:hover {
 	--circuit-accent: var(--accent);
 	--circuit-alert: var(--alert);
 }
-/* Code Mode figures: a header bar of Both | Diagram | Code toggles (client.js sets data-mode), the script beside its
-   diagram in Both from 780px, stacked below that, each alone at full width otherwise. The diagram pane is its own
-   size container, so the 11px rule above measures the room the diagram really has. */
+/* Code Mode figures: a header bar of Both | Diagram | Code toggles (client.js sets data-mode), each alone at full width
+   in Diagram and Code. In Both the script sits beside its diagram only where the figure is wide enough for the code and
+   the diagram's legible width (a per-figure @container rule from pilot.ts), and above it otherwise. The diagram pane
+   is its own size container, so the 11px rule above measures the room the diagram really has. */
 .fig-bar {
 	display: flex;
 	background: var(--bg);
@@ -847,15 +861,6 @@ summary:hover {
 }
 .fig[data-mode="code"] .fig-pane-code {
 	border-bottom: 0;
-}
-@media (min-width: 780px) {
-	.fig[data-mode="both"] .fig-split {
-		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-	}
-	.fig[data-mode="both"] .fig-pane-code {
-		border-bottom: 0;
-		border-right: 1px solid var(--frame);
-	}
 }
 .fig-halo {
 	stroke: var(--bg);

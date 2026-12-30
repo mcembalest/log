@@ -57,6 +57,14 @@ export const FIGURE_VIEWS = ["both", "diagram", "code"] as const;
 
 export type FigureScheme = "secondary";
 
+// Both puts the script beside its diagram only where each keeps its room: the code at least CODE_MIN_PX, the diagram its
+// own legible width (so the wide drawing, not the ladder, shows beside the code). Narrower, the code stacks above a
+// full-width diagram. One rule per figure, because each circuit's legible width is its own.
+export const CODE_MIN_PX = 280;
+export const sideBySideAt = (legiblePx: number) => Math.max(640, CODE_MIN_PX + legiblePx + 1);
+const bothRule = (id: string, legiblePx: number) =>
+	`@container (min-width: ${sideBySideAt(legiblePx)}px) { #${id}[data-mode="both"] .fig-split { grid-template-columns: minmax(${CODE_MIN_PX}px, 2fr) minmax(${legiblePx}px, 3fr); } #${id}[data-mode="both"] .fig-pane-code { border-bottom: 0; border-right: 1px solid var(--frame); } }`;
+
 const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: string, legiblePx: number, details: string, caption?: string, code?: FigureCode, scheme?: FigureScheme) => {
 	// The wide drawing only where its smallest word is at least 11px (measured on its own pane); the ladder elsewhere.
 	const drawing = `<div class="fig-wide">${wide}</div><div class="fig-narrow">${narrow}</div>`;
@@ -67,7 +75,7 @@ const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: str
 		: drawing;
 	return (
 		`<figure class="fig" id="${id}" data-fig="${kind}" data-legible-px="${legiblePx}"${code ? ' data-mode="both"' : ""}${scheme ? ` data-scheme="${scheme}"` : ""}>` +
-		`<style>@container (min-width: ${legiblePx}px) { #${id} .fig-wide { display: block; } #${id} .fig-narrow { display: none; } }</style>` +
+		`<style>@container (min-width: ${legiblePx}px) { #${id} .fig-wide { display: block; } #${id} .fig-narrow { display: none; } }${code ? bothRule(id, legiblePx) : ""}</style>` +
 		body +
 		details +
 		(caption ? `<figcaption>${esc(caption)}</figcaption>` : "") +
@@ -220,7 +228,6 @@ return { top };`,
 	},
 	sys1: {
 		label: "System One typed questions",
-		scheme: "secondary",
 		script: `const items = await tools.read({ path: "inbox.json" }).then(JSON.parse);
 const qs = { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] }, effort: { type: "score" } };
 const answers = await Promise.all(items.map((it) => models.classify(m, { state: it, questions: qs })));
@@ -235,7 +242,6 @@ return { ranked };`,
 	},
 	branch: {
 		label: "escalate only uncertain cases",
-		scheme: "secondary",
 		script: `const items = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const out = [];
 for (const it of items) {
@@ -259,7 +265,6 @@ return { plan };`,
 	},
 	replay: {
 		label: "durable execution and replay",
-		scheme: "secondary",
 		script: `const a = await tools.read({ path: "notes/a.md" });
 const b = await tools.read({ path: "notes/b.md" });
 await tools.write({ path: "notes/merged.md", content: a + b });
@@ -557,14 +562,15 @@ export const codemodeFigure = (repo: string, scheme?: FigureScheme) => circuitFi
 
 // docs/codemode-map.svg: README.md's second picture (codemode-map.ts), with circuit-styles.css inlined under the headline
 // diagram's colors.
-export function codemodeMapSvg(headline: string, profile: PublicationProfile = PROFILE, view: MapView = "full"): string {
+// themed: the detail drawn for the page (codemode-map.ts), in its --d-* roles and circuit-styles.css as the page loads it.
+export function codemodeMapSvg(headline: string, profile: PublicationProfile = PROFILE, view: MapView = "full", themed = false): string {
 	const css = readFileSync(join(ROOT, "web/src/components/circuit-styles.css"), "utf8")
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\n\s*\n+/g, "\n")
 		.trim();
 	const layout = overviewLayout(readFileSync(join(ROOT, OVERVIEW_LAYOUT), "utf8"));
 	if (!layout) throw new Error(`${OVERVIEW_LAYOUT}: expected integer scalePercent (38–45) and turnGap (44–55)`);
-	return drawCodemodeMap(headline, `${css}\n${standaloneTokens(profile)}`, layout, profile, view);
+	return drawCodemodeMap(headline, themed ? "" : `${css}\n${standaloneTokens(profile)}`, layout, profile, view, themed);
 }
 
 // ---- Verification (build-docs.ts --check) ----
@@ -615,9 +621,8 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 	const errors: string[] = [];
 	if (!/@media \(max-width: 760px\) \{\s*\.wrap \{\s*width: 91%;/.test(styleCss)) errors.push("style.css no longer makes .wrap 91% wide under 760px: update frameAt in scripts/docs/pilot.ts");
 	if (!/figure \{[^}]*border: 1px solid/.test(styleCss)) errors.push("style.css figure border is no longer 1px: update frameAt in scripts/docs/pilot.ts");
-	// The diagram pane measures its own width for the 11px rule, Both goes side by side only from 780px, the code wraps
+	// The diagram pane measures its own width for the 11px rule, the code wraps
 	if (!/\.fig-pane-diagram \{[^}]*container-type: inline-size;/.test(styleCss)) errors.push("style.css: .fig-pane-diagram is no longer a size container (the 11px rule would measure the whole figure)");
-	if (!/@media \(min-width: 780px\) \{\s*\.fig\[data-mode="both"\] \.fig-split \{/.test(styleCss)) errors.push("style.css: Both no longer stacks below 780px");
 	if (!/\.fig-pane-code pre \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/.test(styleCss)) errors.push("style.css: the code pane no longer wraps (it would scroll sideways at 320px)");
 	for (const m of ["diagram", "code"]) if (!styleCss.includes(`.fig[data-mode="${m}"]`)) errors.push(`style.css: no ${m}-only rule`);
 	// Visual identity: the profile's compiled variables (theme.ts), whole.
@@ -681,6 +686,9 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 		const pane = /<div class="fig-pane-code" data-pane="code"><pre><code>([\s\S]*?)<\/code><\/pre><\/div>/.exec(fig)?.[1];
 		if (pane?.replace(/<\/?span\b[^>]*>/g, "") !== esc(c.spec.script)) errors.push(`figure ${c.id}: its script isn't shown inline in the code pane`);
 		if (!/<div class="fig-pane-diagram" data-pane="diagram"><div class="fig-wide">/.test(fig)) errors.push(`figure ${c.id}: no diagram pane`);
+		// Both: side by side only where the diagram beside the code still has its legible width
+		const legibleAt = Number(/data-legible-px="(\d+)"/.exec(fig)?.[1]);
+		if (!fig.includes(bothRule(c.id, legibleAt))) errors.push(`figure ${c.id}: Both doesn't keep its diagram legible beside the code`);
 		const wantSecondary = (c.scheme ?? c.spec.scheme) === "secondary";
 		const hasSecondary = fig.includes(' data-scheme="secondary"');
 		if (wantSecondary !== hasSecondary) errors.push(`figure ${c.id}: expected ${wantSecondary ? 'data-scheme="secondary"' : "primary scheme"}`);
@@ -688,8 +696,10 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 		const legible = Number(/data-legible-px="(\d+)"/.exec(fig)?.[1]);
 		if (!(cap >= legible)) errors.push(`figure ${c.id}: its wide drawing is capped at ${cap}px, under its legible ${legible}px`);
 	}
-	if (!plan.circuits.some((c) => (c.scheme ?? c.spec.scheme) === "secondary")) errors.push("figures: expected at least one circuit on the secondary high-contrast scheme");
-	if (!plan.circuits.some((c) => !(c.scheme ?? c.spec.scheme))) errors.push("figures: expected at least one circuit on the primary scheme");
+	// One guide, one visual language: every circuit on the page draws in the same scheme as the Code Mode picture above
+	// them. The secondary scheme stays compiled (theme.ts) for a figure that opts in with data-scheme.
+	const schemes = new Set(plan.circuits.map((c) => c.scheme ?? c.spec.scheme ?? "primary"));
+	if (schemes.size > 1) errors.push(`figures: circuits mix schemes (${[...schemes].join(", ")}); a guide's figures share one`);
 	const sql = plan.circuits.find((c) => c.spec === CIRCUITS.sql);
 	if (sql && !figureHtml(html, sql.id)?.includes("data-plan=")) errors.push(`figure ${sql.id}: the SQL call's relational plan isn't listed`);
 	const replay = plan.circuits.find((c) => c.spec === CIRCUITS.replay);

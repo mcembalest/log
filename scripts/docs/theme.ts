@@ -5,6 +5,8 @@
 //   - web/src/components/teach/thread-map.svg: thread-map.template.svg with every {{color.*}} and {{font.*}} resolved
 //     to a literal (compileHeadlineSvg), because GitHub renders the README's picture without any site CSS
 //   - docs/codemode-map.svg: the same colors, since it enlarges that picture (headlineTokens, standaloneTokens)
+//   - the Code Mode detail as the page draws it inline: the same roles again, as --d-* variables mixed from the page's
+//     own (diagramRolesCss), so it follows light, dark and the scheme around it like every other figure there
 // The two standalone pictures have no palette of their own: DIAGRAM names what each color is for and mixes it from the
 // scheme's light colors. Vendor marks and the miniature artifact pictures are literal in the template: they are artwork,
 // not theme. Pure: no file, environment or home-folder reads.
@@ -138,6 +140,9 @@ const docsVars = (identity: VisualIdentity, mode: Mode): string[] => {
 		`--accent: ${p.accent}`,
 		`--tint: ${tint(p.accent)}`,
 		`--alert: ${p.alert}`,
+		// What a diagram draws the owner's asks and MCP in (DIAGRAM's anthropic and gemini)
+		`--owner: ${p.providers.anthropic}`,
+		`--mcp: ${p.providers.gemini}`,
 		`color-scheme: ${mode}`,
 	];
 };
@@ -173,9 +178,15 @@ const mix = (from: string, to: string, amount: number): string =>
 		return Math.round(a + (b - a) * amount).toString(16).padStart(2, "0");
 	}).join("")}`;
 
-/** What each color in the diagrams is for, from the primary scheme's light palette. Asks and the owner are warm (alert,
- * anthropic), what comes back is the accent green, MCP is blue, and everything else is ink, paper and the lines between. */
-const DIAGRAM = ({ surface: paper, surface2: white, fg, muted, border, accent, alert, providers: { gemini, anthropic } }: VisualPalette) => ({
+/** The colors a diagram's roles are mixed from: the scheme's paper, its second surface, ink and lines, and its accents. */
+type Inputs = { paper: string; white: string; fg: string; muted: string; border: string; accent: string; alert: string; gemini: string; anthropic: string };
+type Mix = (from: string, to: string, amount: number) => string;
+
+/** What each color in the diagrams is for. Asks and the owner are warm (alert, anthropic), what comes back is the accent
+ * green, MCP is blue, and everything else is ink, paper and the lines between. One table, mixed two ways: to hex from the
+ * primary scheme's light colors for the standalone pictures (headlineTokens), and to CSS from the page's own variables
+ * for a picture drawn inline, so it follows light, dark and any scheme scope (diagramRolesCss). */
+const DIAGRAM = ({ paper, white, fg, muted, border, accent, alert, gemini, anthropic }: Inputs, mix: Mix) => ({
 	paper,
 	surface: white,
 	room: mix(paper, white, 0.5),
@@ -232,6 +243,25 @@ const DIAGRAM = ({ surface: paper, surface2: white, fg, muted, border, accent, a
 	glyphLine: border,
 	glyphThread: border,
 });
+type DiagramRole = keyof ReturnType<typeof DIAGRAM>;
+
+/** The literal table, from the primary scheme's light palette. */
+const diagramHex = ({ surface, surface2, fg, muted, border, accent, alert, providers: { gemini, anthropic } }: VisualPalette) =>
+	DIAGRAM({ paper: surface, white: surface2, fg, muted, border, accent, alert, gemini, anthropic }, mix);
+
+// The same table over the page's variables (docsVars), mixed by the browser.
+const cssMix: Mix = (from, to, amount) => `color-mix(in oklab, ${from}, ${to} ${Math.round(amount * 100)}%)`;
+const PAGE: Inputs = { paper: "var(--bg)", white: "var(--panel)", fg: "var(--ink)", muted: "var(--muted)", border: "var(--line)", accent: "var(--accent)", alert: "var(--alert)", gemini: "var(--mcp)", anthropic: "var(--owner)" };
+
+/** The CSS variable a role is drawn with inline: diagramRolesCss defines it. */
+export const roleVar = (role: string) => `var(--d-${role})`;
+/** Every diagram role as a --d-* variable over the page's own, on the element that holds an inline picture. Declared
+ * there, not on :root, so they resolve against that element's scheme and mode. */
+export function diagramRolesCss(selector = '[data-roles="diagram"]'): string {
+	const roles = DIAGRAM(PAGE, cssMix);
+	return rule(selector, Object.entries(roles).map(([k, v]) => `--d-${k}: ${v}`));
+}
+export const DIAGRAM_ROLES = Object.keys(DIAGRAM(PAGE, cssMix)) as DiagramRole[];
 
 /** The diagrams' colors under circuit-styles.css's names, for docs/codemode-map.svg: like the headline, one look in light
  * and dark. Its circuits sit on the white cards, so white is their --surface and the paper --surface-2. */
@@ -243,7 +273,7 @@ export function standaloneTokens(profile: PublicationProfile = PROFILE): string 
 /** Every value thread-map.template.svg may name. */
 export function headlineTokens(profile: PublicationProfile = PROFILE): Record<string, string> {
 	const { light, fonts } = resolve(profile, profile.docs[0]);
-	return { ...Object.fromEntries(Object.entries(DIAGRAM(light)).map(([k, v]) => [`color.${k}`, v])), "font.body": fonts.body };
+	return { ...Object.fromEntries(Object.entries(diagramHex(light)).map(([k, v]) => [`color.${k}`, v])), "font.body": fonts.body };
 }
 
 const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");

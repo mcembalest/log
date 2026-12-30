@@ -28,11 +28,19 @@ import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "../../
 import type { CodemodeCall } from "../../web/src/lib/js-dataflow-types.ts";
 import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
 import type { OverviewLayout } from "./inputs.ts";
-import { headlineTokens, PROFILE, type PublicationProfile } from "./theme.ts";
+import { highlightJs } from "./highlight.ts";
+import { DIAGRAM_ROLES, headlineTokens, PROFILE, roleVar, type PublicationProfile } from "./theme.ts";
 
-// The profile being drawn: drawCodemodeMap sets it, and draws in one synchronous pass.
+// The profile being drawn: drawCodemodeMap sets it, and draws in one synchronous pass. Inline (themed), each role is the
+// page's --d-* variable instead (theme.ts diagramRolesCss), so the picture follows light, dark and the scheme around it.
 let T = headlineTokens();
-const c = (name: string) => {
+let THEMED = false;
+const ROLE_VARS = Object.fromEntries(DIAGRAM_ROLES.map((r) => [`color.${r}`, roleVar(r)]));
+// A Code Mode block's surfaces, as the docs frame every figure (style.css .fig): the bar and the diagram on the paper, the
+// code on the second surface, the scheme's hairline between and around them, and a quiet well for the view control.
+const BLOCK: Record<string, string> = { figure: "paper", code: "surface", frame: "logLine", control: "workLayer" };
+const c = (role: string) => {
+	const name = BLOCK[role] ?? role;
 	const v = T[`color.${name}`];
 	if (!v) throw new Error(`codemode-map.ts: theme.ts has no headline color ${name}`);
 	return v;
@@ -466,6 +474,13 @@ const MAX_LINE = 42;
 const TOKEN = /(`[^`]*`|"[^"]*"|'[^']*')|\b(const|let|await|return|for|true|false)\b|\b((?:tools|models)\.\w+)/g;
 /** The script, colored: strings, keywords, and the calls that leave the thread. A template string may span lines. */
 function codeSvg(script: string, x: number, y: number): string {
+	// Inline, the same highlight.js classes and colors as every figure's code pane (highlight.ts)
+	// (whose marks never cross a line), painted through currentColor
+	if (THEMED)
+		return highlightJs(script)
+			.split("\n")
+			.map((l, i) => `<text x="${n1(x)}" y="${n1(y + i * CODE_LH)}" font-size="${CODE_FONT}" fill="${c("ink")}" xml:space="preserve" ${mono}>${l.replace(/<span class="([^"]+)">/g, '<tspan class="$1" fill="currentColor">').replace(/<\/span>/g, "</tspan>")}</text>`)
+			.join("");
 	const spans: { text: string; attrs: string }[] = [];
 	let at = 0;
 	for (const m of script.matchAll(TOKEN)) {
@@ -669,8 +684,20 @@ const tab = (x: number, y: number, w: number, h: number, r: number, fill: string
 export type MapView = "full" | "overview" | "detail";
 
 /** style: circuit-styles.css under the headline's colors, inlined for standalone images. */
-export function drawCodemodeMap(headline: string, style: string, layout: OverviewLayout, profile: PublicationProfile = PROFILE, view: MapView = "full"): string {
-	T = headlineTokens(profile);
+/** themed: drawn for the page, inline, in its --d-* role variables, with no style of its own (detail only). */
+export function drawCodemodeMap(headline: string, style: string, layout: OverviewLayout, profile: PublicationProfile = PROFILE, view: MapView = "full", themed = false): string {
+	if (themed && view !== "detail") throw new Error("codemode-map.ts: only the detail is drawn inline");
+	THEMED = themed;
+	T = themed ? ROLE_VARS : headlineTokens(profile);
+	try {
+		return draw(headline, style, layout, view);
+	} finally {
+		THEMED = false;
+		T = headlineTokens();
+	}
+}
+
+function draw(headline: string, style: string, layout: OverviewLayout, view: MapView): string {
 	const compact = view === "overview";
 	const W = compact ? 982 : LAYOUT.W;
 	const ROOM = { x: LAYOUT.ROOM_X, y: EDGE, w: W - EDGE - LAYOUT.ROOM_X };
@@ -734,18 +761,19 @@ export function drawCodemodeMap(headline: string, style: string, layout: Overvie
 		const codeY = y + HEAD_H + (body - lines.length * CODE_LH) / 2 + 13.4;
 		const o = [`<g data-step="${step.id}" data-block="${compact ? "diagram" : "both"}">`];
 		o.push(dot(cx, y - 8, c("request")), `<path d="M${cx} ${n1(y - 8)}V${n1(y)}" stroke="${c("request")}" stroke-width="1.6"/>`);
-		o.push(`<rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="${c("surface")}"/>`);
+		o.push(`<rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="${c(compact ? "surface" : "figure")}"/>`);
 		if (compact) {
 			o.push(`<rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="none" stroke="${c("windowLine")}"/>`);
 		} else {
-			o.push(`<path d="M${inX} ${n1(y + HEAD_H)}H${diagX}V${n1(y + h)}H${inX + 9}q-9 0 -9 -9Z" fill="${c("windowPane")}"/>`);
-			// The block's bar, as in the chat
-			o.push(`<path d="M${inX} ${n1(y + HEAD_H)}V${n1(y + 9)}q0 -9 9 -9H${inX + inW - 9}q9 0 9 9V${n1(y + HEAD_H)}Z" fill="${c("windowBar")}"/>`);
-			o.push(word("{ }", inX + 12, y + 14, 11, c("return"), `font-weight="700" ${mono}`), word("JavaScript", inX + 38, y + 14, 10.2, c("windowLabel")));
-			const tabs = inX + inW - 152;
-			o.push(`<rect x="${tabs}" y="${n1(y + 2.5)}" width="144" height="15" rx="5" fill="${c("workLayer")}" stroke="${c("windowLine")}" stroke-width="0.8"/><rect x="${tabs + 44}" y="${n1(y + 3.5)}" width="42" height="13" rx="4" fill="${c("surface")}" stroke="${c("windowLine")}" stroke-width="0.8"/>`);
-			for (const [t, at] of [["Code", 22], ["Both", 65], ["Diagram", 115]] as const) o.push(word(t, tabs + at, y + 13.4, 9.4, t === "Both" ? c("ink") : c("muted"), `text-anchor="middle"${t === "Both" ? ' font-weight="600"' : ""}`));
-			o.push(`<path d="M${inX} ${n1(y + HEAD_H)}h${inW}M${diagX} ${n1(y + HEAD_H)}V${n1(y + h)}" stroke="${c("windowLine")}"/><rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="none" stroke="${c("edge")}" stroke-width="1.1"/>`);
+			// The block as the docs frame every Code Mode figure (style.css .fig): a bar with the script's label and the
+			// Both | Diagram | Code control in the page's order, Both pressed; the code on the second surface, the diagram on
+			// the figure's paper, one hairline between and around them.
+			o.push(`<path d="M${inX} ${n1(y + HEAD_H)}H${diagX}V${n1(y + h)}H${inX + 9}q-9 0 -9 -9Z" fill="${c("code")}"/>`);
+			o.push(word("JavaScript", inX + 12, y + 14, 10.2, c("ink"), `font-weight="500" ${mono}`));
+			const tabs = inX + inW - 150;
+			o.push(`<rect x="${tabs}" y="${n1(y + 2.5)}" width="144" height="15" rx="4" fill="${c("control")}" stroke="${c("frame")}" stroke-width="0.8"/><rect x="${tabs + 2}" y="${n1(y + 4)}" width="38" height="12" rx="3" fill="${c("code")}"/>`);
+			for (const [t, at] of [["Both", 21], ["Diagram", 67], ["Code", 117]] as const) o.push(word(t, tabs + at, y + 13.4, 9.4, t === "Both" ? c("ink") : c("muted"), `text-anchor="middle" ${mono}${t === "Both" ? ' font-weight="500"' : ""}`));
+			o.push(`<path d="M${inX} ${n1(y + HEAD_H)}h${inW}M${diagX} ${n1(y + HEAD_H)}V${n1(y + h)}" stroke="${c("frame")}"/><rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="none" stroke="${c("frame")}"/>`);
 			o.push(`<g data-pane="code">${codeSvg(step.shown, inX + 12, codeY)}</g>`);
 		}
 		// From the pane's own top edge into the circuit, and out of it to the reply
@@ -770,11 +798,12 @@ export function drawCodemodeMap(headline: string, style: string, layout: Overvie
 		// The exact same blocks at reading size, without the surrounding room or file columns.
 		const width = inW + 2 * PAD;
 		const height = openBottom - threadTop + PAD;
+		// Standalone, on a card of the figure's paper; inline, the page's figure frame is the card
 		return [
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${inX - PAD} ${threadTop - PAD} ${width} ${height}" width="${width}" height="${height}" class="log-circuit" data-view="detail" role="img" aria-labelledby="cm-title cm-desc">`,
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${inX - PAD} ${threadTop - PAD} ${width} ${height}" width="${width}" height="${height}" class="log-circuit" data-view="detail"${THEMED ? ` style="max-width: ${Math.round(width * 1.2)}px"` : ""} role="img" aria-labelledby="cm-title cm-desc">`,
 			'<title id="cm-title">Code Mode in a file thread</title>',
-			`<desc id="cm-desc">${esc(STEPS)}</desc><style>${style}</style>`,
-			`<rect x="${inX - PAD}" y="${threadTop - PAD}" width="${width}" height="${height}" rx="12" fill="${c("room")}"/>`,
+			`<desc id="cm-desc">${esc(STEPS)}</desc>${THEMED ? "" : `<style>${style}</style>`}`,
+			...(THEMED ? [] : [`<rect x="${inX - PAD}" y="${threadTop - PAD}" width="${width}" height="${height}" rx="12" fill="${c("figure")}" stroke="${c("frame")}"/>`]),
 			`<path d="M${cx} ${threadTop}V${openBottom - 10}" stroke="${c("artifactTime")}" stroke-width="2"/>`,
 			...items, "</svg>", "",
 		].join("\n");
