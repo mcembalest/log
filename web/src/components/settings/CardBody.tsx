@@ -17,6 +17,8 @@ import { type Config, describe, every, goBackTo, isDefault, replaceConfig, type 
 import { ActivityView } from "@/components/settings/ActivityView"
 import { Field } from "@/components/settings/Field"
 import { ModelPick, usePlans } from "@/components/settings/ModelPick"
+import { pluginSummary } from "@/components/settings/plugins"
+import { PluginsView } from "@/components/settings/PluginsView"
 import { Restart, ServerRow } from "@/components/settings/ServerPart"
 import { useMobile } from "@/lib/mobile"
 import { openModal } from "@/lib/modals"
@@ -263,6 +265,7 @@ function All({ c, go }: { c: Config; go: (page: string) => void }) {
             <Row key={g.id} label={g.label} value={summary(c, g.id)} onClick={() => go(g.id)} />
           ))}
           <Row label="Global activity" value={c.activity ? `${c.activity.activeWatchers}/${c.activity.totalWatchers} active · ${c.activity.mutedRooms.length} muted` : `${on} on, ${c.watchers.length - on} paused`} onClick={() => go("activity")} />
+          <Row label="Plugins" value={pluginSummary(c)} onClick={() => go("plugins")} />
           <Row label="This screen" value="Thinking, notifications" onClick={() => go("screen")} />
           <Row label="Secrets" value="Keys Log may use, by name" onClick={() => openModal({ kind: "secrets" })} />
           <Row label="Background services" value="What keeps running on the mini" onClick={() => go("services")} />
@@ -276,6 +279,7 @@ function All({ c, go }: { c: Config; go: (page: string) => void }) {
 const PAGES: Record<string, { label: string; help?: string }> = {
   all: { label: "All settings" },
   activity: { label: "Global activity", help: "Folder and thread schedules, plugins, and nightly routine — all versioned in config.json." },
+  plugins: { label: "Plugins", help: "What each registered plugin is, whether it runs, and the settings it declares." },
   history: { label: "Changes", help: "Each one kept. Going back adds a new one, so nothing is lost." },
   watchers: { label: "What threads watch", help: "Each belongs to its thread; off, that thread isn't woken for it." },
   screen: { label: "This screen" },
@@ -297,6 +301,8 @@ export function CardBody({ connected, busy, step, short, inSystem }: Props) {
           <All c={c} go={(p) => setTrail((t) => [...t, p])} />
         ) : page === "activity" ? (
           <ActivityView c={c} go={(p) => setTrail((t) => [...t, p])} />
+        ) : page === "plugins" ? (
+          <PluginsView c={c} />
         ) : page === "history" ? (
           <History c={c} />
         ) : page === "watchers" ? (
@@ -340,11 +346,12 @@ export function CardBody({ connected, busy, step, short, inSystem }: Props) {
             label="Global activity"
             value={
               c.activity
-                ? `${c.activity.activeWatchers} active · ${c.activity.mutedRooms.length} folders muted · ${c.activity.plugins.filter((p) => p.on).length}/${c.activity.plugins.length} plugins`
+                ? `${c.activity.activeWatchers} active · ${c.activity.mutedRooms.length} folders muted`
                 : `${c.watchers.filter((w) => w.on).length} watchers on`
             }
             onClick={() => setTrail(["activity"])}
           />
+          <Row label="Plugins" value={pluginSummary(c)} onClick={() => setTrail(["plugins"])} />
           <Row label="All settings" value={changed ? `${plural(changed, "setting")} changed from the default` : "All at their defaults"} onClick={() => setTrail(["all"])} />
           <Row label="Changes" value={last && `${when(last.at)}, ${last.by}`} onClick={() => setTrail(["history"])} />
         </div>

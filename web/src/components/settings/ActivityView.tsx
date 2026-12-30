@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Section } from "@/components/InfoModal"
 import { type ActivityNode, change, clock, type Config, every, watch, when } from "@/components/settings/config"
+import { nextPluginList, pluginRows, pluginSummary } from "@/components/settings/plugins"
 import { cn } from "@/lib/utils"
 
 declare const __FOCUS_ROOMS__: string[]
@@ -151,11 +152,12 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
   }
   const unmuteAll = () => void change({ "activity.mutedRooms": [], "activity.mutedThreads": [] })
 
+  // Only names system.plugins accepts are switched here; the rest (required, or outside its options) say so instead.
   const togglePlugin = (id: string, on: boolean) => {
-    const cur = act.plugins.filter((p) => p.on).map((p) => p.id)
-    const next = on ? [...new Set([...cur, id])] : cur.filter((x) => x !== id)
-    void change({ "system.plugins": next })
+    const next = nextPluginList(c, id, on)
+    if (next) void change({ "system.plugins": next })
   }
+  const plugins = pluginRows(c)
 
   return (
     <div className="flex flex-col gap-5">
@@ -194,13 +196,33 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
 
       <Section label="Plugins" detail={<span className="normal-case">restart to apply</span>}>
         <div className="flex flex-col divide-y">
-          {act.plugins.map((p) => (
-            <label key={p.id} className="flex min-h-9 items-center justify-between gap-3 py-1">
-              <span className="text-sm">{p.label}</span>
-              <Switch checked={p.on} onCheckedChange={(on) => togglePlugin(p.id, on)} aria-label={`Plugin ${p.label}`} />
+          {plugins.map((p) => (
+            <label key={p.name} className="flex min-h-9 min-w-0 items-center justify-between gap-3 py-1">
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-sm">{p.label}</span>
+                {(p.required || p.kind === "local" || (p.status && !p.status.ok)) && (
+                  <span className={cn("truncate text-xs", p.status && !p.status.ok ? "text-destructive" : "text-muted-foreground")}>
+                    {[p.kind === "local" && "local", p.required && "required", p.status && !p.status.ok && "failed"].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </span>
+              {p.toggleable ? (
+                <Switch checked={p.on} onCheckedChange={(on) => togglePlugin(p.name, on)} aria-label={`Plugin ${p.label}`} />
+              ) : (
+                <span className="shrink-0 text-xs text-muted-foreground">always on</span>
+              )}
             </label>
           ))}
         </div>
+        <button
+          type="button"
+          onClick={() => go("plugins")}
+          className="flex min-h-9 w-full min-w-0 items-center gap-2 text-left text-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <span className="min-w-0 flex-1 truncate">Every plugin and its settings</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{pluginSummary(c)}</span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground/60" />
+        </button>
       </Section>
 
       <Section label="Nightly routine">

@@ -34,6 +34,37 @@ export type ActivityNode = {
   runs7d: number
   children: ActivityNode[]
 }
+export type PluginKind = "standard" | "local"
+// One plugin in the activity snapshot; kind and required come with a registered manifest (server/activity.ts).
+export type ActivityPlugin = { id: string; label: string; on: boolean; kind?: PluginKind; required?: boolean }
+// A registered plugin's public metadata (server/plugins.ts PluginManifest): no handlers, no secrets.
+export type PluginManifest = {
+  name: string
+  required: boolean
+  kind?: PluginKind
+  description?: string
+  version?: string
+  ui?: { sidebarId?: string; label?: string; hash?: string }
+  docThread?: number | string
+  settings: string[]
+}
+// How a plugin's setup went on this start (server/plugins.ts PluginStatus).
+export type PluginStatus = { name: string; ok: boolean; error?: string; extensions: string[]; kind?: PluginKind; description?: string }
+// A setting a plugin declares in its configSchema: the same shape as the core schema, as plain JSON (a text
+// setting's match arrives as its source string).
+export type PluginSettingDef = {
+  group?: string
+  type: Setting["type"]
+  label: string
+  help: string
+  default: unknown
+  applies?: "restart"
+  options?: Record<string, string>
+  min?: number
+  max?: number
+  step?: number
+  unit?: string
+}
 export type ActivitySnapshot = {
   mutedRooms: number[]
   mutedThreads: number[]
@@ -41,7 +72,7 @@ export type ActivitySnapshot = {
   activeWatchers: number
   totalWatchers: number
   runs7d: number
-  plugins: { id: string; label: string; on: boolean }[]
+  plugins: ActivityPlugin[]
   nightly: { on: boolean; time: string; model: string; account: string; jobs: string[] }
   tree: ActivityNode[]
 }
@@ -57,6 +88,9 @@ export type Config = {
   watchers: Watcher[]
   activity?: ActivitySnapshot
   picks: { threads: Pick; workers: Pick; nightly: Pick }
+  plugins?: PluginManifest[]
+  pluginSchemas?: Record<string, Record<string, PluginSettingDef>>
+  pluginStatuses?: PluginStatus[]
 }
 
 let config: Config | undefined
