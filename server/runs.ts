@@ -165,13 +165,30 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 export interface AdmitGuard {
 	/** When set, no other job of this todo may be in flight, except the ones this job waits for. */
 	todo?: string;
+	/** Optional comparison independent of the in-flight exception for parallel and dependent work. */
+	observed?: { thread: string; todo: string; id: string | null };
 	except: string[];
 	/** The submitting app, and how many jobs it may have in flight. No number, no cap. */
 	via: string;
 	maxActive?: number;
 }
+export class LatestJobConflict extends Error {
+	readonly latestJob: string | null;
+	constructor(id: string | null) {
+		super(`conflict: latest job changed (latestJob=${id ?? "null"})`);
+		this.latestJob = id;
+	}
+}
 const IN_FLIGHT = "kind = 'run' AND status IN ('waiting','queued','running','asking')";
 const checkAdmit = (d: ReturnType<typeof stateDb>, g: AdmitGuard) => {
+	if (g.observed) {
+		// Same transaction as registration, after nonce replay. UPSERT preserves insertion order
+		// across settlement, retries of the same run and late updates to an older run.
+		const { thread, todo, id } = g.observed;
+		const latest = d.prepare("SELECT id FROM runs WHERE kind='run' AND thread=? AND todo=? ORDER BY rowid DESC LIMIT 1")
+			.get(thread, todo) as { id: string } | undefined;
+		if ((latest?.id ?? null) !== id) throw new LatestJobConflict(latest?.id ?? null);
+	}
 	const busy = g.todo === undefined ? undefined : (d.prepare(`SELECT id FROM runs WHERE ${IN_FLIGHT} AND todo = ? ORDER BY started`).all(g.todo) as { id: string }[])
 		.find((r) => !g.except.includes(r.id));
 	if (busy) throw new Error(`conflict: todo ${g.todo} already has job ${busy.id}`);

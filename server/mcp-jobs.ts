@@ -55,6 +55,7 @@ export const jobSubmit = z.strictObject({
 	/** The todo it serves, with the todos revision the caller read. */
 	todo: z.string().min(1).max(80).optional(),
 	base: z.int().nonnegative().optional(),
+	ifLatestJob: z.string().regex(JOB_ID).nullable().optional().describe("Require this thread and Todo's latest registered run ID, or null for no prior run. Omit to skip the comparison."),
 	/** Allow it beside other jobs of the same todo. */
 	parallel: z.boolean().default(false),
 	workspace: z.string().regex(NAME),
@@ -67,6 +68,7 @@ export const jobSubmit = z.strictObject({
 	notify: z.enum(JOB_NOTIFY).default("passive"),
 })
 	.refine((a) => a.todo === undefined || (a.thread !== undefined && a.base !== undefined), "a todo needs its thread and base")
+	.refine((a) => a.ifLatestJob === undefined || a.todo !== undefined, "ifLatestJob needs a todo")
 	.refine((a) => a.notify === "passive" || a.thread !== undefined, "notify needs a thread");
 export type JobSubmit = z.output<typeof jobSubmit>;
 export const jobReceiptInput = z.strictObject({ nonce: nonce.optional(), id: z.string().regex(JOB_ID).optional() })
@@ -93,6 +95,7 @@ const viaOf = (app: string): string => `mcp:${app}`;
 /** One key per app and nonce, whichever thread it names. */
 export const jobKey = (app: string, n: string): string => requestKey(`mcp.${app}`, n);
 const requestKey = (scope: string, n: string) => `${scope}.${createHash("sha256").update(n).digest("hex").slice(0, 32)}`;
+// Like base, ifLatestJob conditions a new admission. It does not change the work a nonce names.
 const digestOf = (a: JobSubmit): string =>
 	createHash("sha256").update(JSON.stringify([a.thread, a.todo, a.workspace, a.task, a.model, a.account, a.host?.toLowerCase() ?? null, [...new Set(a.after ?? [])].sort(), a.notify, ...(a.parallel ? ["parallel"] : [])])).digest("hex");
 
@@ -243,7 +246,11 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 			requestDigest: digestOf(a),
 			via,
 			workspace: a.workspace,
-			admit: { ...(todo !== undefined && !a.parallel && { todo }), except: a.after ?? [], via, ...(jobs.maxActive !== undefined && { maxActive: jobs.maxActive }) },
+			admit: {
+				...(todo !== undefined && !a.parallel && { todo }),
+				...(todo !== undefined && a.ifLatestJob !== undefined && { observed: { thread: String(a.thread), todo, id: a.ifLatestJob } }),
+				except: a.after ?? [], via, ...(jobs.maxActive !== undefined && { maxActive: jobs.maxActive }),
+			},
 			defer: true,
 		});
 	} catch (e) {

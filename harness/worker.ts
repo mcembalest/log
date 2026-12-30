@@ -9,6 +9,7 @@ import { workerSelection } from "./drivers.ts";
 const fields = jobSubmit.shape;
 const input = z.strictObject({
 	nonce: fields.nonce, todo: fields.todo.unwrap(), base: fields.base.unwrap(),
+	ifLatestJob: fields.ifLatestJob,
 	task: fields.task, model: fields.model, account: fields.account,
 	notify: fields.notify.removeDefault().default("wake"),
 });
