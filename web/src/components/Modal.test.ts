@@ -47,6 +47,7 @@ describe("Plex routes (lib/modals)", () => {
     expect(parse("#system/settings")).toEqual({ kind: "system", tab: "settings" })
     expect(parse("#system/memory")).toEqual({ kind: "system", tab: "memory" })
     expect(parse("#system/design")).toEqual({ kind: "system", tab: "design" })
+    expect(parse("#system/thread")).toEqual({ kind: "system", tab: "thread" })
     expect(parse("#system/bogus")).toBeUndefined()
     expect(parse("#cost/workers")).toEqual({ kind: "cost", span: "workers" })
   })

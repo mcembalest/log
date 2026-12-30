@@ -1,7 +1,7 @@
 // Every modal in log's view is an entry on one stack, and every entry is a hash: #plex, #library, #artifacts,
 // #todos (the systems in the sidebar), and #plex/<cel> (the workers and their terminals; the legacy #sheet, #workers
 // and #system/workers open it too), #file/<path>, #artifact/<id>, #todo/<id>,
-// #teach/<topic>, #teach/<topic>/<part> (a part of a picture), #cost (#cost/workers), #memory, #doc/<owner>/<path> (a file beside its owner thread). Opening pushes
+// #teach/<topic>, #teach/<topic>/<part> (a part of a picture), #cost (#cost/workers), #system (#system/memory, #system/design, #system/thread: its docked thread), #memory, #doc/<owner>/<path> (a file beside its owner thread). Opening pushes
 // a history entry whose hash is the new top, so the address restores the top modal, a reload restores the whole stack
 // (it is kept in history.state), and Back, a phone's back gesture or the browser's, closes the top one. A modal
 // opened from another stacks on it; closing it returns to the one below.
@@ -13,7 +13,7 @@ import { REF } from "@/lib/instance"
 
 export type ToposTab = "organigram" | "timeweave" | "timewire" | "files"
 export type ToposFocus = "membrane" | "obligations" | "threads"
-export type SystemTab = "settings" | "memory" | "design"
+export type SystemTab = "settings" | "memory" | "design" | "thread"
 
 export type Modal =
   | { kind: "topos"; tab?: ToposTab; focus?: ToposFocus; roomId?: number }
@@ -137,7 +137,7 @@ export function parse(hash: string): Modal | undefined {
       }
       return !arg
         ? { kind: "system" }
-        : arg === "settings" || arg === "memory" || arg === "design"
+        : arg === "settings" || arg === "memory" || arg === "design" || arg === "thread"
           ? { kind: "system", tab: arg }
           : undefined
     case "files": {
