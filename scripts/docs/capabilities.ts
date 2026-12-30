@@ -59,7 +59,7 @@ export function renderSystemMapTable(anchors?: ReadonlySet<string>): string {
 			cap.anchor && (!anchors || anchors.has(cap.anchor))
 				? `<a href="#${esc(cap.anchor)}"><strong>${esc(cap.name)}</strong></a>`
 				: `<strong>${esc(cap.name)}</strong>`;
-		return `<tr id="cap-${esc(cap.id)}"><td><div class="cap-head">${titleCell} ${badge}</div><div class="cap-sources">${links}</div></td><td><div class="cap-io"><span class="cap-k">In</span> ${esc(cap.inputs)}</div><div class="cap-io"><span class="cap-k">Out</span> ${esc(cap.outputs)}</div></td><td>${esc(cap.invariants)}</td></tr>`;
+		return `<tr id="cap-${esc(cap.id)}"><td><div class="cap-head">${titleCell} ${badge}</div><details class="cap-evidence"><summary>Sources (${cap.sources.length})</summary><div class="cap-sources">${links}</div></details></td><td><div class="cap-io"><span class="cap-k">In</span> ${esc(cap.inputs)}</div><div class="cap-io"><span class="cap-k">Out</span> ${esc(cap.outputs)}</div></td><td>${esc(cap.invariants)}</td></tr>`;
 	}).join("\n");
 	return `<div class="table-scroll"><table class="system-map" data-group="capability"><thead><tr><th>Capability &amp; source</th><th>Inputs / Outputs</th><th>Invariants</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }

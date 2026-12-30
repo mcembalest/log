@@ -89,7 +89,7 @@ export const labelSize = (e: GEdge) => {
 const log: Graph = {
   id: "log",
   label:
-    "The main chat connects to Library, Memory, Todos and Files. Workers handle long or parallel jobs and report back to the thread that asked.",
+    "You can talk to Main or open a folder or file directly. Each thread keeps its own history. Threads can run jobs through Rex.",
   // The user's drawing (~/Artifacts/Log/drawing.jpg): the user over the main chat, the organs hanging from it, Workers at the end
   // of its line. UI and Usage cut across everything, so they are the tab's one line, not peers in the graph.
   elk: { "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.spacing.nodeNode": "22" },
@@ -127,11 +127,12 @@ const log: Graph = {
         { rel: "containment", pin: "server/organs.ts#ORGAN_THREADS", level: "declared" },
       ],
     },
-    // A thread sets its own job, only for long or parallel work (the rexcel tool); the job's notes come back to it.
+    // One path from Main. Other authorized threads can also submit jobs.
     {
       from: "main", to: "workers", label: "jobs", both: true, straight: true, part: "log/bus", trip: 3, back: 4,
       ev: [
         { rel: "call", pin: "log.ts#rexcel", level: "declared" },
+        { rel: "call", pin: "harness/worker.ts#workerTool", level: "declared" },
         { rel: "transport", pin: "log.ts#deliver", level: "declared" },
       ],
     },
@@ -327,11 +328,11 @@ const artifacts: Graph = {
 const workers: Graph = {
   id: "workers",
   label:
-    "A thread runs a job: its record is written and a program starts in a Rex window. The program gives Claude the prompt, writes the record as it goes, and Claude commits to the branch job/<id>, which the thread lands on main. log reads the record and tells the thread how it ended.",
+    "A thread can delegate a job. The runner records progress and the result. A worker can commit to a job branch. Landing that branch is a separate step.",
   nodes: [
     { id: "asker", name: "a thread", part: "workers/asker", p: 0 },
     { id: "program", name: "runner.ts", mono: true, size: SIZE.small, part: "workers/program", p: 2 },
-    { id: "agent", name: "Claude", part: "workers/agent", p: 3 },
+    { id: "agent", name: "worker", part: "workers/agent", p: 3 },
     { id: "log", name: "log", part: "workers/log", p: 1 },
     { id: "jobs", name: "jobs/<id>.json", mono: true, size: SIZE.small, part: "workers/jobs", p: 2 },
     { id: "branch", name: "job/<id>", mono: true, size: SIZE.small, part: "workers/branch", p: 4 },
@@ -353,7 +354,7 @@ const workers: Graph = {
 const jobLife: Graph = {
   id: "job-life",
   label:
-    "A job's record: queued, then running, then DONE, FAILED or stopped, and landed if it committed. A job that waits for others is waiting first. One that asks a question is asking until a reply runs it again.",
+    "A job can wait for dependencies or a reply. When it finishes, the record keeps the outcome. A branch with commits can be landed separately.",
   elk: { "elk.layered.feedbackEdges": "true" },
   nodes: [
     { id: "waiting", name: "waiting", mono: true, part: "workers/wait" },
@@ -378,7 +379,7 @@ const jobLife: Graph = {
 const usage: Graph = {
   id: "usage",
   label:
-    "Every thread's call writes an entry and a span in telemetry.sqlite; Claude Code's calls are indexed into cc-call; on the laptops it also posts them to cc-otel. Usage reads all four, ties Claude Code's calls to their jobs by the job records, and shows the user.",
+    "Usage draws on thread entries, request spans, job records and Claude Code calls. Today separates metered cost and plan equivalents. Health shows cache costs, Lifetime shows history and Workers compares jobs.",
   // Four stores in one row: a little less room between names, so the row and its labels fit the frame. Job records,
   // which tie Claude Code's calls to their jobs, are in the reads' part (Workers draws them).
   elk: { "elk.spacing.nodeNode": "8" },
@@ -405,7 +406,7 @@ const usage: Graph = {
     { from: "telemetry", to: "view", part: "usage/thread-reads", trip: 4, ev: [{ rel: "data", pin: "usage/costhistory.ts#dailyCost", level: "tested", witness: "usage/accounting.test.ts#dailyCost" }, { rel: "data", pin: "usage/costhistory.ts#telemetryPath", level: "declared" }] },
     { from: "cc", to: "view", part: "usage/thread-reads", trip: 4, ev: [{ rel: "data", pin: "usage/costhistory.ts#dailyCost", level: "tested", witness: "usage/accounting.test.ts#dailyCost" }, { rel: "data", pin: "usage/claudecode.ts#claudeCodeCalls", level: "tested", witness: "usage/claudecode.test.ts#claudeCodeCalls" }] },
     // The laptops' cc-otel rows (usage/views.sql laptops).
-    { from: "otel", to: "view", part: "usage/thread-reads", trip: 4, ev: [{ rel: "data", pin: "web/src/components/CostToday.tsx#useLaptops", level: "declared" }] },
+    { from: "otel", to: "view", part: "usage/thread-reads", trip: 4, ev: [{ rel: "data", pin: "usage/overview.ts#createOverview", level: "declared" }] },
     { from: "view", to: "max", label: "shows", part: "usage/view", trip: 5, ev: [{ rel: "data", pin: "web/src/components/CostExplorer.tsx#CostModal", level: "declared" }] },
   ],
 }
@@ -475,7 +476,7 @@ const message: Graph = {
 const job: Graph = {
   id: "job",
   label:
-    "A job: a thread writes a prompt with rexcel run; runner.ts runs Claude on it, contained in a worktree; the job's record keeps its time, cost and result; how it ended comes back to the thread as a note; the thread lands its branch.",
+    "One contained Claude job. The thread starts it with rexcel run, receives a completion note and can land the branch with rexcel land.",
   nodes: [
     { id: "thread", name: "a thread", size: SIZE.big, part: "workers/asker", p: 0 },
     { id: "set", name: "rexcel run", mono: true, part: "workers/set", p: 1 },

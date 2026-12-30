@@ -1,5 +1,9 @@
 // Deterministic, zero-private-data fixture for the static demo build and local UI preview loop.
 // Every timestamp is pinned relative to NOW so snapshots, layouts, and tests stay reproducible.
+import type { CongestionSnapshot } from "@/components/CongestionQueues"
+import type { Overview } from "@/lib/usageOverview"
+import type { MeshSnapshot } from "@/components/explorer/mesh-layout"
+import type { TimewireData } from "@/components/explorer/timewire-model"
 import type { ToposEntities } from "@/components/explorer/topos-types"
 import type { WeaveCells, WeaveData, WeaveMinutes } from "@/components/explorer/weave-types"
 import { BUILTIN_SCHEMES, DEFAULT_VISUAL_IDENTITY, renderVisualCss } from "@/lib/visual-tokens"
@@ -40,6 +44,7 @@ export type DemoTodo = {
   id: string
   text: string
   status: "pending" | "active" | "done"
+  boundary?: "pinned"
   owner: number | "main"
   who: "log" | "max"
   next?: string
@@ -125,7 +130,7 @@ export const sources: Record<number, Record<number, { title: string; type: strin
 export const metaOf = (id: number) => {
   const item = artifacts.find((a) => a.id === id)
   if (!item) return null
-  const versions = Object.entries(sources[id]).map(([n, v]) => ({ n: Number(n), at: v.at }))
+  const versions = Object.entries(sources[id]).map(([n, v]) => ({ n: Number(n), at: v.at, message: v.title, who: item.title }))
   return { ...item, versions }
 }
 
@@ -147,7 +152,7 @@ export const mainMessages: DemoMessage[] = [
   {
     id: 10_002,
     role: "assistant",
-    text: "Demo mode is running locally with a deterministic fixture and fail-closed API/media guards. Open Topos (`#topos/organigram` or `#topos/timeline`) or a Log file to inspect.",
+    text: "Topos · Organigram, Timeweave, Timewire",
     at: NOW - 17 * 60_000,
     cost: 0.004,
   },
@@ -177,6 +182,7 @@ export const todos: DemoTodo[] = [
     id: "preview-loop",
     text: "Keep local UI preview and browser paint under 500ms",
     status: "active",
+    boundary: "pinned",
     owner: 202,
     who: "log",
     next: "Run per-worktree loopback preview and record FCP/paint metrics.",
@@ -209,6 +215,10 @@ export const jobs = [
     name: "Verify demo build and browser paint",
     todo: "preview-loop",
     thread: 202,
+    kind: "agent" as const,
+    model: "Demo",
+    usage: { calls: 1, tokens: 800, cost: 0.01, unpriced: 0, confidence: "high", why: "Demo" },
+    formula: "> Verify demo build and browser paint",
     addr: "1.0",
     status: "done",
     outcome: "DONE",
@@ -232,22 +242,75 @@ export const screens: Record<string, string> = {
   "1.0": "demo preview: 0 errors, FCP < 250ms, all unmocked endpoints blocked\r\n",
 }
 
-export const jobCosts: Record<string, number> = { "demo-job-1": 0.01 }
+export const jobCosts: Record<string, number> = Object.fromEntries(jobs.map((j) => [j.id, j.usage.cost]))
 export const todoCosts: Record<string, number> = { "preview-loop": 0.01 }
 export const threadCosts: Record<string, number> = { "201": 0.002, "202": 0.004, "203": 0.002 }
 export const roomCosts: Record<string, number> = { "100": 0.006, "101": 0.002 }
 
-export const costDaily = (byHour: boolean) => ({
-  at: NOW,
-  buckets: byHour
-    ? [
-        { key: "08:00", total: 0.01, claudeCode: 0, causes: { chat: 0.01 }, threads: { "202": 0.01 } },
-      ]
-    : [
-        { key: "2025-10-09", total: 0.01, claudeCode: 0, causes: { chat: 0.01 }, threads: { "202": 0.01 } },
-      ],
-  total: 0.01,
-})
+// A single synthetic day, with the same file ids and amounts as the sidebar.
+// Keep the public fixture clock fixed even when the browser opens Today on another date.
+const date = new Date(NOW).toISOString().slice(0, 10)
+const from = Date.parse(date)
+const hour = Math.floor((NOW - from) / 3600_000)
+const start = from + hour * 3600_000
+const total = Object.values(threadCosts).reduce((a, b) => a + b, 0)
+const tokens = { input: 600, output: 200, cacheRead: 0, cacheWrite: 0 }
+const rows = artifacts.map(({ id, title }) => ({
+  id, title, usd: threadCosts[id], calls: 1, avgContext: 200, cacheHitRate: 0, coldUsd: 0, busts: 0,
+}))
+const calls = rows.length
+const model = "Demo"
+export const congestion: CongestionSnapshot = {
+  at: NOW, owners: [],
+  summary: {
+    owners: 0, blockedOwners: 0, activeOwners: 0, unownedActive: 0,
+    queued: 0, oldestQueuedMs: null, running: 0, awaitingDelivery: 0, oldestAwaitingDeliveryMs: null,
+    handoffAsks: 0, oldestHandoffAskMs: null, review: "unknown",
+  },
+}
+
+export const overview: Overview = {
+  at: NOW, day: date, isToday: true, from, to: from + 86400_000,
+  summary: {
+    totalUsd: total, planEquivUsd: total, meteredUsd: 0, yesterdayTotalUsd: 0, cacheHitRate: 0, calls, tokens,
+    laptops: { usd: 0, ap: 0, mbp: 0, other: 0, calls: 0 },
+  },
+  quota: {},
+  payers: [{
+    id: "demo", label: "Demo", model, who: "Demo", billing: "Plan", harness: "Pi", metered: false,
+    turns: calls, tokens, usd: total, cacheHitRate: 0, fundingCategory: "unknown",
+  }],
+  hourly: Array.from({ length: 24 }, (_, h) => ({
+    hour: h, start: from + h * 3600_000, anthropic: h === hour ? total : 0, claudeCode: 0, geminiApi: 0, geminiPro: 0,
+    cacheRead: 0, cacheWrite: 0, io: h === hour ? total : 0, tokens: h === hour ? tokens.input + tokens.output : 0, calls: h === hour ? calls : 0,
+  })),
+  threads: rows,
+  health: {
+    windowDays: 7, totalUsd: total, calls, cacheHitRate: 0, threads: rows, reactions: [],
+    anatomy: {
+      cacheWriteColdUsd: 0, cacheWriteBustUsd: 0, cacheWriteTurnUsd: 0, cacheReadUsd: 0,
+      inputUsd: total / 2, outputUsd: total / 2, bustCount: 0, coldCount: 0,
+    },
+    decisions: {
+      recall: { runs: 0, filtered: 0, poolTotal: 0, keptTotal: 0, avgClsMs: 0, cost: 0 },
+      mail: { total: 0, deferred: 0, delivered: 0, cost: 0 },
+    },
+  },
+}
+
+export const costDaily = (by: string | null) => {
+  const causes = { io: total, cacheRead: 0, turn: 0, idle: 0, compaction: 0, compactionCall: 0, query: 0, warm: 0 }
+  const models = { [model]: total }
+  return {
+    at: NOW, by: by ?? "day", total, lifetime: total, models, reconciled: 0, shocks: [], moments: [],
+    causes, threads: threadCosts, titles: Object.fromEntries(rows.map((r) => [r.id, r.title])),
+    days: [{
+      date, start: by === "minute" ? Math.floor(NOW / 60_000) * 60_000 : by === "hour" ? start : from,
+      total, calls, causes, threads: threadCosts, tokens, models,
+      cost: { input: total / 2, output: total / 2, cacheRead: 0, cacheWrite: 0, other: 0 },
+    }],
+  }
+}
 
 export const toolCalls: Record<string, unknown> = {}
 
@@ -333,74 +396,18 @@ export const buildSheaf = (sinceParam?: number, untilParam?: number, bucketCount
     const wave = (i % 7 === 0 ? 3 : i % 3 === 0 ? 1 : 0)
     return { start, end, turns: wave, edges: i % 9 === 0 ? 1 : 0, workers: i % 12 === 0 ? 1 : 0, total: wave + (i % 9 === 0 ? 1 : 0) }
   })
-  const nodes = [
-    {
-      id: 1,
-      title: "Main",
-      home: null,
-      room: false,
-      state: "idle",
-      turns: [{ at: until - 20 * 60_000, side: "in", w: 2 }, { at: until - 19 * 60_000, side: "out", w: 3 }],
-      turnCount: 2,
-      usd: 0.004,
-      lastAt: until - 19 * 60_000,
-      openTodos: 1,
-      gates: 0,
-      queuedMail: 0,
-      runningWorkers: 0,
-      waits: 0,
-    },
-    {
-      id: 100,
-      title: "Workspace",
-      home: null,
-      room: true,
-      state: "idle",
-      turns: [{ at: until - 30 * 60_000, side: "out", w: 2 }],
-      turnCount: 1,
-      usd: 0.006,
-      lastAt: until - 30 * 60_000,
-      openTodos: 1,
-      gates: 0,
-      queuedMail: 0,
-      runningWorkers: 0,
-      waits: 0,
-    },
-    {
-      id: 201,
-      title: "Architecture Notes",
-      home: 100,
-      room: false,
-      type: "markdown",
-      state: "idle",
-      turns: [{ at: until - 14 * 60_000, side: "in", w: 1 }, { at: until - 13 * 60_000, side: "out", w: 2 }],
-      turnCount: 2,
-      usd: 0.002,
-      lastAt: until - 13 * 60_000,
-      openTodos: 0,
-      gates: 0,
-      queuedMail: 0,
-      runningWorkers: 0,
-      waits: 0,
-    },
-    {
-      id: 202,
-      title: "UI Surface Guide",
-      home: 100,
-      room: false,
-      type: "markdown",
-      state: "idle",
-      turns: [{ at: until - 28 * 60_000, side: "out", w: 2 }],
-      turnCount: 1,
-      usd: 0.004,
-      lastAt: until - 28 * 60_000,
-      openTodos: 1,
-      gates: 0,
-      queuedMail: 0,
-      runningWorkers: 0,
-      waits: 0,
-    },
-  ]
+  const nodes = [...rooms, ...artifacts].map(({ id, title, home, updatedAt }) => {
+    const file = artifacts.find((item) => item.id === id)
+    const lastAt = Math.min(updatedAt, until - 60_000)
+    const owned = todos.filter((t) => t.owner === id && t.status !== "done")
+    return {
+      id, title: id === 1 ? "Main" : title, home, room: !file, type: file?.type, state: "idle",
+      turns: [{ at: lastAt - 60_000, side: "in", w: 1 }, { at: lastAt, side: "out", w: 2 }],
+      turnCount: 2, usd: threadCosts[id] ?? roomCosts[id] ?? 0, lastAt,
+      openTodos: owned.length, gates: owned.filter((t) => t.gate).length,
+      queuedMail: 0, runningWorkers: 0, waits: 0,
+    }
+  })
   const edges = [
     {
       id: "demo-edge-1",
@@ -422,18 +429,9 @@ export const buildSheaf = (sinceParam?: number, untilParam?: number, bucketCount
       preview: "Recorded FCP and appPaint metrics",
     },
   ].filter((e) => e.at >= since && e.at <= until)
-  const sheafWorkers = [
-    {
-      id: "demo-job-1",
-      thread: 202,
-      name: "Verify demo build and browser paint",
-      cel: "1.0",
-      status: "done",
-      started: until - 25 * 60_000,
-      ended: until - 24 * 60_000,
-      cost: 0.01,
-    },
-  ].filter((w) => w.started >= since && w.started <= until)
+  const sheafWorkers = jobs.map(({ id, thread, name, addr, status, start, end, cost }) => ({
+    id, thread, name, cel: addr, status, started: start, ended: end, cost,
+  })).filter((w) => w.started >= since && w.started <= until)
   return {
     since,
     now: until,
@@ -545,7 +543,7 @@ export const buildWeave = (): WeaveData => {
       hours: weaveCells(messages, HOUR),
     })),
     links: s.edges.map((e) => ({
-      id: e.id, at: e.at, from: e.from, to: e.to, kind: e.kind, truth: e.truth as "read" | "incorporated", preview: e.preview,
+      id: e.id, at: e.at, from: e.from, to: e.to, kind: e.kind, truth: e.truth as "read" | "incorporated",
     })),
     workers: s.workers.map(({ id, thread, name, cel, status, started, ended }) => ({ id, thread, name, cel, status, started, ended })),
   }
@@ -573,5 +571,53 @@ export const buildTopos = (): ToposEntities => {
     threads: threads.map(({ id, title, home, room, hours }) => ({
       id, title, home, room, total: hours.reduce((n, v, i) => (i % 3 ? n + v : n), 0),
     })),
+  }
+}
+
+export const meshSnapshot = (): MeshSnapshot => ({
+  at: NOW, lastEntryId: 0, clients: [], events: [],
+})
+
+/** Roll up the same history as Timeweave. Demo folders are one level deep and days are UTC. */
+export const buildTimewire = (): TimewireData => {
+  const weave = buildWeave()
+  const first = Math.floor(weave.bounds.minAt / DAY)
+  const dayOf = (at: number) => Math.floor(at / DAY) - first
+  const days = Array.from({ length: dayOf(NOW) + 1 }, (_, i) => new Date((first + i) * DAY).toISOString().slice(0, 10))
+  const zeros = (): number[] => days.map(() => 0)
+  const daily = {
+    user: zeros(), assistant: zeros(), third: zeros(), event: zeros(), total: zeros(),
+    activeThreads: zeros(), newThreads: zeros(), runsAgent: zeros(), runsShell: zeros(), runsOther: zeros(),
+  }
+  const threads = weave.threads.map(({ id, title, home, room, hours }) => {
+    const counts = zeros()
+    for (let i = 0; i < hours.length; i += 3) {
+      const day = dayOf(hours[i] * HOUR)
+      daily.user[day] += hours[i + 1]
+      daily.assistant[day] += hours[i + 2]
+      counts[day] += hours[i + 1] + hours[i + 2]
+    }
+    const firstDay = counts.findIndex(Boolean)
+    const lastDay = counts.length - 1 - [...counts].reverse().findIndex(Boolean)
+    daily.newThreads[firstDay]++
+    counts.forEach((n, day) => {
+      daily.total[day] += n
+      if (n) daily.activeThreads[day]++
+    })
+    return {
+      id, title, home, topRoomId: room ? id : home, isRoom: room, isOrgan: false,
+      firstDay, lastDay, counts: counts.slice(firstDay, lastDay + 1),
+      total: counts.reduce((a, b) => a + b, 0), maxDaily: Math.max(...counts),
+    }
+  })
+  for (const job of jobs) daily.runsAgent[dayOf(job.start)]++
+  return {
+    root: weave.root, tz: "UTC", generatedAt: NOW, lastEntryId: 0, scope: { roomId: null, title: "Log" },
+    days, daily, threads, maxThreadDaily: Math.max(...threads.map((t) => t.maxDaily)),
+    rooms: rooms.map(({ id, title, home }) => ({ id, title, home, topRoomId: id, depth: home ? 1 : 0, isOrganRoom: false })),
+    links: weave.links.map(({ from, to, at }) => ({
+      from, to, fromKind: typeof from === "number" ? "thread" : "source", day: dayOf(at), count: 1,
+    })),
+    moments: [],
   }
 }

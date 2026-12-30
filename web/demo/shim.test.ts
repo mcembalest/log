@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import * as F from "./fixture"
-import { classifyDemoRequest, handleDemoFetch, routeDemoRequest } from "./shim"
+import { projectTodoLane } from "../../todos/boundary-lane"
+import { buildCableGeometry, rawCountAt } from "../src/components/explorer/timewire-model"
+import { DemoEventSource, classifyDemoRequest, handleDemoFetch, routeDemoRequest } from "./shim"
 
 const ORIGIN = "http://127.0.0.1:5810"
 
@@ -47,6 +49,7 @@ describe("demo fixture and fail-closed shim", () => {
       "/api/explorer/window",
       "/api/explorer/threads",
       "/api/explorer/atlas",
+      "/api/usage/congestion",
       "/api/q/cost-today",
     ]) {
       const res = await routeDemoRequest("GET", new URL(p, ORIGIN))
@@ -66,6 +69,82 @@ describe("demo fixture and fail-closed shim", () => {
       expect(total(t.hours)).toBeGreaterThan(10)
       expect(total(minutes.threads[t.id])).toBe(total(t.hours))
     }
+  })
+
+  test("Topos lenses share the same catalogue, history, workers and message destinations", async () => {
+    const get = (path: string) => routeDemoRequest("GET", new URL("/api/explorer/" + path, ORIGIN))
+    const wire = F.buildTimewire()
+    expect(await (await get("timewire?fresh=1")).json()).toEqual(wire)
+    expect((await get("timewire?room=100")).status).toBe(404)
+    const topos = F.buildTopos()
+    const weave = F.buildWeave()
+    const geometry = buildCableGeometry(wire, topos)
+    expect(topos.threads.map((t) => t.id)).toEqual([...F.rooms, ...F.artifacts].map((t) => t.id))
+    for (const t of topos.threads) {
+      const fiber = geometry.fiberById.get(t.id)!.thread
+      expect(fiber.total).toBe(t.total)
+      expect(fiber.home).toBe(t.home)
+      const cells = weave.threads.find((w) => w.id === t.id)!.hours
+      const days = new Map<string, number>()
+      for (let i = 0; i < cells.length; i += 3) {
+        const day = new Date(cells[i] * 3600_000).toISOString().slice(0, 10)
+        days.set(day, (days.get(day) ?? 0) + cells[i + 1] + cells[i + 2])
+      }
+      wire.days.forEach((day, i) => expect(rawCountAt(fiber, i)).toBe(days.get(day) ?? 0))
+    }
+    expect(wire.daily.runsAgent.reduce((a, b) => a + b)).toBe(weave.workers.length)
+    expect(weave.workers[0].thread).toBe(F.todos.find((t) => t.id === F.jobs[0].todo)!.owner)
+    for (const link of weave.links) {
+      expect(link.preview).toBeUndefined()
+      expect((await get("weave/preview?id=" + link.id)).status).toBe(200)
+      expect(wire.links.some((l) => l.from === link.from && l.to === link.to)).toBe(true)
+    }
+    expect((await get("weave/preview?id=missing")).status).toBe(404)
+  })
+
+  test("direct file links opened before SSE recover the thread and version history", async () => {
+    const get = (suffix: string) => routeDemoRequest("GET", new URL("/api/artifacts/201" + suffix, ORIGIN))
+    const open = (id: number | null) => routeDemoRequest("POST", new URL("/api/artifacts/open", ORIGIN), { id })
+    await open(201)
+    const stream = new DemoEventSource("/api/events")
+    const events: unknown[] = []
+    stream.onmessage = (e) => events.push(JSON.parse(e.data))
+    try {
+      await Promise.resolve()
+      expect(events).toContainEqual({ type: "artifact:meta", id: 201, artifact: F.metaOf(201) })
+      expect(events).toContainEqual(expect.objectContaining({ type: "artifact:reset", id: 201, messages: F.threads[201] }))
+      const versions = await (await get("/versions")).json()
+      expect(await (await get("?version=1")).json()).toMatchObject({ id: 201, n: 1, version: 2, versions, source: F.sources[201][1].source })
+      expect((await get("?version=99")).status).toBe(404)
+    } finally {
+      stream.close()
+      await open(null)
+    }
+  })
+
+  test("Todos uses the offline projection and keeps its owner visible after the demo day", async () => {
+    const url = new URL("/api/todos/boundary", ORIGIN)
+    expect((await routeDemoRequest("GET", url)).status).toBe(404)
+    expect((await routeDemoRequest("POST", new URL(url.href + "/action"))).status).toBe(404)
+    const item = F.todos.find((t) => t.id === F.jobs[0].todo)!
+    expect(projectTodoLane(item, { now: F.NOW + 365 * 86400_000, prs: [], hasOpenParent: false })).toBe("in_motion")
+    expect(F.todoLive[item.id].live).toBe(false)
+  })
+
+  test("Organigram and Usage read synthetic snapshots without live services", async () => {
+    const stream = new DemoEventSource("/api/mesh/stream")
+    const events: unknown[] = []
+    stream.onmessage = (e) => events.push(JSON.parse(e.data))
+    await Promise.resolve()
+    stream.close()
+    expect(events).toEqual([{ type: "mesh:snapshot", ...F.meshSnapshot() }])
+    const res = await routeDemoRequest("GET", new URL("/api/usage/overview", ORIGIN))
+    expect(await res.json()).toEqual(F.overview)
+    const { summary, hourly, threads, payers } = F.overview
+    expect(hourly.reduce((a, b) => a + b.calls, 0)).toBe(summary.calls)
+    expect(threads.reduce((a, b) => a + b.usd, 0)).toBe(summary.totalUsd)
+    expect(payers.reduce((a, b) => a + b.usd, 0)).toBe(summary.planEquivUsd + summary.meteredUsd)
+    expect(F.costDaily("hour").days[0].total).toBe(summary.totalUsd)
   })
 
   test("unmocked /api/*, /media/*, and external URLs are blocked fail-closed without passthrough", async () => {

@@ -96,6 +96,8 @@ const LAYOUTS = JSON.parse(readFileSync(join(ROOT, "web/src/components/teach/lay
 export const TEACH_FIGURES = [
 	{ id: "pilot-whole", graph: "log" },
 	{ id: "fig-artifacts", graph: "artifacts" },
+	{ id: "fig-todos", graph: "todos" },
+	{ id: "fig-usage", graph: "usage" },
 	{ id: "fig-workers", graph: "workers" },
 	{ id: "fig-job", graph: "job" },
 	{ id: "fig-memory", graph: "memory" },

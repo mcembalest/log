@@ -37,7 +37,7 @@ let open: number | null = null
 const emit = (ev: unknown) => views.forEach((l) => l(ev))
 let fontsIn: Promise<void> | undefined
 
-class DemoEventSource extends EventTarget {
+export class DemoEventSource extends EventTarget {
   static readonly CONNECTING = 0
   static readonly OPEN = 1
   static readonly CLOSED = 2
@@ -84,8 +84,11 @@ class DemoEventSource extends EventTarget {
     if (u.pathname.endsWith("/api/events")) {
       this.send({ type: "artifact:list", artifacts: F.artifacts, rooms: F.rooms, open })
       this.send({ type: "reset", messages: state.messages, more: false, busy: state.busy, text: state.live, todos: F.todos, queue: [] })
+      if (open !== null) sendThreadState(open, this.send)
       views.add(this.send)
       this.off = () => views.delete(this.send)
+    } else if (u.pathname.endsWith("/api/mesh/stream")) {
+      this.send({ type: "mesh:snapshot", ...F.meshSnapshot() })
     } else if (u.pathname.endsWith("/api/cel/stream")) {
       const blocks = (u.searchParams.get("block") ?? "").split(",").filter(Boolean)
       blocks.forEach((block) => {
@@ -178,14 +181,16 @@ function sendThread(id: number, body: { text?: string }) {
   })
 }
 
+// Deep links can open before the event stream connects. Replay the current thread to that subscriber.
+function sendThreadState(id: number, send: Listener) {
+  send({ type: "artifact:reset", id, messages: threads[id] ?? [], busy: false, text: "", queue: [] })
+  const meta = F.metaOf(id)
+  if (meta) send({ type: "artifact:meta", id, artifact: meta })
+}
+
 function openThread(id: number | null) {
   open = id
-  if (id === null) return
-  setTimeout(() => {
-    const meta = F.metaOf(id)
-    if (meta) emit({ type: "artifact:meta", id, artifact: meta })
-    emit({ type: "artifact:reset", id, messages: threads[id] ?? [], busy: false, text: "", queue: [] })
-  }, 10)
+  if (id !== null) sendThreadState(id, emit)
 }
 
 // ---- Pure route table (fail-closed on any unmocked path) ----
@@ -249,7 +254,13 @@ export async function routeDemoRequest(method: string, u: URL, body?: Json): Pro
   if (p === "/api/trace") return none()
   if (p === "/api/context" || /^\/api\/artifacts\/\d+\/context$/.test(p)) return json(F.context)
 
-  // Explorer / Topos
+  // Topos
+  if (p === "/api/mesh/snapshot" && method === "GET") return json(F.meshSnapshot())
+  if (p === "/api/explorer/timewire" && method === "GET" && !q.has("room")) return json(F.buildTimewire())
+  if (p === "/api/explorer/weave/preview" && method === "GET") {
+    const link = F.buildSheaf().edges.find((edge) => edge.id === q.get("id"))
+    return link ? json({ text: link.preview }) : none()
+  }
   if (p === "/api/explorer/topos") return json(F.buildTopos())
   if (p === "/api/explorer/weave") return json(F.buildWeave())
   if (p === "/api/explorer/weave/minutes") {
@@ -284,7 +295,7 @@ export async function routeDemoRequest(method: string, u: URL, body?: Json): Pro
   }
 
   // Named usage queries
-  if (p === "/api/q/cost-today") return json({ value: 0.01, rows: [] })
+  if (["/api/q/cost-today", "/api/q/cost-span", "/api/q/lifetime"].includes(p)) return json({ value: F.overview.summary.totalUsd, rows: [] })
 
   // Artifacts and rooms
   if (p === "/api/artifacts/open" && method === "POST") return openThread(((body ?? {}) as { id?: number | null }).id ?? null), ok()
@@ -311,21 +322,38 @@ export async function routeDemoRequest(method: string, u: URL, body?: Json): Pro
     const id = Number(m[1])
     if (method !== "GET") return none(403)
     const vs = F.sources[id]
-    if (!vs) return none()
+    const meta = F.metaOf(id)
+    if (!vs || !meta) return none()
     const n = Number(q.get("version") ?? Math.max(...Object.keys(vs).map(Number)))
-    return vs[n] ? json({ n, ...vs[n] }) : none()
+    return vs[n] ? json({ ...meta, n, ...vs[n], message: vs[n].title }) : none()
+  }
+  if ((m = /^\/api\/artifacts\/(\d+)\/(versions|messages)$/.exec(p)) && method === "GET") {
+    const id = Number(m[1])
+    const meta = F.metaOf(id)
+    if (!meta) return none()
+    if (m[2] === "versions") return json(meta.versions)
+    const before = Number(q.get("before"))
+    return json({ messages: (threads[id] ?? []).filter((msg) => !before || msg.id < before), more: false, pendingMail: [] })
   }
   if (p === "/api/rooms") return none(403)
 
   // Todos
   if (p === "/api/todos") return json({ live: F.todoLive })
-  if ((m = /^\/api\/todos\/(.+)$/.exec(p))) return method === "GET" ? json(F.todoDetail(decodeURIComponent(m[1]))) : ok()
+  // The real offline projection handles boundary reads. No fake success on boundary actions.
+  if (p === "/api/todos/boundary" || p.startsWith("/api/todos/boundary/")) return none()
+  if ((m = /^\/api\/todos\/([^/]+)$/.exec(p))) {
+    const id = decodeURIComponent(m[1])
+    if (!F.todos.some((t) => t.id === id)) return none()
+    return method === "GET" ? json(F.todoDetail(id)) : ok()
+  }
   if (p === "/api/needs") {
     const gates = F.todos.filter((t) => t.gate && t.status !== "done")
     return json({ needs: gates.length, gates: gates.map(({ id, text: t, gate, choices }) => ({ id, text: t, gate, choices })), count: gates.length, overdue: 0, cap: 5, closedPerDay: 3 })
   }
 
   // Costs
+  if (p === "/api/usage/congestion" && method === "GET") return json(F.congestion)
+  if (p === "/api/usage/overview" && method === "GET") return json(F.overview)
   if (p === "/api/cost/items") {
     if (q.get("explain")) {
       const id = q.get("id") ?? ""
@@ -336,7 +364,7 @@ export async function routeDemoRequest(method: string, u: URL, body?: Json): Pro
     }
     return json(costItems())
   }
-  if (p === "/api/cost/daily") return json(F.costDaily(q.get("by") === "hour"))
+  if (p === "/api/cost/daily") return json(F.costDaily(q.get("by")))
   if (p === "/api/cost/acks") return json({})
   if (p === "/api/cost/ack") return ok()
 

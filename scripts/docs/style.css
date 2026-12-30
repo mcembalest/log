@@ -67,6 +67,7 @@ summary,
 .links a::after,
 .deep-figure > summary::before,
 .fig-details > summary::before,
+.cap-evidence > summary::before,
 article > details > summary::before {
 	content: "";
 	display: inline-block;
@@ -250,6 +251,7 @@ main {
 }
 section,
 .module-view,
+.fig,
 h2,
 tr {
 	scroll-margin-top: 66px;
@@ -666,6 +668,7 @@ summary::-webkit-details-marker {
 }
 .deep-figure > summary::before,
 .fig-details > summary::before,
+.cap-evidence > summary::before,
 article > details > summary::before {
 	transition: transform 0.15s;
 }
@@ -683,11 +686,14 @@ summary:hover {
 .table-scroll {
 	overflow-x: auto;
 }
+.system-map {
+	table-layout: fixed;
+}
 .system-map th,
 .system-map td {
 	vertical-align: top;
 	padding: 10px 8px;
-	overflow-wrap: break-word;
+	overflow-wrap: anywhere;
 	word-break: normal;
 }
 .system-map th:nth-child(1),
@@ -697,6 +703,27 @@ summary:hover {
 .system-map th:nth-child(2),
 .system-map td:nth-child(2) {
 	width: 34%;
+}
+@media (max-width: 760px) {
+	.system-map, .system-map tbody, .system-map tr, .system-map td {
+		display: block;
+	}
+	.system-map thead {
+		position: absolute;
+		clip-path: inset(50%);
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+	}
+	.system-map td:nth-child(n) {
+		width: auto;
+		padding: 4px 0;
+		border: 0;
+	}
+	.system-map tr {
+		padding: 10px 0;
+		border-bottom: var(--hairline) solid var(--line);
+	}
 }
 .cap-head {
 	display: flex;
@@ -719,8 +746,19 @@ summary:hover {
 	flex-wrap: wrap;
 	gap: 4px 6px;
 }
+.cap-evidence {
+	margin: 0;
+}
+.cap-evidence > summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 44px;
+	list-style: none;
+}
 .cap-sources code {
-	white-space: nowrap;
+	white-space: normal;
+	overflow-wrap: anywhere;
 	font-size: 0.78em;
 }
 .cap-sources a {

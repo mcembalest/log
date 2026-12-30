@@ -70,11 +70,11 @@ const ORIGIN = process.env.LOG_ORIGIN ?? "http://localhost:4747"; // read-only G
 // Modules log.ts runs that no picture or part names on purpose, and why (the phrases "drawn as", "box" and "in the
 // words" date from the old Where it runs picture: each is now a thing in a part modal, or deliberately left out).
 const NOT_DRAWN = {
-	"threads.ts": "activity and relationships by thread in Explorer",
+	"threads.ts": "activity and relationships by thread in Topos",
 	"sheaf.ts": "the Topos data (thread hierarchy, conversation stalks, worker spurs, delivery edges, cross-room overlaps, pre-cap room subsites): the Organigram, Room Zoom and Timeline lenses are the picture",
 	"sheaf-scope.ts": "pure room-subsite restriction and boundary-stub projection for Topos room zoom: part of sheaf.ts",
 	"time-window.ts": "shared time-window parsing, two-sided SQLite entry bracketing, global bounds and activity density histograms: part of explorer/http.ts and sheaf.ts",
-	"traffic.ts": "shared per-thread turn and message traffic rollups reused across Explorer and Usage: part of explorer/threads.ts",
+	"traffic.ts": "shared per-thread turn and message traffic rollups reused across Topos and Usage: part of explorer/threads.ts",
 	"artifact-scheme.ts": "shared zero-dep visual scheme declaration and frontmatter helper for artifacts: a library, like htmlSchema.ts, not a mover",
 	"http.ts": "the explorer's routes: plumbing, not a mover",
 	"home.ts": "resolves Log's home directory (~/.log or $LOG_HOME): plumbing, not a mover",
@@ -373,6 +373,8 @@ console.log(`names: ${names} checked`);
 const teachTs = read(join(ROOT, "web/src/lib/teach.ts"));
 const topics = new Set([...teachTs.matchAll(/\{ topic: "(\w+)"/g)].map((m) => m[1]));
 const folded = new Set([...(/FOLDED[^=]*= \{([^}]*)\}/.exec(teachTs)?.[1] ?? "").matchAll(/(\w+):/g)].map((m) => m[1]));
+// The retired lesson is a redirect to the thread list. Its hash is still exercised by room-chart-layout.test.ts.
+const threadRedirect = read(join(ROOT, "web/src/lib/modals.ts")).includes('if (arg === "explorer") return { kind: "topos", tab: "organigram", focus: "threads" }');
 const webFiles = gitFiles.filter((g) => g.startsWith("web/src/") && /\.(tsx?|mjs)$/.test(g));
 let links = 0;
 for (const g of webFiles) {
@@ -380,7 +382,7 @@ for (const g of webFiles) {
 	for (const m of src.matchAll(/#teach\/(\w+)|\blesson="(\w+)"|\btopic="(\w+)"|openTeach\("(\w+)"\)/g)) {
 		const t = m[1] ?? m[2] ?? m[3] ?? m[4];
 		links++;
-		if (!topics.has(t) && !(m[1] && folded.has(t))) fail(`${g}: links to lesson "${t}", which doesn't exist (${[...topics].join(" ")})`);
+		if (!topics.has(t) && !(m[1] && (folded.has(t) || (t === "explorer" && threadRedirect)))) fail(`${g}: links to lesson "${t}", which doesn't exist (${[...topics].join(" ")})`);
 	}
 }
 console.log(`links: ${links} checked against ${topics.size} lessons and ${folded.size} folded names`);
@@ -428,7 +430,7 @@ const words = (s) => s.split(/\s+/).filter(Boolean).length;
 // No words under the pictures: the old surface lines and hint are gone for good.
 for (const k of ["SURFACES", "HINT"]) if (k in PARTS_MOD) fail(`parts.ts: exports ${k}: a tab is its pictures only, no caption or hint (briefs/BRIEF-organ-diagrams-show.md)`);
 // Each tab's lesson: <Surface tab> around its picture and nothing else.
-const TAB_FILE = { explorer: "explorer.tsx", log: "log.tsx", library: "ref.tsx", memory: "memory.tsx", todos: "todos.tsx", artifacts: "artifacts.tsx", workers: "workers.tsx", services: "services.tsx", usage: "usage.tsx", ui: "ui.tsx" };
+const TAB_FILE = { log: "log.tsx", library: "ref.tsx", memory: "memory.tsx", todos: "todos.tsx", artifacts: "artifacts.tsx", workers: "workers.tsx", services: "services.tsx", usage: "usage.tsx", ui: "ui.tsx" };
 for (const t of tabs) {
 	const f = TAB_FILE[t];
 	if (!f || !existsSync(join(TEACH, f))) {

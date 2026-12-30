@@ -239,11 +239,6 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map" data-roles="diagram">${mapInline}</figure>`;
 	const overviewAlt = required(readme.match(/^!\[(.+)\]\(docs\/thread-overview\.svg\)$/m)?.[1], "README thread overview");
 	const overview = `<figure class="hero-figure" data-diagram="thread-overview"><img alt="${esc(overviewAlt)}" src="${svg(overviewSvg)}"></figure>`;
-	const heroes = { headline: map, overview, codemode: codemodeMap };
-	const figure = (id: string, index = 0) => {
-		const name = [...PUBLICATION.chapters, ...PUBLICATION.sections].find(c => c.id === id)?.figures?.[index];
-		return name ? heroes[name] : "";
-	};
 	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
 	const [rooms, workerLead] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
@@ -260,6 +255,17 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	required(workerLead, "README.md — workers");
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
+	const capabilityOutput = (id: string) => required(CAPABILITIES.find(c => c.id === id)?.outputs, "Capability " + id);
+	const figures = {
+		headline: map, overview, codemode: codemodeMap,
+		todos: teachFigure(teachFig.todos, "todos", repo, capabilityOutput("memory-todos")),
+		usage: heading("usage", "Usage") + teachFigure(teachFig.usage, "usage", repo, capabilityOutput("usage")),
+	};
+	const figure = (id: string, index = 0) => {
+		const name = [...PUBLICATION.chapters, ...PUBLICATION.sections].find(c => c.id === id)?.figures?.[index];
+		return name ? figures[name] : "";
+	};
+
 	const quick = section(readme, "Quickstart");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => inline(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
@@ -367,8 +373,10 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <span id="activity"></span>
  ${heading("decisions", "Todos and progress")}
  ${goalProse.map((text) => prose(text)).join("\n")}
+ ${figure("architecture")}
  ${deepFig("Activity settings", `<p>${esc(sanitizeDoc(GROUPS.activity.help))}</p>` + related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>'), "mute")}
- ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
+ ${figure("architecture", 1)}
+ ${related('<a href="#cap-topos-mesh">Topos</a>', '<a href="#cap-usage">Usage</a>', '<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
 		"docs/Log.md",
 	);
 	chapter(
@@ -431,7 +439,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <span id="view-room-artifact"></span>
  ${heading("files-artifacts", "Files and their development")}
  ${prose(fileDevelopment)}
- ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file can be developed in its thread and referenced from other folders.")}
+ ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file has one home folder, one thread and a history of versions. Other folders can reference the same file.")}
  ${heading("file-sharing", "Public sharing")}
  <p>With <a href="#plugin-sharing">sharing</a> installed, you can publish a file version. Use <strong>Sync live version</strong> to update the same URL. Enabling a link preview makes the title and image public.</p>
  ${heading("library", vocabulary.library.title)}
@@ -449,11 +457,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${related('<a href="#workers/runner.ts">Worker runner</a>', '<a href="#worker-jobs">Worker jobs</a>')}
  <span id="view-thread-worker"></span>
  ${heading("worker-start", "Starting and steering workers")}
- ${teachFigure(teachFig.workers, "workers", repo, "Threads delegate work to independent sessions, then receive the results.")}
+ ${teachFigure(teachFig.workers, "workers", repo, "A thread can delegate work to a worker. The job record keeps its result. Landing a branch is a separate step.")}
  ${heading("worker-parallel", "Parallel and dependent work")}
  ${prose(workerParallel)}
  ${heading("worker-results", "Results and verification")}
- ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "A job is started, contained, recorded and reported back."))}
+ ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "A contained Claude job started with rexcel run, with a completion note and an explicit landing step."))}
  ${related(`<a href="#worker-jobs">Direct worker jobs</a>`, `<a href="#mcp-job_submit">Start a worker through MCP</a>`, `<a href="#mcp-job_receipt">Read its receipt</a>`)}
  ${heading("worker-models", "Choosing worker models")}
  ${related(`<a href="#cfg-workers">${esc(GROUPS.workers.label)}</a>`, `<a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a>`)}
