@@ -19,6 +19,9 @@ import { sidebarConfigProblem } from "../web/src/lib/sidebar-config.ts";
 import { organigramConfigProblem } from "../web/src/lib/organigram-layout.ts";
 
 type Base = { group: Group; label: string; help: string; applies?: "restart"; pick?: string };
+// One setting's declaration. Core settings live in SCHEMA; plugins may describe their own with the same shape
+// (LogPlugin.configSchema in plugins.ts) so the card and docs can show them without core knowing their names.
+export type SettingDef = Field;
 type Field =
 	| (Base & { type: "switch"; default: boolean })
 	| (Base & { type: "choice"; default: string; options: Record<string, string> })
@@ -52,6 +55,8 @@ const ACCOUNT = { ap: "AP", personal: "Personal" };
 const THREAD_MODELS = { Opus: "Claude Opus 5.6", Fable: "Claude Fable 5.2", NeonApi: "Gemini 4 Neon (API)", Neon: "Gemini 4 Neon (agy)", GPT: "GPT-6.2 Sol", Local: "Local model" };
 const JOB_MODELS = { sonnet: "Sonnet 5.6", opus: "Opus 5.6", haiku: "Haiku 5.5", helium: "Gemini 4 Helium", neon: "Gemini 4 Neon" };
 const NIGHT_JOBS = { "vet-code": "Check the code and explainers", "vet-memos": "Check the memos" };
+// Labels for the plugins the bundled personal entry (plugins/personal.ts) ships, kept so existing `system.plugins`
+// lists still validate. The registry (plugins.ts) never reads this: it only names choices on the card.
 export const PLUGIN_OPTIONS = {
 	tweets: "Tweet cards",
 	sharing: "Shared pages",
@@ -261,6 +266,15 @@ type Widen<T> = T extends boolean ? boolean : T extends number ? number : T exte
 export type Value<P extends Path> = Widen<(typeof SCHEMA)[P]["default"]>;
 export type Overrides = Partial<Record<Path, unknown>>;
 export type Generation = { n: number; at: number; by: string; why?: string; set: Overrides };
+
+// Whether a `system.plugins` value means "every registered plugin": an explicit "*"/"all" entry, or the untouched
+// default (every bundled option), so plugins outside PLUGIN_OPTIONS (e.g. scoped MCP) stay on unless the list is narrowed.
+export const allPluginsListed = (list: readonly string[]): boolean => {
+	const names = list.map((s) => String(s).trim().toLowerCase());
+	if (names.some((n) => n === "*" || n === "all")) return true;
+	const all = SCHEMA["system.plugins"].default as readonly string[];
+	return all.length > 0 && all.every((n) => names.includes(n));
+};
 
 const field = (p: string): Field => {
 	if (!Object.hasOwn(SCHEMA, p)) throw new Error(`no setting ${p}`);
