@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlencode
 
 
 def port():
@@ -227,6 +228,56 @@ def check():
                 assert [thread["id"] for thread in threads] == [1]
             finally:
                 conn.close()
+            # Store two local versions with no turn, then read them through the public web routes.
+            def save(endpoint, **body):
+                conn = http.client.HTTPConnection("127.0.0.1", main, timeout=5)
+                try:
+                    conn.request("POST", endpoint, json.dumps(body),
+                                 {**forwarded, "Origin": web, "Content-Type": "application/json"})
+                    response = conn.getresponse()
+                    assert response.status == 200, (endpoint, response.status)
+                    return json.loads(response.read())
+                finally:
+                    conn.close()
+
+            fixture = media / "a & b.md"
+            fixture.write_text("first")
+            lookup = "/api/artifacts/by-path"
+            query = lookup + "?" + urlencode({"path": str(fixture.resolve())})
+            assert get(lookup + "?path=%20")[0] == 400 and get(query)[0] == 404
+            # The path index follows durable commits asynchronously.
+            def indexed(version):
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    status, _, raw = get(query)
+                    assert status in (200, 404)
+                    if status == 200 and (found := json.loads(raw))["version"] == version:
+                        assert found["thread_id"] == found["id"] == opened["id"]
+                        return
+                    time.sleep(.02)
+                raise AssertionError(f"file index did not reach version {version}")
+
+            opened = save("/api/artifacts", path="/media/" + fixture.name, message="open")
+            route = "/api/artifacts/" + str(opened["id"])
+            indexed(1)
+            assert save(route, source="second", message="edit")["version"] == 2
+            indexed(2)
+            status, headers, raw = get(route + "/versions")
+            assert status == 200 and headers.get_content_type() == "application/json"
+            versions = json.loads(raw)
+            assert [(v["n"], v["message"]) for v in versions] == [(1, "open"), (2, "edit")]
+            assert all("source" not in v and v["who"] and v["writer"]["kind"] for v in versions)
+            for suffix, n, source in [("", 2, "second"), ("?version=1", 1, "first"),
+                                      ("?version=0", 2, "second"), ("?version=abc", 2, "second")]:
+                view = json.loads(get(route + suffix)[2])
+                assert view["versions"] == versions and view["version"] == 2 and view["source"] == source
+                assert all(view[key] == versions[n - 1][key] for key in ("n", "message", "at"))
+            assert get(route + "?version=3")[0] == 404
+            for suffix in ("", "/versions"):
+                assert get("/api/artifacts/999999" + suffix)[0] == 404
+            with sqlite3.connect((state / "log.sqlite").as_uri() + "?mode=ro", uri=True) as db:
+                assert db.execute("SELECT count(*) FROM tasks WHERE kind = 'pi.generation'").fetchone()[0] == 0
+                assert db.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
             for path in ["/", "/api/rooms", "/api/messages?before=9007199254740991"]:
                 assert get(path)[0] == 200, path
             assert (state / "log.sqlite").exists(), "expected default state in ~/.log-server/log.sqlite"
@@ -240,7 +291,7 @@ def check():
                 status, headers, data = get("/api/file?path=/media/" + fixture.name,
                                             {"Range": "bytes=-4", "Sec-Fetch-Dest": "empty"})
                 assert status == 206 and data == b"tail" and headers["Content-Length"] == "4", (status, ext)
-            print("Fresh host, UI, config export and evidence, Mesh JSON/SSE, read-only MCP, rooms, history and media ranges passed")
+            print("Fresh host, UI, config export and evidence, Mesh JSON/SSE, read-only MCP, file reads, rooms, history and media ranges passed")
         finally:
             if process.poll() is None:
                 process.terminate()

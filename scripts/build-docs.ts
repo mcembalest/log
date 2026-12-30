@@ -55,7 +55,7 @@ const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import(
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
 const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
 const { modules: vocabulary } = await import("../web/src/lib/vocabulary.ts");
-const { configReference, meshReference } = await import("./docs/http.ts");
+const { configReference, fileReference, meshReference } = await import("./docs/http.ts");
 const { compileReference } = await import("./docs/module-reference.ts");
 const { GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
@@ -478,12 +478,13 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	);
 	const http = meshReference(refs);
 	const cfg = configReference(refs);
+	const file = fileReference(refs);
 	page(
 		modules,
 		"http-reference",
 		"HTTP API",
 		`
- <p class="lead">Read configuration and follow Mesh activity from the private web interface.</p>
+ <p class="lead">Read configuration, inspect file versions and follow Mesh activity from the private web interface.</p>
  <p>These requests take no body. Access follows the web server’s network boundary. Scoped MCP grants do not filter these responses. Treat paths, account labels and history as private.</p>
  ${heading("http-config", cfg.method + " " + cfg.view)}
  <p><code>200 application/json</code> returns current settings and up to ${cfg.generations} recent generations. Compare <code>sync.desired</code> with <code>sync.applied</code> and check <code>sync.pendingRestart</code>. The model picker can refresh account metadata.</p>
@@ -497,6 +498,16 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <p><code>200 application/json</code> returns viewport, usage and stalled-work summaries with proposed settings. <code>?${cfg.window.param}=${cfg.window.default}</code> selects the default window. Log rounds values of at least one to the nearest day and caps them at ${cfg.window.max}. Smaller or nonnumeric values use the default.</p>
  <details><summary>Evidence and proposals</summary>${block("Response", cfg.evidenceType)}</details>
  ${related('<a href="#settings">Settings schema</a>', '<a href="#server/config-api.ts">Configuration handler</a>', '<a href="#server/define-log.ts">Source evaluation</a>')}
+ ${heading("http-file-path", file.method + " " + file.base + "/" + file.byPath)}
+ <p>Pass a URL-encoded absolute path in <code>?${file.path}=</code> to find an indexed file. The index follows edits asynchronously. Its <code>id</code> and <code>thread_id</code> are the same. A blank path returns <code>400</code> and an unknown path returns <code>404</code>.</p>
+ <details><summary>File and thread ID</summary>${block("Response", file.lookupType)}</details>
+ ${heading("http-file-versions", file.method + " " + file.base + "/{id}/" + file.versions)}
+ <p><code>200 application/json</code> returns a <code>FileVersion[]</code> in creation order without source text. Use <code>n</code> to select a version and <code>who</code> for the writer’s display name. Both file reads by ID return <code>404</code> for an unknown file.</p>
+ ${block("Version metadata", file.versionType)}
+ ${heading("http-file", file.method + " " + file.base + "/{id}")}
+ <p>Omit <code>?${file.version}=</code> for the latest source. With <code>?${file.version}=1</code>, <code>n</code>, <code>source</code>, <code>message</code> and <code>at</code> describe the first version. The title and <code>version</code> still describe the current file. A positive version number outside the history returns <code>404</code>. Zero and nonnumeric values select the latest source.</p>
+ ${block("Response", file.readType)}
+ ${related('<a href="#files/files.ts">File handler</a>', '<a href="#files/docs.ts">Stored versions</a>')}
  ${heading("http-mesh-snapshot", http.method + " " + http.snapshot)}
  <p><code>200 application/json</code> returns the current topology and up to ${http.recent} recent events, oldest first. The event list can be incomplete if history is unavailable.</p>
  ${block("Response", http.snapshotType)}
@@ -898,6 +909,7 @@ const REQUIRED_ANCHORS = [
 	"introduction", "system-map", "quickstart", "architecture", "codemode", "activity", "models",
 	"http-reference", "http-mesh-snapshot", "http-mesh-stream",
 	"http-config", "http-config-file", "http-config-evidence",
+	"http-file-path", "http-file-versions", "http-file",
 	"view-room-artifact", "view-thread-worker", "view-pi-vs-durable", "view-mcp-rex-tailscale",
 	"codemode-context-boundary", "codemode-parallel", "codemode-sql", "codemode-system-one", "classify", "codemode-branch",
 	"codemode-recursive", "codemode-replay", "codemode-pilot", "codemode-live-wiring", "pilot-whole", "pilot-codemode",

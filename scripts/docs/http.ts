@@ -1,4 +1,5 @@
 // Render only the public compiler projection. The running handlers, storage and instance never load here.
+import { fileHttp } from "../../files/file-http.ts";
 import { configHttp } from "../../server/config-http.ts";
 import { meshHttp } from "../../server/mesh-http.ts";
 import type { ModuleRef } from "./module-reference.ts";
@@ -36,5 +37,15 @@ export function configReference(refs: readonly ModuleRef[]) {
 			shapes(refs, "server/config.ts", "Overrides", "Change"),
 		].join("\n\n"),
 		evidenceType: shapes(refs, "server/config-evidence.ts", "ConfigEvidenceSnapshot", "ViewportSample", "Quantiles", "ConfigProposal"),
+	};
+}
+
+export function fileReference(refs: readonly ModuleRef[]) {
+	const file = "files/files.ts";
+	return {
+		...fileHttp,
+		lookupType: shapes(refs, file, "FileAtPath"),
+		readType: shapes(refs, file, "FileRead"),
+		versionType: shapes(refs, file, "FileVersion"),
 	};
 }
