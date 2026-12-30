@@ -94,6 +94,16 @@ fi
 LOCK_OWNED=1
 printf '{"pid":%s,"releaseId":"%s","sha":"%s","mode":"recover"}\n' "$$" "$REL_ID" "$REL_SHA" > "$LOCK_DIR/owner.json"
 
+# Same read-only compatibility gate as deploy.ts. --force only applies to the lock.
+if [ ! -f "$TARGET/server/define-log.ts" ] || [ ! -f "$TARGET/server/config-ir.ts" ]; then
+  case "${LOG_CONFIG:-}" in
+    *.ts|*.mts|*.cts|*.js|*.mjs|*.cjs) die "Legacy target cannot use the script selected by LOG_CONFIG. Choose a ConfigIR release." ;;
+    "") if [ -e "$HOME_DIR/log.config.ts" ] && [ -e "$HOME_DIR/config.json" ]; then
+          die "Legacy target would replay config.json over live settings. Choose a ConfigIR release or back up and set aside the legacy JSON first."
+        fi ;;
+  esac
+fi
+
 # Atomically switch $LIVE symlink to $TARGET (never dereference existing symlink).
 if [ -d "$LIVE" ] && [ ! -L "$LIVE" ]; then
   mv "$LIVE" "$LIVE.legacy.$$" || die "could not move legacy directory $LIVE aside"

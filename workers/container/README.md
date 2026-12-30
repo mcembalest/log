@@ -74,8 +74,8 @@ these jobs don't land:
   changed since (`--force` puts the old bytes back anyway), writes the old bytes back from inside the job's own
   container (`workers/contained JOB.json --exec node -e …`: the same mounts, so the mount decides, here too), and
   commits that, with the trailers.
-- **Artifact versions:** each write is still a new version of its artifact (artifacts.ts watches the files: "edited
-  outside", attributed to the job by its transcript). While the job is open, or done and not committed, artifacts.ts
+- **Artifact versions:** each write is still a new version of its artifact (files/files.ts watches the files: "edited
+  outside", attributed to the job by its transcript). While the job is open, or done and not committed, files/files.ts
   leaves those files' git commits to the job's one commit (jobs.ts `heldDataDirs`), so the job's edits revert as one.
 - A worktree of ~/Artifacts set before -9 is never fast-forwarded: its land is refused (safegit.ts
   `landTargetWhy`); set the job again.

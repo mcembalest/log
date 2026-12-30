@@ -56,11 +56,11 @@ export {
 	runCanary,
 	verifyLiveRelease,
 };
+import { clientManifest } from "./client-manifest.ts";
 import {
 	checkDbSchema,
 	type ClientManifest,
 	type DepsManifest,
-	hashTree,
 	type PatchDigest,
 	readActiveSettings,
 	readReleaseManifest,
@@ -342,34 +342,7 @@ const verifyAndBuildClient = (stage: string): ClientManifest => {
 	if (r.status !== 0 || r.error) {
 		throw new Error(`frontend build failed: ${String(r.error ?? (r.stderr || r.stdout)).trim().split("\n").slice(-10).join("\n")}`);
 	}
-	const distDir = join(webDir, "dist");
-	const runtimeDir = join(webDir, "dist-runtime");
-	const indexPath = join(distDir, "index.html");
-	if (!existsSync(indexPath)) throw new Error("frontend build produced no web/dist/index.html");
-	const html = readFileSync(indexPath, "utf8");
-	const buildId = html.match(/assets\/(index-[^"]+\.js)/)?.[1];
-	if (!buildId) throw new Error("web/dist/index.html does not reference assets/index-*.js");
-	const assetsDir = join(distDir, "assets");
-	if (!existsSync(join(assetsDir, buildId))) throw new Error(`referenced client entry assets/${buildId} missing from web/dist`);
-	const assetCount = existsSync(assetsDir) ? readdirSync(assetsDir).filter((n) => !n.startsWith(".")).length : 0;
-	const minAssets = Number(process.env.LOG_MIN_CLIENT_ASSETS) || 5;
-	if (assetCount < minAssets) throw new Error(`frontend build produced only ${assetCount} assets in web/dist/assets (min ${minAssets})`);
-	if (!existsSync(runtimeDir)) throw new Error("frontend build produced no web/dist-runtime");
-	const distTree = hashTree(distDir);
-	const runtimeTree = hashTree(runtimeDir);
-	if (runtimeTree.count === 0) throw new Error("frontend build produced empty web/dist-runtime");
-	const runtimeProbe = runtimeTree.files.includes("ui.js")
-		? "ui.js"
-		: runtimeTree.files.find((f) => f.endsWith(".js")) ?? runtimeTree.files[0];
-	return {
-		buildId,
-		distCount: distTree.count,
-		assetCount,
-		distSha256: distTree.sha256,
-		runtimeCount: runtimeTree.count,
-		runtimeSha256: runtimeTree.sha256,
-		runtimeProbe,
-	};
+	return clientManifest(webDir, Number(process.env.LOG_MIN_CLIENT_ASSETS) || 5);
 };
 
 const checkServerCandidate = (stage: string): void => {
@@ -619,6 +592,17 @@ export const runRestart = (p: DeployPaths): { ok: true } | { ok: false; error: s
 
 // ---- Promotion & rollback execution (called under held deploy.lock) ----
 
+// Pre-ConfigIR hosts reconcile any remaining config.json as a full replacement.
+// Without that file they materialize the current generation instead. Don't execute
+// authored code or rewrite either source here. Keep scripts/recover.sh in sync.
+const configSwitchRisk = (home: string, target: string): string | undefined => {
+	if (existsSync(join(target, "server/define-log.ts")) && existsSync(join(target, "server/config-ir.ts"))) return;
+	const explicit = process.env.LOG_CONFIG?.trim();
+	if (explicit && /\.[cm]?[jt]s$/.test(explicit)) return "Legacy target cannot use the script selected by LOG_CONFIG. Choose a ConfigIR release.";
+	if (!explicit && existsSync(join(home, "log.config.ts")) && existsSync(join(home, "config.json")))
+		return "Legacy target would replay config.json over live settings. Choose a ConfigIR release or back up and set aside the legacy JSON first.";
+};
+
 export interface PromoteOutcome {
 	ok: boolean;
 	releaseId: string;
@@ -848,6 +832,11 @@ export const finishPromotion = async (
 			reportDrain(p, drained, manifest.shortSha);
 		}
 
+		const risk = configSwitchRisk(p.home, targetDir) ?? (priorDir && priorManifest && configSwitchRisk(p.home, priorDir));
+		if (risk) {
+			say(p, `${manifest.shortSha} refused before swap: ${risk}`);
+			return { ok: false, releaseId, sha: manifest.sha, rolledBack: false, reason: risk, timings: buildTimings({ drainMs }) };
+		}
 		const tSwap = performance.now();
 		if (priorDir && priorManifest && prevReleaseId !== releaseId) {
 			atomicSymlink(priorDir, p.prev);
@@ -885,6 +874,13 @@ export const finishPromotion = async (
 
 		// Promotion failed: roll back atomically to the prior complete release and require it to recover.
 		if (priorDir && priorManifest && prevReleaseId !== releaseId) {
+			// The candidate could have adopted a typed file since preflight.
+			const risk = configSwitchRisk(p.home, priorDir);
+			if (risk) {
+				const reason = `${failReason}; automatic rollback refused: ${risk}`;
+				say(p, reason);
+				return { ok: false, releaseId, sha: manifest.sha, rolledBack: false, recovered: false, reason, timings: buildTimings({ drainMs, swapRestartVerifyMs }) };
+			}
 			const tRb = performance.now();
 			atomicSymlink(priorDir, p.live);
 			const rbRestart = runRestart(p);
@@ -1056,6 +1052,8 @@ export const rollbackTo = async (
 		const priorHealth = await probeHealthOnce(port);
 		const priorPid = priorHealth?.status === 200 && typeof priorHealth.body?.pid === "number" ? priorHealth.body.pid : undefined;
 		const priorReleaseId = priorHealth?.body?.release?.id ?? null;
+		const risk = configSwitchRisk(p.home, targetDir);
+		if (risk) return { ok: false, releaseId: manifest.releaseId, reason: risk };
 		atomicSymlink(targetDir, p.live);
 		const restarted = runRestart(p);
 		if (!restarted.ok) {

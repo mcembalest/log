@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { ArtifactIndex } from "./docs.ts";
-import { resolveTarget, resolveTargetInfo, type ArtifactIndexView } from "./rooms.ts";
+import { resolveTarget, resolveTargetInfo, type ArtifactIndexView } from "./folders.ts";
 import { artifactExtension, executeTell, tellStep, tellTool } from "./tool.ts";
 import { harnessText } from "../harness/prompt.ts";
 import { mailbox } from "../harness/mail.ts";

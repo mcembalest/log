@@ -1,7 +1,8 @@
 // Public checkout bootstrap. Keep install usable before node_modules exists.
 // A supervisor runs the same process as a foreground start. Log owns its lock, token and SQLite lifecycle.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, readdirSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { logHome } from "../server/home.ts";
@@ -9,17 +10,83 @@ import { logHome } from "../server/home.ts";
 const root = resolve(import.meta.dirname, "..");
 const home = resolve(logHome());
 const cli = "bun scripts/host.ts";
-const usage = `Usage: ${cli} install [--offline] | configure | run | status | service`;
+const usage = `Usage: ${cli} setup [--offline | --prebuilt] | install [--offline] | configure | run | status | service`;
 
-function install(offline: boolean) {
+// A repeat setup may reuse the exact UI from a clean Git checkout. Customized builds and
+// missing Git metadata always rebuild. Keep the receipt outside the publicly served asset trees.
+function buildKey(web: string) {
+	if (Object.keys(process.env).some(k => k.startsWith("VITE_")) || readdirSync(web).some(f => f.startsWith(".env"))) return;
+	const git = (...args: string[]) => spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8" });
+	const status = git("status", "--porcelain");
+	if (status.status !== 0 || status.stdout) return;
+	const rev = git("rev-parse", "HEAD");
+	if (rev.status === 0) return [rev.stdout.trim(), process.versions.bun, process.platform, process.arch].join("/");
+}
+
+function bundleDigest(web: string) {
+	const hash = createHash("sha256");
+	function visit(dir: string) {
+		for (const entry of readdirSync(join(web, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) visit(path);
+			else if (entry.isFile()) hash.update(path).update("\0").update(createHash("sha256").update(readFileSync(join(web, path))).digest());
+			else throw Error("Unexpected bundle entry");
+		}
+	}
+	visit("dist");
+	visit("dist-runtime");
+	return hash.digest("hex");
+}
+
+async function install(offline: boolean, reuse: boolean, prebuilt: boolean) {
 	const web = join(root, "web");
+	const receipt = join(web, "node_modules", ".log-build");
+	// A local fallback must not write through a pre-existing output link.
+	if (prebuilt) {
+		const inspect = (path: string) => {
+			const st = lstatSync(path, { throwIfNoEntry: false });
+			if (st?.isSymbolicLink()) throw Error("Linked web output. Use a fresh checkout.");
+			if (st?.isDirectory()) for (const entry of readdirSync(path)) inspect(join(path, entry));
+		};
+		if (lstatSync(web).isSymbolicLink()) throw Error("Linked web root. Use a fresh checkout.");
+		inspect(join(web, "dist"));
+		inspect(join(web, "dist-runtime"));
+	}
+	console.log("Installing pinned host and web dependencies…");
 	for (const cwd of [root, web]) {
 		const args = ["install", "--frozen-lockfile", "--ignore-scripts", ...(offline ? ["--offline"] : [])];
-		if (spawnSync(process.execPath, args, { cwd, stdio: "inherit" }).status !== 0) throw Error("Dependency installation failed");
+		if (spawnSync(process.execPath, args, { cwd, stdio: "inherit" }).status !== 0)
+			throw Error(`Dependency installation failed in ${cwd}. ${offline ? "Retry without --offline to fill the cache." : "Check network access and the lockfile, then retry."}`);
 	}
-	if (spawnSync(process.execPath, ["--bun", "run", "build"], { cwd: web, stdio: "inherit" }).status !== 0)
-		throw Error("Web build failed");
-	console.log(`Installed. Next run ${cli} configure`);
+	const key = buildKey(web);
+	if (reuse && key && existsSync(receipt)) {
+		try {
+			if (readFileSync(receipt, "utf8") === key + "/" + bundleDigest(web)) {
+				console.log("Verified the existing web build.");
+				return;
+			}
+		} catch { /* Missing or incomplete assets need a rebuild. */ }
+	}
+	if (prebuilt && key) {
+		console.log("Checking GitHub for an immutable UI release matching this commit…");
+		try {
+			await (await import("./web-bundle.ts")).installWeb(root);
+			if (key === buildKey(web)) {
+				writeFileSync(receipt, key + "/" + bundleDigest(web));
+				console.log("Verified the immutable web release.");
+				return;
+			}
+		} catch { /* A release is optional. Never log a signed redirect URL. */ }
+		console.log("No matching verified UI release. Building locally.");
+	}
+	console.log("Building the UI and preview runtime…");
+	const result = spawnSync(process.execPath, ["--bun", "run", "--shell=bun", "build"], { cwd: web, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+	if (result.status !== 0) {
+		console.error(result.error?.message ?? result.stderr?.slice(-3000), result.stdout?.slice(-1000));
+		throw Error(`Web build failed. Correct the error and retry ${cli} install.`);
+	}
+	if (key && key === buildKey(web)) writeFileSync(receipt, key + "/" + bundleDigest(web));
+	if (!reuse) console.log(`Installed. Next run ${cli} configure`);
 }
 
 function createOnly(file: string, text: string) {
@@ -33,7 +100,7 @@ function createOnly(file: string, text: string) {
 	}
 }
 
-async function configure() {
+async function configure(starting = false) {
 	const { configFile, checked } = await import("../server/config.ts");
 	mkdirSync(home, { recursive: true, mode: 0o700 });
 	const file = configFile(home);
@@ -45,7 +112,7 @@ async function configure() {
 			console.log("Created initial settings with nightly jobs and automatic provider switching off.");
 	}
 	console.log(`Log home: ${home}\nSettings: ${file}\nExisting settings are preserved.`);
-	console.log(`To sign in for the default Opus model, run bun scripts/login.ts anthropic. For ChatGPT, run bun scripts/login.ts openai and choose GPT in System.\nStart locally with ${cli} run. Sign-in is optional for inspecting the UI.`);
+	if (!starting) console.log(`To sign in for the default Opus model, run bun scripts/login.ts anthropic. For ChatGPT, run bun scripts/login.ts openai and choose GPT in System.\nStart locally with ${cli} run. Sign-in is optional for inspecting the UI.`);
 }
 
 async function status(expectedPid?: number) {
@@ -72,6 +139,21 @@ async function status(expectedPid?: number) {
 	if (!ui.ok || !ui.headers.get("content-type")?.includes("text/html")) throw Error("Web UI unavailable");
 	await ui.body?.cancel();
 	console.log(`Log session and UI ready at ${url}/ (PID ${pid}). Model access has not been tested.`);
+	if (expectedPid) {
+		console.log(`Open this link on the host. For devices using Tailscale Serve, find the private HTTPS link with tailscale serve status.\nStop with Ctrl-C. Start again with ${cli} run.`);
+		return;
+	}
+	const config = await get("/api/config").catch(() => null);
+	if (config?.ok) {
+		const { picks } = await config.json() as { picks?: { threads: { current: string; options: { id: string; label: string; ready?: boolean }[] } } };
+		const model = picks?.threads?.options.find(o => o.id === picks.threads.current);
+		if (!model || model.ready === false) console.log("Check model setup in System → Settings → Threads. Sign in on the host with bun scripts/login.ts anthropic or bun scripts/login.ts openai.");
+		else console.log(`Selected model: ${model.label}. Only a reply confirms access.`);
+	} else console.log("Could not check model settings.");
+	const { resolveDuckDB } = await import("../harness/sql.ts");
+	const duckdb = resolveDuckDB();
+	console.log(duckdb ? `Optional analytics: DuckDB executable found at ${duckdb}.`
+		: "Optional analytics: DuckDB CLI not found. See https://duckdb.org/docs/installation/ or set LOG_DUCKDB_BIN. DuckDB is optional for chat.");
 }
 
 const escapeXml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -113,10 +195,27 @@ To stop automatic startup, move ${path} out of LaunchAgents.`);
 
 async function main() {
 	const [cmd, ...opts] = process.argv.slice(2);
-	if (opts.length && !(cmd === "install" && opts.length === 1 && opts[0] === "--offline")) throw Error(usage);
-	if (cmd === "install") return install(opts.length > 0);
+	const setup = cmd === "setup";
+	const prebuilt = setup && opts.length === 1 && opts[0] === "--prebuilt";
+	if (opts.length && !prebuilt && !((setup || cmd === "install") && opts.length === 1 && opts[0] === "--offline")) throw Error(usage);
+	if (setup || cmd === "install") {
+		const db = join(home, "log.sqlite");
+		if (existsSync(db) && existsSync(realpathSync(db) + ".writer.json")) {
+			const { pid } = JSON.parse(readFileSync(realpathSync(db) + ".writer.json", "utf8"));
+			if (Number.isSafeInteger(pid) && pid > 0) {
+				let active = true;
+				try { process.kill(pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") active = false; }
+				if (active) {
+					if (setup) return status();
+					throw Error("Stop the running host before rebuilding.");
+				}
+			}
+		}
+		await install(opts[0] === "--offline", setup, prebuilt);
+		if (!setup) return;
+	}
 	if (cmd === "status") return status();
-	if (!["configure", "run", "service"].includes(cmd)) throw Error(usage);
+	if (!["setup", "configure", "run", "service"].includes(cmd)) throw Error(usage);
 	if (["web/dist/index.html", "web/dist-runtime/ui.js", "node_modules/@earendil-works/pi-durable"].some(file => !existsSync(join(root, file))))
 		throw Error(`Run ${cli} install first`);
 	process.env.LOG_HOME = home;
@@ -124,7 +223,8 @@ async function main() {
 		if (process.env[key]) process.env[key] = resolve(process.env[key]!);
 	}
 	if (cmd === "configure") return configure();
-	if (!existsSync(join(home, "log.sqlite")) && !existsSync(process.env.LOG_CONFIG || join(home, "config.json")))
+	if (setup) await configure(true);
+	if (!existsSync(join(home, "log.sqlite")) && !existsSync(process.env.LOG_CONFIG || join(home, "config.json")) && !existsSync(join(home, "log.config.ts")))
 		throw Error(`Run ${cli} configure first`);
 	const { mainPort, embedPort } = await import("../server/origin.ts");
 	const ports = [mainPort(), embedPort()];

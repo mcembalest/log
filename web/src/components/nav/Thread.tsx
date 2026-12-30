@@ -2,9 +2,13 @@
 // Split lays it out as an artifact's view does: thread left, the thing right; on the phone the thing first and the
 // thread one tap away (Tabs, both kept mounted). OwnerThread is ArtifactView's Thread (not exported from there, and
 // outside this brief's files) for whichever thread is streamed (ArtifactCard's follow), plus what a file needs: open at
-// its latest mention, and, when asked, a composer that starts with the file's path.
+// its latest mention, and, when asked, a composer that starts with the file's path. Its controls match ArtifactView's
+// Thread: RawBar (thinking, context, raw) under the head, the raw log in place of the transcript, and the live status
+// strip (offline, update, current step) above the composer.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Message } from "@/lib/chat-types"
+import { currentStep, Offline, StepLine, UpdatePill, useConnected } from "@/components/ChatChrome"
+import { RawBar, RawLog, useRaw } from "@/components/RawView"
 import { Composer, draftKey, readDraft, type ComposerHandle } from "@/components/Composer"
 import { InfoHost } from "@/components/InfoModal"
 import { PendingMailStrip } from "@/components/PendingMailStrip"
@@ -57,6 +61,12 @@ const names = (path: string) => {
   return [path, bare, rel, ...(stem.length >= 12 ? [stem] : [])]
 }
 
+// Where a thread's controls point: its live context (RawBar's Context button) and its raw durable log (RawLog).
+export const ownerThreadUrls = (owner: number) => ({
+  context: `/api/artifacts/${owner}/context`,
+  raw: `/api/artifacts/${owner}/raw`,
+})
+
 const EMPTY_THREAD: ThreadState = {
   messages: [],
   live: { busy: false, text: "" },
@@ -95,6 +105,9 @@ export function OwnerThread({
   const { messages, more, live, queue, pendingMail } = activeThread
   const onEarlier = useCallback((all?: boolean) => earlierArtifact(owner, all), [owner])
   const t = useTranscript({ messages, live, queue, more, earlier: onEarlier })
+  const rawOn = useRaw()
+  const urls = ownerThreadUrls(owner)
+  const connected = useConnected()
   const wasBusyRef = useRef(false)
   const onSettledRef = useRef(onSettled)
   onSettledRef.current = onSettled
@@ -159,7 +172,14 @@ export function OwnerThread({
       <Sender.Provider value={sendHere}>
         <div className="flex h-full min-h-0 flex-col" data-artifact-thread data-doc-thread={owner}>
           <div className="flex min-h-9 items-center border-b px-3 py-1 text-xs text-muted-foreground">{head ?? <span className="truncate">{who}'s thread</span>}</div>
-          <div ref={t.main} onScroll={t.onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]">
+          {/* ArtifactView's Thread controls: thinking, the thread's context, and the raw durable log in place of the transcript. */}
+          <RawBar context={urls.context} />
+          {rawOn && <RawLog base={urls.raw} />}
+          <div
+            ref={t.main}
+            onScroll={t.onScroll}
+            className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]", rawOn && "hidden")}
+          >
             <div ref={t.content} className="flex flex-col gap-2 px-3 py-4">
               {!t.turns.length && !live.busy && !queue.length && !pendingMail.length && (
                 <div className="py-8 text-center text-sm text-muted-foreground">{emptyText ?? "Nothing here yet."}</div>
@@ -170,6 +190,10 @@ export function OwnerThread({
           </div>
           <div className={cn("relative px-3 pb-3", mobile && "pb-[max(var(--page-safe-bottom,env(safe-area-inset-bottom)),0.75rem)]")}>
             <NewMessagePill t={t} />
+            {/* What the thread is doing now and whether log is reachable; hidden when idle and connected. */}
+            <Offline connected={connected} inline />
+            <UpdatePill inline />
+            <StepLine busy={live.busy} step={live.busy ? currentStep(messages) : undefined} className="mb-2" />
             <Composer
               input={input}
               composer={composerRef}

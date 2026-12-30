@@ -4,7 +4,7 @@ import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { replaySafe, createLlmQuery } from "../../harness/codemode.ts";
-import { artifactExtension } from "../../artifacts/tool.ts";
+import { artifactExtension } from "../../files/tool.ts";
 import { coreTools } from "../../harness/core-tools.ts";
 import { LISTENER_TOOL } from "../../server/listeners.ts";
 

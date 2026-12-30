@@ -1,3 +1,5 @@
+import { formerPaths, modules } from "../../web/src/lib/vocabulary.ts";
+
 // Canonical registry of every input directory/pattern that feeds `scripts/build-docs.ts`,
 // `scripts/docs/pilot.ts`, and `scripts/docs/capabilities.ts`.
 // Never match GENERATED_DOCS, `node_modules`, or user state.
@@ -48,7 +50,38 @@ export interface WatchSpec {
 }
 
 // Keep the public production roots and the watcher in lockstep.
-export const moduleRoots = ["server", "harness", "workers", "artifacts", "memory", "todos", "usage", "explorer", "ref", "deadman", "web/src", "web/artifact-runtime"];
+export const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
+	{ id: "server", title: "Server & Config", dir: "server" },
+	{ id: "harness", title: "Harness & Models", dir: "harness" },
+	{ id: "workers", title: "Workers & Containment", dir: "workers" },
+	modules.files,
+	{ id: "memory", title: "Memory & Standing", dir: "memory" },
+	{ id: "todos", title: "Todos & Gates", dir: "todos" },
+	{ id: "usage", title: "Usage & Telemetry", dir: "usage" },
+	modules.topos,
+	modules.library,
+	{ id: "deadman", title: "Watchdog", dir: "deadman" },
+	{ id: "web", title: "Web interface", dir: "web/src" },
+	modules.runtime,
+];
+
+export const moduleRoots = SUBSYSTEMS.map(s => s.dir);
+
+// Build redirects only for actual pages. A path may carry a declaration/member suffix in the client.
+export function moduleAliases(paths: readonly string[]) {
+	const aliases: Record<string, string> = {};
+	for (const { id, dir, former } of Object.values(modules)) {
+		aliases["mod-" + former] = "mod-" + id;
+		const oldDir = dir.replace(/[^/]+$/, former);
+		for (const path of paths) {
+			if (!path.startsWith(dir + "/")) continue;
+			const old = formerPaths[path] ?? oldDir + path.slice(dir.length);
+			if (old !== path) aliases[old] = path;
+		}
+	}
+	return aliases;
+}
+
 const production = /^(?!.*(?:^|\/)\.)(?!.*(?:^|\/)(?:__tests__|tests?|__fixtures__|fixtures|node_modules|dist|build)\/)(?!.*\.(?:test|spec|stories|d)\.)(?!components\/teach\/(?:check|layout)\.ts$)[A-Za-z0-9_./-]+\.(?:tsx?|mjs)$/;
 export const isModule = (path: string) => path === "log.ts" || moduleRoots.some(dir => path.startsWith(dir + "/") && production.test(path.slice(dir.length + 1)));
 export const WATCH_SPECS: readonly WatchSpec[] = [

@@ -2,6 +2,7 @@
 // active-item matching, and a fast deterministic NL command interpreter.
 // Zero DOM, React, or Node imports so server/config.ts, server/sidebar-ai.ts, and web/src share one truth.
 
+import { names } from "./vocabulary.ts"
 export type ToposSidebarTab = "organigram" | "timeweave" | "timewire" | "timetube" | "timeline" | "files" | "threads" | "almanac"
 export type SystemSidebarTab = "settings" | "memory" | "design"
 
@@ -93,7 +94,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
   },
   {
     id: "files",
-    label: "Files",
+    label: names.files,
     icon: "files",
     target: { kind: "files" },
     hint: "Live folders, files and threads",
@@ -104,12 +105,12 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     label: "Todos",
     icon: "todos",
     target: { kind: "todos" },
-    hint: "Commitments, gates and Topos flip",
+    hint: `Commitments, gates and ${names.topos} flip`,
     aliases: ["todos", "todo", "tasks", "queue", "gates"],
   },
   {
     id: "topos",
-    label: "Topos",
+    label: names.topos,
     icon: "topos",
     target: { kind: "topos", tab: "organigram" },
     hint: "Live organigram and folder topology",
@@ -141,7 +142,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
   },
   {
     id: "library",
-    label: "Library",
+    label: names.library,
     icon: "library",
     target: { kind: "library" },
     hint: "Papers, books and long-term files",
@@ -165,7 +166,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
   },
   {
     id: "plex",
-    label: "Plex",
+    label: names.plex,
     icon: "plex",
     target: { kind: "plex" },
     hint: "Workers, Rexcel jobs and Rex terminals",
@@ -197,15 +198,15 @@ export const presetOf = (id: string): SidebarPreset | undefined => presetById.ge
 // What a sidebar item says on hover and to a screen reader; the rail itself shows only the short label.
 export const PLEX_SUBTITLE = "Workers & Terminals"
 export function sidebarItemTitle(item: Pick<SidebarItem, "label" | "target">): string {
-  if (item.target.kind === "plex") return item.label === "Plex" ? `Plex — ${PLEX_SUBTITLE}` : `${item.label} — Plex, ${PLEX_SUBTITLE}`
+  if (item.target.kind === "plex") return item.label === names.plex ? `${names.plex} — ${PLEX_SUBTITLE}` : `${item.label} — ${names.plex}, ${PLEX_SUBTITLE}`
   return item.label
 }
 
 export const DEFAULT_SIDEBAR_ITEMS: readonly SidebarItem[] = [
   { id: "todos", label: "Todos", icon: "todos", target: { kind: "todos" } },
-  { id: "files", label: "Files", icon: "files", target: { kind: "files" } },
-  { id: "plex", label: "Plex", icon: "plex", target: { kind: "plex" } },
-  { id: "library", label: "Library", icon: "library", target: { kind: "library" } },
+  { id: "files", label: names.files, icon: "files", target: { kind: "files" } },
+  { id: "plex", label: names.plex, icon: "plex", target: { kind: "plex" } },
+  { id: "library", label: names.library, icon: "library", target: { kind: "library" } },
   { id: "system", label: "System", icon: "system", target: { kind: "system" } },
   { id: "usage", label: "Usage", icon: "usage", target: { kind: "usage" } },
 ] as const
@@ -426,7 +427,7 @@ export function describeSidebarTarget(target: SidebarTarget): string {
     case "files":
       return "#files"
     case "todos":
-      return "Todos ⟲ Topos"
+      return `Todos ⟲ ${names.topos}`
     case "topos":
       if (target.roomId) return `#topos/room/${target.roomId}`
       if (target.focus === "membrane") return "#topos/mesh"

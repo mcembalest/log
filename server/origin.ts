@@ -161,7 +161,7 @@ export const embedBaseFor = (req: { headers?: IncomingHttpHeaders }): string | u
 	return embedOrigin();
 };
 
-// The policy every embed response carries as a header. The current frame policy (artifacts.ts CSP), with the
+// The policy every embed response carries as a header. The current frame policy (files/files.ts CSP), with the
 // bundle's origin being the web view's (the frame loads /artifact-runtime from there), and nothing that can post.
 export const embedCsp = () => {
 	const web = [...webOrigins()].join(" ");
@@ -172,7 +172,7 @@ export const embedCsp = () => {
 	);
 };
 // The embed port's handler: GET/HEAD of embedOnly paths only, each answered through handle(req, res, url) (log.ts
-// routes them to artifacts.ts and files.ts) with the CSP and nosniff on every response, whatever it set itself
+// routes them to files/files.ts and library/files.ts) with the CSP and nosniff on every response, whatever it set itself
 // (a stricter CSP it set stays: both apply). The web view reads frames across origins: CORS for its origins only.
 export const embedServe = (handle: EmbedHandler) => async (req: IncomingMessage, res: ServerResponse) => {
 	const csp = embedCsp();

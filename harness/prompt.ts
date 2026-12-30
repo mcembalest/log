@@ -46,7 +46,8 @@ export const preambleText = () =>
 	"Answer status questions without restarting work. Use the thread with the context and carry results back yourself. Ask only for decisions that change what you can safely do.";
 
 export const rexcelText = () => placed(
-	"Use inline bash for quick checks. For long or uncertain work, submit `rexcel run 'command' --key STAGE-VERSION` up front. " +
+	"To delegate authorized work on Log, call job_submit with a self-contained task, your todo, base revision, nonce and configured worker model and account. " +
+	"Use inline tools for quick reads, edits and checks. For long shell work, submit `rexcel run 'command' --key STAGE-VERSION` up front. " +
 	"Repeat the same key in this thread to recover a submission. Change it for an intentional rerun. " +
 	"Use --heavy for compute jobs. Pass $LOG_JOB_THREADS to tools with their own thread flags. " +
 	"Check a small sample before scaling. Chain reusable stages with --after JOB. Keep unrelated work moving. " +

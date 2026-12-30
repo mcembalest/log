@@ -12,7 +12,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { listener } from "./scoped-mcp.ts";
-import { MCP_MAX_FILE, prepareInlineAttachment } from "../artifacts/media.ts";
+import { MCP_MAX_FILE, prepareInlineAttachment } from "../files/media.ts";
 import { RequestIndex } from "./nonce.ts";
 
 // Minimal valid synthetic PNG generator (no external deps, exact CRC32 + IHDR/IDAT/IEND).

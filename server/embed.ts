@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { handleFiles } from "../ref/files.ts";
+import { handleFiles } from "../library/files.ts";
 import { embedPort, embedServe } from "./origin.ts";
 import { body, json, send } from "./http.ts";
 

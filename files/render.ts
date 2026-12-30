@@ -21,7 +21,7 @@ const RUNTIME: Record<string, string> = {
 	elkjs: "elkjs.js",
 	"elkjs/lib/elk.bundled.js": "elkjs.js",
 	"elkjs/lib/elk-api": "elkjs.js",
-	// shadcn/ui + Design Kit composites: imported as "@log/ui", "@/design-kit", or "@/components/ui/<name>" (web/artifact-runtime/ui.ts)
+	// shadcn/ui + Design Kit composites: imported as "@log/ui", "@/design-kit", or "@/components/ui/<name>" (web/file-runtime/ui.ts)
 	"@log/ui": "ui.js",
 	"@/design-kit": "ui.js",
 	"@/lib/utils": "ui.js",

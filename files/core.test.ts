@@ -13,7 +13,7 @@ import { Clothes, dress, garment, onClothes, outfit, prune } from "./clothes.ts"
 import { Artifact, ArtifactIndex, type ArtifactDoc, type ArtifactIndexDoc } from "./docs.ts";
 import { canonicalPath, fileInfo, findArtifactByPath, OUTSIDE } from "./filebacked.ts";
 import { droppedNotes, notesGuard, notesOf, restoreNotes } from "./notes.ts";
-import { applyEdits, deleteIn, homePath, migrateRooms, mustChange, Room, roomActIn, roomCreateIn, roomLiveContext } from "./rooms.ts";
+import { applyEdits, deleteIn, homePath, migrateRooms, mustChange, Room, roomActIn, roomCreateIn, roomLiveContext } from "./folders.ts";
 import { membraneThreadsFor, todoOrganThreadsFor } from "../server/organs.ts";
 import { artifactTool, createIn, updateIn } from "./tool.ts";
 

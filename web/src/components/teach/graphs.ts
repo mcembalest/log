@@ -140,13 +140,13 @@ const log: Graph = {
       from: "main", to: "todos", part: "todos/tool", trip: 2,
       ev: [
         { rel: "call", pin: "todos/todos.ts#todoTool", level: "tested", witness: "todos/todos.test.ts#todoTool" },
-        { rel: "control", pin: "artifacts/rooms.ts#HAS_TODO", level: "declared" },
+        { rel: "control", pin: "files/folders.ts#HAS_TODO", level: "declared" },
       ],
     },
     // Home, not a flow: every artifact's rooms climb to the main chat.
     {
       from: "main", to: "artifacts", plain: true,
-      ev: [{ rel: "containment", pin: "artifacts/rooms.ts#flagUp", level: "declared" }],
+      ev: [{ rel: "containment", pin: "files/folders.ts#flagUp", level: "declared" }],
     },
   ],
 }
@@ -169,16 +169,16 @@ const ref: Graph = {
   ],
   edges: [
     // Scan.app writes its annotated PDFs into ~/.log-server/library; log serves the folder and reads a scan's name back from its -annotated twin.
-    { from: "scan", to: "files", label: "scans", part: "library/scans", trip: 1, ev: [{ rel: "data", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }, { rel: "data", pin: "ref/provenance.ts#stripExt", level: "derived" }] },
+    { from: "scan", to: "files", label: "scans", part: "library/scans", trip: 1, ev: [{ rel: "data", pin: "library/files.ts#handleFiles", level: "tested", witness: "library/files.test.ts#handleFiles" }, { rel: "data", pin: "library/provenance.ts#stripExt", level: "derived" }] },
     // A thread fetches a source into ~/.log-server/library when the work needs it.
-    { from: "log", to: "files", label: "sources", part: "library/log", trip: 2, ev: [{ rel: "call", pin: "log.ts#preamble", level: "declared" }, { rel: "data", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }] },
+    { from: "log", to: "files", label: "sources", part: "library/log", trip: 2, ev: [{ rel: "call", pin: "log.ts#preamble", level: "declared" }, { rel: "data", pin: "library/files.ts#handleFiles", level: "tested", witness: "library/files.test.ts#handleFiles" }] },
     // set and rm change one ref-catalog record.
     { from: "log", to: "catalog", label: "sets", part: "library/sets", trip: 3, ev: [{ rel: "effect", pin: "scripts/ref-catalog.ts#records", level: "declared" }] },
     { from: "catalog", to: "readme", label: "renders", dotted: true, part: "library/renders", trip: 4, ev: [{ rel: "data", pin: "scripts/ref-catalog.ts#render", level: "declared" }] },
     // GET /api/dir serves ~/.log-server/library; the Library reads its README.
-    { from: "files", to: "view", label: "opens", part: "library/files", trip: 5, ev: [{ rel: "transport", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }, { rel: "data", pin: "web/src/components/Library.tsx#fromReadme", level: "declared" }] },
+    { from: "files", to: "view", label: "opens", part: "library/files", trip: 5, ev: [{ rel: "transport", pin: "library/files.ts#handleFiles", level: "tested", witness: "library/files.test.ts#handleFiles" }, { rel: "data", pin: "web/src/components/Library.tsx#fromReadme", level: "declared" }] },
     { from: "view", to: "max", label: "a page", part: "library/view", trip: 6, ev: [{ rel: "data", pin: "web/src/components/Library.tsx#SECTIONS", level: "declared" }] },
-    { from: "view", to: "reading", label: "keeps", both: true, part: "library/place", trip: 7, ev: [{ rel: "data", pin: "ref/reading.ts#handleReading", level: "declared" }] },
+    { from: "view", to: "reading", label: "keeps", both: true, part: "library/place", trip: 7, ev: [{ rel: "data", pin: "library/reading.ts#handleReading", level: "declared" }] },
   ],
 }
 
@@ -312,13 +312,13 @@ const artifacts: Graph = {
   edges: [
     // The user's words reach the artifact's thread as its input.
     { from: "max", to: "thread", label: "talks", part: "artifacts/max", trip: 1, ev: [{ rel: "data", pin: "server/inputs.ts#userInput", level: "tested", witness: "harness/parallel-intents.test.ts#userInput" }] },
-    { from: "thread", to: "artifact", label: "a version", part: "artifacts/versions", trip: 2, ev: [{ rel: "effect", pin: "artifacts/rooms.ts#version", level: "declared" }] },
-    { from: "artifact", to: "versions", label: "keeps", part: "artifacts/doc", trip: 3, ev: [{ rel: "data", pin: "artifacts/docs.ts#ArtifactIndex", level: "tested", witness: "artifacts/core.test.ts#ArtifactIndex" }] },
-    { from: "versions", to: "file", label: "on disk", dotted: true, both: true, part: "artifacts/file-backed", trip: 4, ev: [{ rel: "effect", pin: "artifacts/filebacked.ts#writeThrough", level: "declared" }, { rel: "data", pin: "artifacts/filebacked.ts#fileInfo", level: "tested", witness: "artifacts/core.test.ts#fileInfo" }] },
-    { from: "artifact", to: "room", label: "flags", part: "artifacts/tell", trip: 5, ev: [{ rel: "control", pin: "artifacts/rooms.ts#flagUp", level: "declared" }] },
+    { from: "thread", to: "artifact", label: "a version", part: "artifacts/versions", trip: 2, ev: [{ rel: "effect", pin: "files/folders.ts#version", level: "declared" }] },
+    { from: "artifact", to: "versions", label: "keeps", part: "artifacts/doc", trip: 3, ev: [{ rel: "data", pin: "files/docs.ts#ArtifactIndex", level: "tested", witness: "files/core.test.ts#ArtifactIndex" }] },
+    { from: "versions", to: "file", label: "on disk", dotted: true, both: true, part: "artifacts/file-backed", trip: 4, ev: [{ rel: "effect", pin: "files/filebacked.ts#writeThrough", level: "declared" }, { rel: "data", pin: "files/filebacked.ts#fileInfo", level: "tested", witness: "files/core.test.ts#fileInfo" }] },
+    { from: "artifact", to: "room", label: "flags", part: "artifacts/tell", trip: 5, ev: [{ rel: "control", pin: "files/folders.ts#flagUp", level: "declared" }] },
     // Every room's home climbs to the main chat.
-    { from: "room", to: "main", label: "home", part: "artifacts/view", trip: 6, ev: [{ rel: "containment", pin: "artifacts/rooms.ts#roomOf", level: "declared" }] },
-    { from: "room2", to: "main", part: "artifacts/view", ev: [{ rel: "containment", pin: "artifacts/rooms.ts#roomOf", level: "declared" }] },
+    { from: "room", to: "main", label: "home", part: "artifacts/view", trip: 6, ev: [{ rel: "containment", pin: "files/folders.ts#roomOf", level: "declared" }] },
+    { from: "room2", to: "main", part: "artifacts/view", ev: [{ rel: "containment", pin: "files/folders.ts#roomOf", level: "declared" }] },
   ],
 }
 
@@ -468,7 +468,7 @@ const message: Graph = {
     { from: "turn", to: "mail", label: "mail", part: "artifacts/tell", trip: 4, ev: [{ rel: "transport", pin: "harness/mail.ts#post", level: "declared" }] },
     { from: "turn", to: "view", straight: true, part: "ui/thread", trip: 5, ev: [{ rel: "transport", pin: "log.ts#onAnswer", level: "declared" }] },
     // update makes a version, written through to its file.
-    { from: "tools", to: "version", part: "artifacts/versions", trip: 5, ev: [{ rel: "effect", pin: "artifacts/tool.ts#artifactTool", level: "tested", witness: "artifacts/core.test.ts#artifactTool" }, { rel: "effect", pin: "artifacts/filebacked.ts#writeThrough", level: "declared" }] },
+    { from: "tools", to: "version", part: "artifacts/versions", trip: 5, ev: [{ rel: "effect", pin: "files/tool.ts#artifactTool", level: "tested", witness: "files/core.test.ts#artifactTool" }, { rel: "effect", pin: "files/filebacked.ts#writeThrough", level: "declared" }] },
   ],
 }
 

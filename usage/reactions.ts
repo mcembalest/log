@@ -9,7 +9,7 @@ import { conf } from "../server/config.ts";
 import { MAIN } from "../server/organs.ts";
 import { entries, set } from "../server/state.ts";
 import { post } from "../harness/mail.ts";
-import { thirdInput } from "../artifacts/docs.ts";
+import { thirdInput } from "../files/docs.ts";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;

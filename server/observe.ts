@@ -104,7 +104,7 @@ function release(home: string, repo: string, db: DatabaseSync | undefined, now: 
 	const git = (...argv: string[]) => {
 		try { lstatSync(join(repo, ".git")); } catch { return null; }
 		const r = spawnSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", ...argv],
-			{ cwd: repo, encoding: "utf8", timeout: 40, maxBuffer: 16384, env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" } });
+			{ cwd: repo, encoding: "utf8", timeout: 200, maxBuffer: 16384, env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" } });
 		return r.status === 0 ? r.stdout.trim() : null;
 	};
 	const head = sha(git("rev-parse", "--verify", "HEAD"));

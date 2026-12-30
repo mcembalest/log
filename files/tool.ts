@@ -17,7 +17,7 @@ import {
 	type ArtifactIndexDoc,
 	type ArtifactWriter,
 } from "./docs.ts";
-import { applyEdits, askingMessage, deleteIn, flagNotes, flagUp, idOf, isRoom, listText, maxAsked, mustChange, nameOf, noTodo, resolveTargetInfo, roomActIn, roomArg, roomCreateIn, roomOf, syncRooms, thingOf, version, withTodoLines } from "./rooms.ts";
+import { applyEdits, askingMessage, deleteIn, flagNotes, flagUp, idOf, isRoom, listText, maxAsked, mustChange, nameOf, noTodo, resolveTargetInfo, roomActIn, roomArg, roomCreateIn, roomOf, syncRooms, thingOf, version, withTodoLines } from "./folders.ts";
 import { BINARY, canonicalPath, fileInfo, ingestSoon, OUTSIDE, writable, writeThrough } from "./filebacked.ts";
 import { droppedNotes, notesGuard, type DroppedNotes } from "./notes.ts";
 import { post } from "../harness/mail.ts";

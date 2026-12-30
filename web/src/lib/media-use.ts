@@ -1,6 +1,6 @@
 // Shared video/audio playback telemetry helpers for Usage (log_state "use", ev: "media").
 // Used by the main web document (web/src/lib/use.ts), sandboxed live/garment frames (liveSend.ts, Clothes.tsx),
-// and rendered artifact frames (artifacts/render.ts). Records only normalized media paths/ids and playback timings.
+// and rendered artifact frames (files/render.ts). Records only normalized media paths/ids and playback timings.
 
 export type MediaKind = "video" | "audio"
 export type MediaAction = "play" | "pause" | "ended" | "seek" | "heartbeat"

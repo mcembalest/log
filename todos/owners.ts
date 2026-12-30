@@ -1,8 +1,8 @@
-// Todos owned outside the organ threads: such a thread gets the todo tool back (rooms.ts NO_TODO took it) and, through
+// Todos owned outside the organ threads: such a thread gets the todo tool back (files/folders.ts NO_TODO took it) and, through
 // sharedList.ownedBy, edits only its own items on the user's list, with no relay through the Todos thread.
 import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, Tx } from "@earendil-works/pi-durable";
-import { restoreTodo } from "../artifacts/rooms.ts";
+import { restoreTodo } from "../files/folders.ts";
 import { MEMBRANE_THREADS, ORGAN_THREADS } from "../server/organs.ts";
 import { ownerId, sharedList, type TodoItem } from "./todos.ts";
 

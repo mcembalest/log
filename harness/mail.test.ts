@@ -157,7 +157,7 @@ test("artifact tell → idle mailbox → one durable admission for a burst; quie
 	process.env.LOG_HOME = home;
 	const h = await openHarness(join(home, "log.sqlite"));
 	try {
-		const { artifactTool } = await import("../artifacts/tool.ts");
+		const { artifactTool } = await import("../files/tool.ts");
 		const root = await h.root(BACKGROUND_CONTEXT);
 		const cid = root.id;
 		const api = { conversationId: 999, conversation: async () => root, snapshot: async () => ({ root: 999, items: [], rooms: [] }) };

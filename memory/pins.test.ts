@@ -1,4 +1,4 @@
-// Tests for room-scoped pins (memory/pins.ts), ancestry inheritance (artifacts/rooms.ts homePath),
+// Tests for room-scoped pins (memory/pins.ts), ancestry inheritance (files/folders.ts homePath),
 // and cross-room recall diversity threshold (memory/recall.ts selectDiverse).
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { addPin, pinPaths, pinPathsFor, pinRows, removePin } from "./pins.ts";
 import { pinSections } from "./memory.ts";
 import { selectDiverse } from "./recall.ts";
-import { homePath } from "../artifacts/rooms.ts";
+import { homePath } from "../files/folders.ts";
 
 describe("room-scoped pins & recall diversity", () => {
 	const home = mkdtempSync(join(tmpdir(), "log-pins-test-"));

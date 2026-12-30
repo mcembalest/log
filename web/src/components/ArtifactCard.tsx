@@ -1,4 +1,4 @@
-// Artifacts in log's view (server: artifacts.ts): the store (fed by log's event stream), the chat's cards, and the
+// Artifacts in log's view (server: files/files.ts): the store (fed by log's event stream), the chat's cards, and the
 // Artifacts system's list (its top-bar icon, #artifacts). An artifact opens as a modal at #artifact/<id>
 // (lib/modals; components/ArtifactView: its thread beside it). A room opens the same way (its thread beside its
 // members): rooms are folders, the main chat the outermost one, and the list shows the whole tree as tiles.

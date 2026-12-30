@@ -3,9 +3,9 @@
 // SQL wiring diagrams (scans -> filter sigma -> join bowtie -> group gamma -> sort/limit tau) with
 // exact row counts, byte widths, and per-operator timings.
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { defineTool } from "@earendil-works/pi-durable";
 import { arr, map, num, obj, opt, str, unknown } from "@earendil-works/pi-schema";
@@ -15,7 +15,23 @@ import { parseSqlToPlan, type SqlOpKind, type SqlPlan, type SqlPlanNode } from "
 export { parseSqlToPlan, type SqlOpKind, type SqlPlan, type SqlPlanNode };
 
 const execFileAsync = promisify(execFile);
-const DUCKDB_BIN = "/opt/homebrew/bin/duckdb";
+// DuckDB is an optional host executable (not the durable state engine).
+export function resolveDuckDB(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	const exe = process.platform === "win32" ? "duckdb.exe" : "duckdb";
+	const explicit = env.LOG_DUCKDB_BIN;
+	const candidates = explicit !== undefined
+		? [explicit]
+		: ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", ...(env.PATH ?? "").split(delimiter)]
+			.filter(isAbsolute).map(dir => join(dir, exe));
+	for (const candidate of candidates) {
+		if (!isAbsolute(candidate)) continue;
+		try {
+			if (!statSync(candidate).isFile()) continue;
+			accessSync(candidate, constants.X_OK);
+			return candidate;
+		} catch {}
+	}
+}
 const MAX_LIMIT = 2000;
 
 const expandHome = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
@@ -328,7 +344,9 @@ export const sqlTool = ({
 				}
 				const fullSql = [...setup, execSql].join("\n");
 
-				const { stdout } = await execFileAsync(DUCKDB_BIN, ["-json", "-c", fullSql], {
+				const duckdb = resolveDuckDB();
+				if (!duckdb) throw Error("DuckDB is optional. Install its CLI on the host or set LOG_DUCKDB_BIN to an absolute executable path.");
+				const { stdout } = await execFileAsync(duckdb, ["-json", "-c", fullSql], {
 					timeout: 30_000,
 					maxBuffer: 32 * 1024 * 1024,
 				});

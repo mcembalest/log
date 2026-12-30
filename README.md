@@ -6,19 +6,17 @@ Log is a multithread system for working with AI across devices and accounts.
 
 ## Quickstart
 
-Already running Log? Connect to its private network and open the host’s HTTPS address. You only install Log once.
+Already have a Log host? Join its private network and open the HTTPS link from the host owner. With Tailscale Serve, the owner can find it on the host with `tailscale serve status`.
 
-For a new host, install [Git](https://git-scm.com/downloads) and [Bun](https://bun.sh/).
+For a new host, choose a computer that can stay on. Install [Git](https://git-scm.com/downloads) and [Bun](https://bun.sh/).
 
 ```sh
 git clone https://github.com/mcembalest/log.git
 cd log
-bun scripts/host.ts install
-bun scripts/host.ts configure
-bun scripts/host.ts run
+bun scripts/host.ts setup
 ```
 
-Open the address printed by the host. [Connect a model account](https://mcembalest.github.io/log/#connect-a-model-account) for replies and [connect your other devices](https://mcembalest.github.io/log/#set-up-private-access).
+Open the printed link on that computer. Leave the terminal running. To restart later, run `bun scripts/host.ts run`. [Connect a model account](https://mcembalest.github.io/log/#connect-a-model-account) for replies and [connect your other devices](https://mcembalest.github.io/log/#set-up-private-access).
 
 ## How it works
 

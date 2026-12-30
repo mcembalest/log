@@ -1,5 +1,6 @@
 // QuickJump (Cmd+K / top-bar search button): instant unified jump across Log's systems, live Rexcel cels + listening
-// TCP ports, ~/Ref files, artifacts/rooms, and open todos. Inspired by pi-roam's unified switcher; zero extra deps.
+// TCP ports, Library sources, files and folders, and open todos. Inspired by pi-roam's unified switcher; zero extra deps.
+import { names } from "@/lib/vocabulary"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { CheckSquare, Compass, Layers, Search, Terminal, X } from "lucide-react"
@@ -15,24 +16,24 @@ type SheetCelLite = { label?: string; state?: string; title?: string; job?: { ti
 
 type Entry = {
   id: string
-  group: "Systems" | "Cels" | "Library" | "Artifacts" | "Todos"
+  group: "Systems" | "Cels" | typeof names.library | typeof names.folders | typeof names.files | "Todos"
   title: string
   hint?: string
   modal: Modal
 }
 
 const SYSTEM_ENTRIES: Entry[] = [
-  { id: "sys:topos", group: "Systems", title: "Topos Organigram", hint: "Live organigram, Mesh membrane, obligations & folders", modal: { kind: "topos", tab: "organigram" } },
-  { id: "sys:topos-mesh", group: "Systems", title: "Topos Mesh", hint: "Live membrane, Devices × Accounts & SSE traffic", modal: { kind: "topos", tab: "organigram", focus: "membrane" } },
-  { id: "sys:topos-timeweave", group: "Systems", title: "Topos Timeweave", hint: "Every thread against time, at any zoom", modal: { kind: "topos", tab: "timeweave" } },
-  { id: "sys:topos-timewire", group: "Systems", title: "Topos Timewire", hint: "4D braided cable of Log's full history", modal: { kind: "topos", tab: "timewire" } },
-  { id: "sys:artifacts", group: "Systems", title: "Files", hint: "Browse folders, files and their threads", modal: { kind: "artifacts" } },
-  { id: "sys:threads", group: "Systems", title: "Topos Threads", hint: "Turns, spend and who talks to whom", modal: { kind: "topos", tab: "organigram", focus: "threads" } },
+  { id: "sys:topos", group: "Systems", title: `${names.topos} Organigram`, hint: "Live organigram, Mesh membrane, obligations & folders", modal: { kind: "topos", tab: "organigram" } },
+  { id: "sys:topos-mesh", group: "Systems", title: `${names.topos} Mesh`, hint: "Live membrane, Devices × Accounts & SSE traffic", modal: { kind: "topos", tab: "organigram", focus: "membrane" } },
+  { id: "sys:topos-timeweave", group: "Systems", title: `${names.topos} Timeweave`, hint: "Every thread against time, at any zoom", modal: { kind: "topos", tab: "timeweave" } },
+  { id: "sys:topos-timewire", group: "Systems", title: `${names.topos} Timewire`, hint: "4D braided cable of Log's full history", modal: { kind: "topos", tab: "timewire" } },
+  { id: "sys:artifacts", group: "Systems", title: names.files, hint: "Browse folders, files and their threads", modal: { kind: "artifacts" } },
+  { id: "sys:threads", group: "Systems", title: `${names.topos} Threads`, hint: "Turns, spend and who talks to whom", modal: { kind: "topos", tab: "organigram", focus: "threads" } },
   { id: "sys:todos", group: "Systems", title: "Todos", hint: "Open list & gates waiting on you", modal: { kind: "todos" } },
-  { id: "sys:library", group: "Systems", title: "Library", hint: "Papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
+  { id: "sys:library", group: "Systems", title: names.library, hint: "Papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
   { id: "sys:settings", group: "Systems", title: "System · Settings", hint: "Config, schedules, plugins & server", modal: { kind: "system", tab: "settings" } },
   { id: "sys:memory", group: "Systems", title: "System · Memory & Context", hint: "Pinned topics & global context", modal: { kind: "system", tab: "memory" } },
-  { id: "sys:workers", group: "Systems", title: "Plex · Workers & Terminals", hint: "Rexcel cels, jobs & Rex terminals", modal: { kind: "plex" } },
+  { id: "sys:workers", group: "Systems", title: `${names.plex} · Workers & Terminals`, hint: "Rexcel cels, jobs & Rex terminals", modal: { kind: "plex" } },
   { id: "sys:design", group: "Systems", title: "System · Design Kit", hint: "Tokens, primitives & thread wardrobe", modal: { kind: "system", tab: "design" } },
   { id: "sys:usage", group: "Systems", title: "Usage & Plans", hint: "Cost, allocation & billing clarity", modal: { kind: "cost" } },
   { id: "sys:secrets", group: "Systems", title: "Secrets", hint: "Keychain list", modal: { kind: "secrets" } },
@@ -91,9 +92,9 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
     })
     const refEntries: Entry[] = refFiles.slice(0, 40).map((f) => ({
       id: `ref:${f.name}`,
-      group: "Library",
+      group: names.library,
       title: f.name,
-      hint: f.dir ? "Library folder" : "Library file",
+      hint: f.dir ? `${names.library} folder` : `${names.library} file`,
       modal: { kind: "file", path: `${LIBRARY}/${f.name}` },
     }))
     const todoEntries: Entry[] = todos
@@ -111,14 +112,14 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
       .slice(0, 60)
       .map((r) => ({
         id: `room:${r.id}`,
-        group: "Artifacts",
+        group: names.folders,
         title: r.title || `Folder ${r.id}`,
         hint: `folder · #${r.id}`,
         modal: { kind: "artifact", id: r.id },
       }))
     const artEntries: Entry[] = artifacts.slice(0, 120).map((a) => ({
       id: `art:${a.id}`,
-      group: "Artifacts",
+      group: names.files,
       title: a.title || `File ${a.id}`,
       hint: `${a.type || "doc"} · #${a.id}`,
       modal: { kind: "artifact", id: a.id },
@@ -129,7 +130,8 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
     const terms = needle.split(/\s+/)
     return all
       .filter((e) => {
-        const hay = `${e.title} ${e.hint ?? ""} ${e.group} ${e.group === "Artifacts" ? "files" : ""}`.toLowerCase()
+        const aliases = e.group === names.folders ? `${names.files} rooms artifacts` : e.group === names.files ? "artifacts" : ""
+        const hay = `${e.title} ${e.hint ?? ""} ${e.group} ${aliases}`.toLowerCase()
         return terms.every((t) => hay.includes(t))
       })
       .slice(0, 26)
@@ -184,7 +186,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                       pick(items[idx])
                     }
                   }}
-                  placeholder="Jump to a system, worker, Library source, Log file, folder or todo…"
+                  placeholder={`Jump to a system, worker, ${names.library} source, Log file, folder or todo…`}
                   className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                 />
                 <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
@@ -199,12 +201,12 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                     const icon =
                       item.group === "Cels" ? (
                         <Terminal className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      ) : item.group === "Library" ? (
-                        <DiskFileIcon name={item.title} dir={item.hint === "folder"} />
+                      ) : item.group === names.library ? (
+                        <DiskFileIcon name={item.title} dir={item.hint === `${names.library} folder`} />
                       ) : item.group === "Todos" ? (
                         <CheckSquare className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                      ) : item.group === "Artifacts" ? (
-                        item.id.startsWith("room:") ? (
+                      ) : item.group === names.files || item.group === names.folders ? (
+                        item.group === names.folders ? (
                           <RoomIcon archive={item.title === "Archive"} />
                         ) : (
                           <ArtifactIcon type={(item.hint as ArtifactType) || "markdown"} />

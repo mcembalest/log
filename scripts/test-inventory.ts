@@ -21,11 +21,11 @@ const BUN_EXPLICIT = new Set([
 ]);
 
 const NODE_DIR_PREFIXES = [
-	"artifacts/",
+	"files/",
 	"explorer/",
 	"harness/",
 	"memory/",
-	"ref/",
+	"library/",
 	"server/",
 	"todos/",
 	"usage/",

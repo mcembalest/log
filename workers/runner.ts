@@ -115,7 +115,7 @@ export interface RunRecord {
 	heavy?: boolean;
 	requestKey?: string;
 	requestDigest?: string; // the keyed request as sent; a launched job's cwd and prompt are no longer what was asked
-	via?: string; // who submitted it directly ("mcp:APP"); nonce is app-local; owner clients may read by ID
+	via?: string; // direct origin ("mcp:APP" or "thread:ID"); nonces are local to that origin
 	workspace?: string; // the name a direct submission used for its folder
 	lane?: string;
 	supersedes?: string;

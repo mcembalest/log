@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { Artifact, type ArtifactDoc } from "../artifacts/docs.ts";
+import { Artifact, type ArtifactDoc } from "../files/docs.ts";
 import { liveTopics, readTopic, searchTopics } from "../memory/memtable.ts";
 import { Todos, type TodosDoc } from "../todos/todos.ts";
 import { exportConfig, latestGeneration, SCHEMA } from "./config.ts";

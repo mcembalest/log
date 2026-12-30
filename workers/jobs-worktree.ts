@@ -410,7 +410,7 @@ export const landJob = (store, job, at = Date.now(), { dryRun = false, keep = fa
 // container went) or by `rexcel land JOB`, landData hashes again and commits what changed under its --cwd, one commit
 // with Job: and Todo: trailers, through stagedGit (dataCommit). `rexcel revert JOB` (revertData) writes the commit's
 // old bytes back from inside the job's own container, then commits that. While a data-repo job is open, or done and
-// not yet committed, artifacts.ts leaves the versions of files under its --cwd to that commit (heldDataDirs), so a
+// not yet committed, files/files.ts leaves the versions of files under its --cwd to that commit (heldDataDirs), so a
 // job's edits are one commit, revertable as one; each write is still a new artifact version (the watcher).
 export const dataJobFile = (home, id) => join(home, "data-jobs", `${id}.json`);
 const folderIds = (root, rel) => {
@@ -478,7 +478,7 @@ export const dataMounts = (job, home = homedir(), lh = logHome()) => {
 	if (git) out.push(["ro", join(lh, "contained", job.id, "empty"), join(d.repo, ".git")]);
 	return { mounts: out };
 };
-// The --cwd folders artifacts.ts leaves to a data-repo job's own commit: open, or ended DONE and not yet committed, or
+// The --cwd folders files/files.ts leaves to a data-repo job's own commit: open, or ended DONE and not yet committed, or
 // being reverted.
 export const heldDataDirs = (home = logHome(), store = openStore(home)) =>
 	store

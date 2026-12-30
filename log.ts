@@ -41,11 +41,11 @@ import { loadOptionalModules } from "./server/optional.ts";
 import { noticeJob } from "./workers/job-notify.ts";
 import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
-import { handleFiles } from "./ref/files.ts";
+import { handleFiles } from "./library/files.ts";
 import { freshPrompt, handleMemory, pinnedLivePatch, pinnedSection, pinSections } from "./memory/memory.ts";
 import { del as stateDel, get as stateGet, set as stateSet } from "./server/state.ts";
-import { makeRefTrace } from "./ref/provenance.ts";
-import { filesFor, handleUpload, imagesFor } from "./artifacts/media.ts";
+import { makeRefTrace } from "./library/provenance.ts";
+import { filesFor, handleUpload, imagesFor } from "./files/media.ts";
 import { startSheet } from "./workers/sheet.ts";
 import { landRoutine, quietNight } from "./server/night.ts";
 import { watchRex } from "./server/rexhealth.ts";
@@ -55,7 +55,7 @@ import { handleView } from "./server/view.ts";
 import { costHistory } from "./usage/costhistory.ts";
 import { claudeCodeCalls } from "./usage/claudecode.ts";
 import { costGates, WORKERS_THREAD } from "./usage/cost-items.ts";
-import { MAIN, ORGAN_THREADS, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
+import { MAIN, MEMBRANE_THREADS, ORGAN_THREADS, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
 import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, pendingMs, projectTodoPrs, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoView, withError, withPending, withPriority, type TodoItem } from "./todos/todos.ts";
 import { applyBoundaryCommitOnDoc, boundaryView, type BoundaryCommitResult } from "./todos/boundary-http.ts";
 import { startPush } from "./server/push.ts";
@@ -65,14 +65,14 @@ import { scopedMcp } from "./server/scoped-mcp.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { createGithubPrReader, createPrReconciler, gitOriginRepoSlug, type PrReconciler } from "./server/pr-reconcile.ts";
 import { jobLandHooks } from "./server/mcp-job-land.ts";
-import { rawView } from "./artifacts/raw.ts";
+import { rawView } from "./files/raw.ts";
 import { contextView } from "./harness/context.ts";
 import { CLI as TAILSCALE, startTailnet } from "./server/tailnet.ts";
-import { startArtifacts } from "./artifacts/artifacts.ts";
+import { startArtifacts } from "./files/files.ts";
 import { ownersKeepTodos } from "./todos/owners.ts";
-import { Artifact, THIRD, thirdInput } from "./artifacts/docs.ts";
-import { artifactExtension } from "./artifacts/tool.ts";
-import { roomLiveContext, roomScopes } from "./artifacts/rooms.ts";
+import { Artifact, THIRD, thirdInput } from "./files/docs.ts";
+import { artifactExtension } from "./files/tool.ts";
+import { roomLiveContext, roomScopes } from "./files/folders.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
 import { drivers, notReady, signedIn, warmAccounts } from "./harness/drivers.ts";
 import { isThreadMuted } from "./server/activity.ts";
@@ -301,7 +301,10 @@ const liveSections = async (cid: number): Promise<Record<string, string | null>>
 };
 registry.install(defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
-		tools: coreTools({ harness: () => harness, home, keysDb, memDb, listenerTool, dbPath, recordPlan: createSqlPlanStore(dbPath) }),
+		tools: coreTools({
+			harness: () => harness, home, keysDb, memDb, listenerTool, dbPath, recordPlan: createSqlPlanStore(dbPath),
+			worker: { live: id => !MEMBRANE_THREADS.has(id) && (id === root.id || !!artifacts.title(id)) },
+		}),
 		// Every compaction, in every thread, is lossless and makes no model call: pi's verbatim tail plus a fixed text of
 		// the thread's open todos and the user's own messages from the replaced range (compaction.ts); scripts search the
 		// rest, verbatim in log.sqlite, with tools.history (history.ts).
@@ -678,7 +681,7 @@ harness.resume();
 
 let refTrace; // GET /api/mentions and GET /api/ref/provenance, made on first use
 
-// Artifacts' list, threads, frames and bundle (artifacts.ts); a thread's input is stamped like log's, its reply
+// Artifacts' list, threads, frames and bundle (files/files.ts); a thread's input is stamped like log's, its reply
 // resolved within the thread's own messages, and its queue shaped like log's.
 export const artifacts = await startArtifacts({
 	harness, root, ctx, dir, home, toMessage, queueOf, leanSections: liveSections, cut,
@@ -1099,7 +1102,7 @@ const serve = async (req, res) => {
 		// Not compressed: each event must reach the view the moment it's written.
 		res.write(`data: ${JSON.stringify({ type: "reset", ...recent(messages), ...live, todos, queue, build })}\n\n`);
 		clients.add(res);
-		const leaveArtifacts = artifacts.attach(res, url); // artifact events ride this stream too (artifacts.ts)
+		const leaveArtifacts = artifacts.attach(res, url); // artifact events ride this stream too (files/files.ts)
 		req.on("close", () => (clients.delete(res), leaveArtifacts()));
 		return;
 	}

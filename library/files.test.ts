@@ -1,4 +1,4 @@
-// Regression tests for ref/files.ts, server/http.ts, and server/origin.ts media/PDF serving.
+// Regression tests for library/files.ts, server/http.ts, and server/origin.ts media/PDF serving.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { deflateSync } from "node:zlib";
-import { pdfTail } from "../artifacts/pdftail.ts";
+import { pdfTail } from "../files/pdftail.ts";
 import { handleFiles, MAX_OPEN_VIDEO_RANGE, serveFile } from "./files.ts";
 import { COMPRESSIBLE, send } from "../server/http.ts";
 import { embedServe } from "../server/origin.ts";
@@ -52,7 +52,7 @@ class MockRes extends EventEmitter {
 const waitEnd = (res: MockRes) =>
 	res.writableEnded ? Promise.resolve() : new Promise<void>((r) => res.once("finish", () => r()));
 
-describe("ref/files media & PDF serving", () => {
+describe("library/files media & PDF serving", () => {
 	const dir = mkdtempSync(join(tmpdir(), "log-files-test-"));
 	const media = join(dir, "media");
 	const outside = join(dir, "secret.pdf");

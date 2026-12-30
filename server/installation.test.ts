@@ -87,7 +87,7 @@ test("loadOptionalModules loads external LOG_INSTANCE plugins via createInstance
 			join(inst, "plugins", "personal.ts"),
 			`export const createInstance = (core) => ({
 				personalPlugins: [{ name: "demo-ext", setup: () => ({}) }],
-				shareLine: (id) => \`ext-share:\${id}:\${typeof core.home}\`,
+				shareLine: (id) => \`ext-share:\${id}:\${typeof core.home}:\${typeof core.reading.handleReading}\`,
 				MAX_LOGINS: ["Alice@Example.com"],
 				alertNote: () => "ext-alert",
 			});\n`,
@@ -100,8 +100,8 @@ test("loadOptionalModules loads external LOG_INSTANCE plugins via createInstance
 		assert.equal(loaded.personalPlugins.length, 1);
 		assert.equal(loaded.personalPlugins[0].name, "demo-ext");
 		assert.equal(loaded.backupScript, join(inst, "plugins", "backup.ts"));
-		assert.equal(loaded.shareLine(7, root), "ext-share:7:function");
-		assert.equal(shareLine(7, root), "ext-share:7:function");
+		assert.equal(loaded.shareLine(7, root), "ext-share:7:function:function");
+		assert.equal(shareLine(7, root), "ext-share:7:function:function");
 		assert.ok(MAX_LOGINS.has("alice@example.com"));
 		assert.equal(loaded.alertNote(null, ""), "ext-alert");
 	} finally {
