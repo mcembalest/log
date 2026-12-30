@@ -186,3 +186,17 @@ test("high phone share with spacious density proposes comfortable density", (t) 
 	assert.ok(prop);
 	assert.deepEqual(prop.set, { "visual.density": "comfortable" });
 });
+
+test("GET /api/config exposes registered plugin manifests, and a failing registry never breaks the read", async (t) => {
+	const home = makeHome(t);
+	const manifests = [{ name: "notes", required: false, kind: "local" as const, description: "Notes", ui: { label: "Notes" }, settings: ["notes.max"] }];
+	const withPlugins = await makeClient(home, { plugins: () => manifests })("GET", "/api/config");
+	assert.equal(withPlugins.status, 200);
+	assert.deepEqual(withPlugins.json.plugins, manifests);
+	const none = await makeClient(home)("GET", "/api/config");
+	assert.equal(none.status, 200);
+	assert.equal("plugins" in none.json, false);
+	const broken = await makeClient(home, { plugins: () => { throw new Error("not ready"); } })("GET", "/api/config");
+	assert.equal(broken.status, 200);
+	assert.equal("plugins" in broken.json, false);
+});
