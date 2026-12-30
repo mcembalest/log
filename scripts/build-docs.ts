@@ -65,7 +65,7 @@ const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts"
 const { icon, iconCss } = await import("./docs/icons.ts");
 const { PUBLICATION } = await import("./docs/publication-data.ts");
 const { renderGuide, guideLink, composePages } = await import("./docs/guides.ts");
-const { compileHeadlineSvg, diagramRolesCss, docsThemeCss, PROFILE } = await import("./docs/theme.ts");
+const { compileHeadlineSvg, diagramRolesCss, docsThemeCss, presetExampleProblems, PROFILE } = await import("./docs/theme.ts");
 const { codemodeMapProblems, fileVersionsSvg } = await import("./docs/codemode-map.ts");
 const OUT = join(ROOT, "docs", "index.html");
 const THREAD_OVERVIEW_OUT = join(ROOT, "docs", "thread-overview.svg");
@@ -325,6 +325,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <span id="install"></span>
  ${block("Terminal", setup)}
  <p id="open">${linked(quick.split("```").at(-1)!.trim())}</p>
+ ${figure("introduction", 1)}
  ${related('<a href="#prebuilt-setup">Prebuilt setup</a>', '<a href="#instances">Private instances</a>')}
  <span id="primitives"></span>`,
 		"README.md",
@@ -599,7 +600,6 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"system-map",
 		"System map",
 		`
- ${figure("api-reference")}
  ${wholeFigure(repo)}
  ${renderSystemMapTable(knownAnchors)}
  ${source("scripts/docs/capabilities.ts")}`,
@@ -1074,6 +1074,7 @@ if (check || preview) {
 		...llmsProblems(llms, (file) => (existsSync(join(ROOT, file)) ? read(file) : undefined)),
 		...(existsSync(NO_HOME) ? [`${relative(ROOT, NO_HOME)} exists: something tried to write a home folder during the docs build`] : []),
 		...privateReads(),
+		...presetExampleProblems(read("docs/instances.md")).map((e) => "docs/instances.md: " + e),
 		...quoteProblems(),
 		...readmeProblems(),
 		...anchorProblems(),

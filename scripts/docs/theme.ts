@@ -38,6 +38,15 @@ export interface PublicationProfile {
 
 const HIGH_CONTRAST = VISUAL_PRESETS["high-contrast"];
 
+// Literal visual presets in public JSON and TypeScript examples must work on a fresh host.
+export function presetExampleProblems(source: string): string[] {
+	const errors: string[] = [];
+	for (const [, id] of source.matchAll(/(?:["']visual\.preset["']|(?:["']visual["']|\bvisual)\s*:\s*\{\s*(?:["']preset["']|preset))\s*:\s*["']([^"']*)["']/g)) {
+		if (!Object.hasOwn(VISUAL_PRESETS, id)) errors.push("the example visual preset must be built in");
+	}
+	return errors;
+}
+
 export const PROFILE: PublicationProfile = {
 	docs: [
 		LOG_PUBLIC_SCHEME,
@@ -134,8 +143,8 @@ const mix = (from: string, to: string, amount: number): string =>
 type Inputs = { paper: string; white: string; fg: string; muted: string; border: string; accent: string; alert: string; gemini: string; anthropic: string };
 type Mix = (from: string, to: string, amount: number) => string;
 
-/** What each color in the diagrams is for. Asks and the owner are warm (alert, anthropic), what comes back is the accent
- * green, MCP is blue, and everything else is ink, paper and the lines between. One table, mixed two ways: to hex from the
+/** What each color in the diagrams is for. Asks and the owner are warm (alert, anthropic), what comes back uses the accent,
+ * MCP uses the Gemini role, and everything else is ink, paper and the lines between. One table, mixed two ways: to hex from the
  * primary scheme's light colors for the standalone pictures (headlineTokens), and to CSS from the page's own variables
  * for a picture drawn inline, so it follows light, dark and any scheme scope (diagramRolesCss). */
 const DIAGRAM = ({ paper, white, fg, muted, border, accent, alert, gemini, anthropic }: Inputs, mix: Mix) => ({

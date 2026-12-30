@@ -284,41 +284,24 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 
 // Opt in explicitly. Keeping the public scheme outside the built-ins preserves scheme ranks,
 // default selection and the meaning of an instance's own "docs" ID.
+const studio = VISUAL_PRESETS.studio;
 export const LOG_PUBLIC_SCHEME: VisualScheme = {
-	// Warm paper and forest green
 	id: "docs",
 	label: "Log public",
-	layout: "compact",
-	density: "compact",
+	layout: studio.layout,
+	density: studio.density,
+	// Static SVGs mix a solid border. Use the readable ink variant for text and links.
 	light: {
-		surface: "#F7F7F5",
-		surface2: "#FFFFFF",
-		fg: "#000000",
-		muted: "#3F403A",
-		border: "#BEBFB0",
-		accent: "#007854",
-		accentInk: "#007854",
-		alert: "#c81e1e",
-		alertInk: "#991b1b",
-		viz: ["#007854", "#103228", "#11A271", "#3F403A", "#7F8075", "#007854", "#103228"],
-		providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
+		...studio.light,
+		surface: studio.light.surface2,
+		surface2: studio.light.surface,
+		border: "#d1d5db",
+		accent: studio.light.accentInk,
 	},
-	dark: {
-		surface: "#0B251D",
-		surface2: "#103228",
-		fg: "#FFFFFF",
-		muted: "#BEBFB0",
-		border: "rgba(220,247,234,0.23)",
-		accent: "#25FAA1",
-		accentInk: "#25FAA1",
-		alert: "#ff6b6b",
-		alertInk: "#ffa3a3",
-		viz: ["#25FAA1", "#11A271", "#DCF7EA", "#9CBBAE", "#BEBFB0", "#25FAA1", "#11A271"],
-		providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
-	},
+	dark: { ...studio.dark, accent: studio.dark.accentInk },
 	fonts: { ...SYSTEM_FONTS },
-	radius: 8,
-	hairline: 1,
+	radius: studio.radius,
+	hairline: studio.hairline,
 	scale: 0.85,
 };
 

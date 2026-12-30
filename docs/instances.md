@@ -42,7 +42,7 @@ Every declarative source compiles through one pipeline, `compileConfigIR()` in `
 { "version": 1, "sourceKind": "ts", "values": { "threads.model": "NeonApi" }, "plugins": [], "constraints": [] }
 ```
 
-Values may be nested by group (`{ "visual": { "preset": "ap-green" } }`) or flat dot paths. Each key and value is checked against `SCHEMA`, defaults drop out, plugin defaults sit under the config's own values, and built-in invariants (distinct ports, `local.maxTokens` within `local.context`, disjoint work and personal routing) run with any named `constraints` on the effective config. A JSON constraint is `{ "name", "when"?, "assert": [{ "path", "op", "value" }] }`, where `value` may be `{ "ref": "other.path" }`.
+Values may be nested by group (`{ "visual": { "preset": "studio" } }`) or flat dot paths. Each key and value is checked against `SCHEMA`, defaults drop out, plugin defaults sit under the config's own values, and built-in invariants (distinct ports, `local.maxTokens` within `local.context`, disjoint work and personal routing) run with any named `constraints` on the effective config. A JSON constraint is `{ "name", "when"?, "assert": [{ "path", "op", "value" }] }`, where `value` may be `{ "ref": "other.path" }`.
 
 The config file is `$LOG_CONFIG`, else `<home>/log.config.ts` when it exists, else `<home>/config.json`. `log.config.ts` is plain TypeScript with no dependencies, typed from `SCHEMA` by `server/define-log.ts`:
 
@@ -50,7 +50,7 @@ The config file is `$LOG_CONFIG`, else `<home>/log.config.ts` when it exists, el
 import { defineLog } from "./live/server/define-log.ts";
 
 export default defineLog({
-	visual: { preset: "ap-green", scale: 0.9 },
+	visual: { preset: "studio", scale: 0.9 },
 	threads: { model: "NeonApi", compactAt: 300_000 },
 	constraints: [{ name: "few-gates", check: (c) => c["limits.gates"] <= 10 }],
 });

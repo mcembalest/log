@@ -136,14 +136,16 @@ describe("docs data modules", () => {
 		assert.ok(!html.includes("ui-modernization-plan.md"));
 	});
 
-	test("the introduction shows work over time and quickstart, with architecture in Reference", () => {
+	test("the introduction shows the headline once and keeps the System map in Reference", () => {
 		const html = read("docs/index.html");
 		const page = (id: string) => html.split(`<section id="${id}"`)[1].split("<footer>")[0];
 		const home = page("introduction");
-		assert.match(home, /long-term goals[\s\S]*class="file-versions" data-roles="diagram" href="#files-artifacts"[\s\S]*id="quickstart"/);
+		assert.match(home, /long-term goals[\s\S]*<figure class="hero-figure"><img[\s\S]*id="quickstart"[\s\S]*class="file-versions" data-roles="diagram" href="#files-artifacts"/);
 		assert.deepEqual([...home.matchAll(/data-version="(\d+)"/g)].map(m => m[1]), ["1", "2", "3", "4"]);
-		assert.doesNotMatch(home, /hero-figure|system-map|System map/);
-		assert.ok(page("api-reference").includes('<figure class="hero-figure"><img'));
+		assert.doesNotMatch(home, /system-map|System map/);
+		assert.equal(html.split('<figure class="hero-figure"><img').length - 1, 1);
+		assert.ok(home.includes(Buffer.from(read("web/src/components/teach/thread-map.svg")).toString("base64")));
+		assert.ok(page("api-reference").includes('id="system-map"'));
 		assert.ok(page("files-folders").includes('data-diagram="thread-overview"'));
 		assert.ok(read("README.md").includes("[MCP](https://mcembalest.github.io/log/#mcp)"));
 		assert.ok(page("mcp").includes('id="mcp-reference"'));

@@ -9,7 +9,7 @@ import { iconCss } from "./icons.ts";
 import { matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
 import { codemodeMapProblems, headlineInset } from "./codemode-map.ts";
 import { CIRCUITS, circuitGraph, circuitWireProblems, codemodeMapSvg, frameAt, NARROW_VIEWPORT, visualProblems } from "./pilot.ts";
-import { compileHeadlineSvg, docsThemeCss, headlineTokens, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
+import { compileHeadlineSvg, docsThemeCss, headlineTokens, presetExampleProblems, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
@@ -22,6 +22,14 @@ const blocks = (css: string) =>
 	new Map([...css.matchAll(/^(\S[^{]*) \{\n([^}]*)\}/gm)].map((m) => [m[1], new Map([...m[2].matchAll(/^\t([\w-]+): (.*);$/gm)].map((d) => [d[1], d[2]]))]));
 
 describe("publication profile", () => {
+	test("the public examples use built-ins, even if the same ID is valid in an instance", () => {
+		for (const example of ['{ "visual": { "preset": "studio" } }', "visual: { preset: 'studio' }", '"visual.preset": "studio"']) {
+			assert.deepEqual(presetExampleProblems(example), []);
+			for (const id of ["docs", "custom", "constructor"]) assert.equal(presetExampleProblems(example.replace("studio", id)).length, 1);
+		}
+		assert.deepEqual(presetExampleProblems('other: { preset: "custom" }'), []);
+	});
+
 	test("passes the shared strict scheme validation and survives parsing unchanged", () => {
 		assert.equal(profileProblem(PROFILE), undefined);
 		assert.deepEqual(Object.keys(PROFILE), ["docs"]);
@@ -73,33 +81,24 @@ describe("publication profile", () => {
 describe("the docs wear Log's one public look", () => {
 	const index = read("web/src/index.css");
 
-	test("the primary scheme is warm paper, forest green and the system faces, compact", () => {
-		const mono = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
-		assert.deepEqual(PROFILE.docs[0], {
-			id: "docs",
-			label: "Log public",
-			layout: "compact",
-			density: "compact",
-			light: {
-				surface: "#F7F7F5", surface2: "#FFFFFF", fg: "#000000", muted: "#3F403A", border: "#BEBFB0", accent: "#007854", accentInk: "#007854", alert: "#c81e1e", alertInk: "#991b1b",
-				viz: ["#007854", "#103228", "#11A271", "#3F403A", "#7F8075", "#007854", "#103228"],
-				providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
-			},
-			dark: {
-				surface: "#0B251D", surface2: "#103228", fg: "#FFFFFF", muted: "#BEBFB0", border: "rgba(220,247,234,0.23)", accent: "#25FAA1", accentInk: "#25FAA1", alert: "#ff6b6b", alertInk: "#ffa3a3",
-				viz: ["#25FAA1", "#11A271", "#DCF7EA", "#9CBBAE", "#BEBFB0", "#25FAA1", "#11A271"],
-				providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
-			},
-			fonts: {
-				display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
-				body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-				mono,
-				ai: mono,
-			},
-			radius: 8,
-			hairline: 1,
-			scale: 0.85,
-		});
+	test("public docs take Studio roles without importing instance values", () => {
+		const primary = PROFILE.docs[0];
+		const studio = VISUAL_PRESETS.studio;
+		for (const mode of ["light", "dark"] as const) {
+			assert.equal(primary[mode].surface, mode === "light" ? studio.light.surface2 : studio.dark.surface);
+			assert.equal(primary[mode].fg, studio[mode].fg);
+			assert.equal(primary[mode].accent, studio[mode].accentInk);
+			assert.equal(primary[mode].alert, studio[mode].alert);
+		}
+		assert.match(primary.light.border, /^#[0-9a-f]{6}$/i);
+		assert.equal(primary.radius, studio.radius);
+		assert.equal(primary.hairline, studio.hairline);
+		assert.equal(primary.scale, 0.85);
+		const prior = docsThemeCss();
+		const custom = parseVisualSchemes([{ id: "docs", dark: { accent: "#cafeba" } }], "instance");
+		assert.equal(resolveVisualIdentity({ "visual.preset": "docs" }, custom).dark.accent, "#cafeba");
+		assert.equal(docsThemeCss(), prior);
+		assert.ok(!prior.includes("#cafeba"));
 		assert.deepEqual(PROFILE.docs[1].fonts, PROFILE.docs[0].fonts);
 	});
 

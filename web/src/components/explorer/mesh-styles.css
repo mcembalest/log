@@ -21,7 +21,7 @@
   --mesh-support: var(--mesh-accent);
   --mesh-scope: color-mix(in oklab, var(--mesh-accent) 58%, var(--mesh-ink));
   --mesh-border: var(--border, color-mix(in oklab, var(--mesh-ink) 16%, transparent));
-  --mesh-accent: var(--accent-ink, var(--circuit-accent, #007854));
+  --mesh-accent: var(--accent-ink, var(--circuit-accent, LinkText));
   --mesh-alert: var(--alert, var(--circuit-alert, #c81e1e));
   --mesh-radius: var(--radius, 8px);
   --mesh-hairline: var(--hairline, 1px);
@@ -38,7 +38,6 @@
 }
 
 :where(.dark .log-mesh, [data-theme="dark"] .log-mesh) {
-  --mesh-accent: var(--accent-ink, var(--circuit-accent, #25faa1));
   --mesh-alert: var(--alert, var(--circuit-alert, #ff6b6b));
   --mesh-shadow: 0 8px 26px color-mix(in oklab, #000000 42%, transparent);
 }
