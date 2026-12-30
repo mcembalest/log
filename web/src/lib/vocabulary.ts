@@ -4,7 +4,7 @@ export const names = {
   folders: "Folders",
   library: "Library",
   topos: "Topos",
-  plex: "Plex",
+  plex: "Multiplexer",
   runtime: "File runtime",
 } as const
 
