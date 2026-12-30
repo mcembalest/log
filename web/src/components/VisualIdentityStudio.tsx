@@ -6,7 +6,8 @@
 import { type ReactNode, useMemo, useState } from "react"
 import { ChevronDown, ChevronUp, Copy, ExternalLink, Plus, RotateCcw, Trash2, Undo2 } from "lucide-react"
 import { change, goBackTo, useConfig } from "@/components/settings/config"
-import { applyLiveToScheme, GeometrySlidersPanel } from "@/components/GeometrySlidersPanel"
+import { GeometrySlidersPanel } from "@/components/GeometrySlidersPanel"
+import { applyLiveToScheme } from "@/lib/geometry-save"
 import { clearVisualPreview, useVisualIdentity } from "@/lib/visual"
 import {
   FONT_CHOICES,
@@ -33,6 +34,7 @@ const VISUAL_OVERRIDE_KEYS = [
   "visual.geometry.maxBoardW",
   "visual.geometry.maxChatW",
   "visual.geometry.railW",
+  "visual.geometry.composerPad",
   "visual.font.display",
   "visual.font.body",
   "visual.font.mono",
@@ -206,17 +208,24 @@ export function VisualIdentityStudio() {
   const laneGapRaw = cfg?.settings.find((s) => s.path === "visual.geometry.laneGap")?.value
   const laneGapIsAutoInConfig =
     laneGapRaw === undefined || laneGapRaw === null || Number(laneGapRaw) < 0
+  const composerPadRaw = cfg?.settings.find((s) => s.path === "visual.geometry.composerPad")?.value
+  // Auto unless an explicit override, or (editing a custom scheme) the scheme itself pins it.
+  const composerPadIsAutoInConfig =
+    composerPadRaw === undefined || composerPadRaw === null || Number(composerPadRaw) < 0
+      ? !(editingCustom && activeScheme?.geometry?.composerPad !== undefined)
+      : false
 
   const saveGeometryLive = async (
     patch: Record<string, unknown>,
     live: VisualIdentity,
     laneGapAuto: boolean,
+    composerPadAuto: boolean,
   ) => {
     if (!editingCustom) {
       await commit(patch)
       return
     }
-    const next = configSchemes.map((s) => (s.id === active ? applyLiveToScheme(structuredClone(s), live, laneGapAuto) : s))
+    const next = configSchemes.map((s) => (s.id === active ? applyLiveToScheme(structuredClone(s), live, laneGapAuto, composerPadAuto) : s))
     const clearKeys = Object.fromEntries(Object.keys(patch).map((k) => [k, null]))
     await commit({ ...schemesPatch(next), ...clearKeys })
   }
@@ -467,6 +476,7 @@ export function VisualIdentityStudio() {
             visual={visual}
             busy={busy}
             laneGapIsAutoInConfig={laneGapIsAutoInConfig}
+            composerPadIsAutoInConfig={composerPadIsAutoInConfig}
             onSave={saveGeometryLive}
           />
 

@@ -182,6 +182,7 @@ const VISUAL_SUFFIXES = [
 	"geometry.maxBoardW",
 	"geometry.maxChatW",
 	"geometry.railW",
+	"geometry.composerPad",
 	"font.display",
 	"font.body",
 	"font.mono",

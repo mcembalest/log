@@ -114,7 +114,8 @@ export function currentStep(messages: Message[]): Step | undefined {
   return tool && !last?.stopped ? { name: tool.name, summary: tool.summary, at: last?.at } : undefined
 }
 
-function useElapsed(at?: number) {
+/** Time since `at`, ticking each second ("12s", "3m 4s"); empty when there is no start. */
+export function useElapsed(at?: number) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (at === undefined) return
@@ -126,16 +127,23 @@ function useElapsed(at?: number) {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
 }
 
+// What log is doing, on one slim line: the step (or "thinking"), its summary cut to fit, and the time it has run.
+// Standalone uses (the server row in log's card); a chat docks the same status in its Composer's busy bar instead.
 export function StepLine({ busy, step, className }: { busy: boolean; step?: Step; className?: string }) {
   const elapsed = useElapsed(busy ? step?.at : undefined)
   if (!busy) return null
   return (
-    <div className={cn("rounded-lg border px-3 py-2 text-note", className)} data-step-line>
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">{step ? step.name : "thinking"}</span>
-        {elapsed && <span className="text-muted-foreground tabular-nums">{elapsed}</span>}
-      </div>
-      {step?.summary && <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{step.summary}</div>}
+    <div
+      role="status"
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 rounded-[var(--visual-composer-inner-radius,6px)] border px-2.5 py-1 text-note [[data-visual-density=compact]_&]:px-2 [[data-visual-density=compact]_&]:py-0.5",
+        className,
+      )}
+      data-step-line
+    >
+      <span className="shrink-0 font-medium">{step ? step.name : "thinking"}</span>
+      {step?.summary && <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{step.summary}</span>}
+      {elapsed && <span className="ml-auto shrink-0 pl-1 text-xs text-muted-foreground tabular-nums">{elapsed}</span>}
     </div>
   )
 }

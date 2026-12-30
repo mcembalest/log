@@ -300,6 +300,7 @@ export type ConfigEvidenceSnapshot = {
 				maxBoardW: number;
 				maxChatW: number;
 				railW: number;
+				composerPad: number;
 			};
 		};
 	};
@@ -395,6 +396,7 @@ export const buildConfigEvidence = ({
 			maxBoardW: conf("visual.geometry.maxBoardW", home),
 			maxChatW: conf("visual.geometry.maxChatW", home),
 			railW: conf("visual.geometry.railW", home),
+			composerPad: conf("visual.geometry.composerPad", home),
 		},
 	};
 

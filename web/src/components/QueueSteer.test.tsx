@@ -145,5 +145,52 @@ describe("Composer busy send-mode bar", () => {
     expect(busyHtml).toContain('data-send-mode="followUp"')
     expect(busyHtml).toContain("After reply")
     expect(busyHtml).not.toContain("·")
+    // The verbose inline prose is gone; no status is docked unless asked for
+    expect(busyHtml).not.toContain("Alt+Enter waits for reply")
+    expect(busyHtml).not.toContain("data-composer-status")
+  })
+
+  test("docks thinking / step status and the send mode onto one busy bar", () => {
+    const input = { current: null }
+    const thinkingHtml = renderToStaticMarkup(
+      <TooltipProvider>
+        <Composer input={input} busy={true} showStatus onCancelReply={() => {}} />
+      </TooltipProvider>,
+    )
+    expect(thinkingHtml).toContain("data-composer-status")
+    expect(thinkingHtml).toContain("thinking")
+    expect(thinkingHtml.match(/data-busy-mode-bar/g)).toHaveLength(1)
+    expect(thinkingHtml).not.toContain("·")
+
+    const stepHtml = renderToStaticMarkup(
+      <TooltipProvider>
+        <Composer input={input} busy={true} step={{ name: "bash", summary: "bun test web/src/", at: Date.now() - 5000 }} onCancelReply={() => {}} />
+      </TooltipProvider>,
+    )
+    expect(stepHtml).toContain("bash")
+    expect(stepHtml).toContain("bun test web/src/")
+    expect(stepHtml).toContain("tabular-nums")
+    expect(stepHtml).toContain('data-send-mode="steer"')
+    expect(stepHtml).toContain("After reply")
+    expect(stepHtml).not.toContain("·")
+
+    const idleHtml = renderToStaticMarkup(
+      <TooltipProvider>
+        <Composer input={input} busy={false} showStatus step={{ name: "bash", summary: "x" }} onCancelReply={() => {}} />
+      </TooltipProvider>,
+    )
+    expect(idleHtml).not.toContain("data-busy-mode-bar")
+    expect(idleHtml).not.toContain("data-composer-status")
+  })
+
+  test("chrome reads the Design Kit --visual-composer-* tokens", () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <Composer input={{ current: null }} busy={true} onCancelReply={() => {}} />
+      </TooltipProvider>,
+    )
+    for (const v of ["--visual-composer-pad", "--visual-composer-gap", "--visual-composer-radius", "--visual-composer-bar-h", "--visual-composer-control"]) {
+      expect(html).toContain(v)
+    }
   })
 })

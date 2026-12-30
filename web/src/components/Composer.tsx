@@ -11,6 +11,7 @@ import { useMobile } from "@/lib/mobile"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Message } from "@/lib/chat-types"
 import { FileChip } from "@/components/Message"
+import { useElapsed, type Step } from "@/components/ChatChrome"
 
 // ---- The draft and reloads ----
 // A rebuilt UI tells every view to reload. The composer's draft (text, the message it replies to, uploaded images) is
@@ -84,6 +85,9 @@ export function Composer({
   onSend,
   onStop,
   draft,
+  step,
+  showStatus,
+  preview,
 }: {
   input: React.RefObject<HTMLTextAreaElement | null>
   composer?: React.RefObject<ComposerHandle | null>
@@ -93,6 +97,12 @@ export function Composer({
   onSend?: SendFn
   onStop?: () => void
   draft?: string
+  /** What log is doing now; shown on the busy bar (with the send mode) in place of a separate StepLine. */
+  step?: Step
+  /** Dock the status on the busy bar even before a tool runs ("thinking"); default: only when step is given. */
+  showStatus?: boolean
+  /** A Design Kit specimen: no autofocus, and no window-wide focus grab or file drop (the real composer keeps those). */
+  preview?: boolean
 }) {
   const [initial] = useState(() => (draft ? readDraft(draft) : onSend ? {} : initialDraft))
   const [text, setText] = useState(initial.text ?? "")
@@ -158,14 +168,14 @@ export function Composer({
   }, [replying, onCancelReply])
   // Opening the Mac panel puts the caret in the bar. Not on a phone, where focus outside a tap brings no keyboard.
   useEffect(() => {
-    if (mobile) return
+    if (mobile || preview) return
     const focus = () => {
       if (overlay()) return
       if (document.activeElement === document.body || document.activeElement === input.current) input.current?.focus()
     }
     window.addEventListener("focus", focus)
     return () => window.removeEventListener("focus", focus)
-  }, [mobile, input])
+  }, [mobile, preview, input])
   const attach = useCallback((files: File[]) => {
     if (!files.length) return
     const added = files.map((file): Attachment => {
@@ -192,7 +202,7 @@ export function Composer({
     )
   // Dropping files anywhere in the window attaches them (a desktop browser or the menu bar panel).
   useEffect(() => {
-    if (mobile) return
+    if (mobile || preview) return
     const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files")
     let depth = 0
     const over = (e: DragEvent) => {
@@ -220,7 +230,7 @@ export function Composer({
       window.removeEventListener("dragleave", leave)
       window.removeEventListener("drop", drop)
     }
-  }, [mobile, attach, input])
+  }, [mobile, preview, attach, input])
   const hasContent = !!text.trim() || attachments.length > 0
   const failed = attachments.some((a) => a.error)
   const send = async (overrideMode?: SendMode) => {
@@ -251,69 +261,71 @@ export function Composer({
   }
   const stopMode = busy && !hasContent
   const sendLabel = !busy ? "Send" : whenBusy === "followUp" ? "Queue after reply" : "Steer next step"
+  const statusShown = busy && (showStatus ?? step !== undefined)
+  const otherMode = whenBusy === "steer" ? "After reply" : "Steer"
+  const modeButton = (mode: SendMode, label: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={whenBusy === mode}
+      data-send-mode={mode}
+      onClick={() => setWhenBusy(mode)}
+      className={cn(
+        "rounded-full font-medium whitespace-nowrap transition-colors",
+        // A 44px tap area on a phone; the pill itself stays slim.
+        mobile ? "relative h-8 px-3 text-xs after:absolute after:-inset-y-1.5 after:inset-x-0" : "h-[calc(var(--visual-composer-bar-h,22px)-4px)] px-2 text-meta",
+        whenBusy === mode ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {label}
+    </button>
+  )
   return (
     <div
+      data-composer-chrome
       className={cn(
-        "flex flex-col gap-1 rounded-3xl border bg-background p-1.5 shadow-sm transition-[border-color,box-shadow] duration-200 focus-within:border-brand/50 focus-within:ring-3 focus-within:ring-brand/15",
+        "flex flex-col gap-[var(--visual-composer-gap,3px)] rounded-[var(--visual-composer-radius,20px)] border bg-background p-[var(--visual-composer-pad,5px)] shadow-xs transition-[border-color,box-shadow,padding,border-radius] duration-200 focus-within:border-brand/50 focus-within:ring-3 focus-within:ring-brand/15",
         dragging && "border-brand/60 ring-3 ring-brand/20",
       )}
     >
       {busy && (
+        // One slim line while log works: what it is doing (when docked here) and where a message sent now lands.
         <div
           data-busy-mode-bar
-          className="flex animate-in items-center justify-between gap-2 px-1.5 pt-0.5 pb-0.5 fade-in"
+          className={cn(
+            "flex animate-in items-center gap-2 pl-1.5 fade-in",
+            mobile ? "min-h-8" : "h-[var(--visual-composer-bar-h,22px)]",
+            !statusShown && "justify-end",
+          )}
         >
-          <div
-            role="radiogroup"
-            aria-label="Send mode while busy"
-            className="inline-flex shrink-0 items-center rounded-full border border-border/80 bg-muted/65 p-0.5"
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={whenBusy === "steer"}
-              data-send-mode="steer"
-              onClick={() => setWhenBusy("steer")}
-              className={cn(
-                "rounded-full font-medium transition-colors",
-                mobile ? "min-h-8 px-3 text-xs" : "h-6 px-2.5 text-meta",
-                whenBusy === "steer"
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
+          {statusShown ? <BusyStatus step={step} /> : (
+            <span
+              data-busy-hint
+              className="mr-auto hidden min-w-0 truncate text-meta text-muted-foreground/80 sm:inline [[data-visual-density=compact]_&]:hidden"
             >
-              Steer
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={whenBusy === "followUp"}
-              data-send-mode="followUp"
-              onClick={() => setWhenBusy("followUp")}
-              className={cn(
-                "rounded-full font-medium transition-colors",
-                mobile ? "min-h-8 px-3 text-xs" : "h-6 px-2.5 text-meta",
-                whenBusy === "followUp"
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              After reply
-            </button>
-          </div>
-          <span className="min-w-0 truncate text-meta text-muted-foreground">
-            {mobile
-              ? whenBusy === "steer"
-                ? "Places after current step"
-                : "Waits until reply finishes"
-              : whenBusy === "steer"
-                ? "Alt+Enter waits for reply"
-                : "Alt+Enter steers next step"}
-          </span>
+              <kbd className="font-sans">Alt+Enter</kbd> sends {otherMode === "Steer" ? "as a steer" : "after the reply"}
+            </span>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <div
+                role="radiogroup"
+                aria-label="Send mode while busy"
+                className="inline-flex shrink-0 items-center rounded-full border border-border/70 bg-muted/60 p-px"
+              >
+                {modeButton("steer", "Steer")}
+                {modeButton("followUp", "After reply")}
+              </div>
+            </TooltipTrigger>
+            <TooltipContent>
+              {whenBusy === "steer" ? "Steer: lands before log's next step" : "After reply: waits until log has answered"}
+              {!mobile && `. Alt+Enter sends as ${otherMode}`}
+            </TooltipContent>
+          </Tooltip>
         </div>
       )}
       {replying && (
-        <div className="flex animate-in items-start gap-2 rounded-2xl bg-muted/70 py-1.5 pr-1 pl-3 fade-in slide-in-from-bottom-1">
+        <div className="flex animate-in items-start gap-2 rounded-[var(--visual-composer-inner-radius,14px)] bg-muted/70 py-1 pr-1 pl-2.5 fade-in slide-in-from-bottom-1">
           <div className="min-w-0 flex-1 border-l-2 border-brand pl-2">
             <div className={cn("text-meta font-medium text-brand-text", mobile && "text-xs")}>
               Replying to {replying.role === "user" ? "yourself" : "log"}
@@ -373,7 +385,7 @@ export function Composer({
           ))}
         </div>
       )}
-      <div className="flex items-end gap-1">
+      <div className="flex items-end gap-[var(--visual-composer-gap,3px)]">
         {/* Hidden, and out of the tab order, so iOS's form assistant has no second field to step to. */}
         <input
           ref={picker}
@@ -392,7 +404,7 @@ export function Composer({
           onClick={() => picker.current?.click()}
           title="Attach files"
           aria-label="Attach files"
-          className={cn("rounded-full text-muted-foreground", mobile && "size-11")}
+          className={cn("size-[var(--visual-composer-control,32px)] rounded-full text-muted-foreground", mobile && "size-11")}
         >
           <Paperclip className={mobile ? "size-5" : "size-4"} />
         </Button>
@@ -432,10 +444,10 @@ export function Composer({
           data-lpignore="true"
           // 16px keeps iOS from zooming in on focus.
           className={cn(
-            "max-h-40 min-h-0 resize-none border-0 bg-transparent p-0 py-1.5 text-chat caret-brand shadow-none focus-visible:ring-0 dark:bg-transparent",
+            "max-h-40 min-h-[var(--visual-composer-control,32px)] resize-none border-0 bg-transparent p-0 py-[calc((var(--visual-composer-control,32px)-1.5em)/2)] text-chat leading-normal caret-brand shadow-none focus-visible:ring-0 dark:bg-transparent",
             mobile && "max-h-32 py-2 text-base",
           )}
-          autoFocus={!mobile}
+          autoFocus={!mobile && !preview}
         />
         <div className="flex shrink-0 items-center gap-1.5">
           {busy && hasContent && (
@@ -460,7 +472,7 @@ export function Composer({
           )}
           <Button
             size="icon"
-            className={cn("size-8 shrink-0 rounded-full bg-brand hover:bg-brand/90", mobile && "size-11")}
+            className={cn("size-[var(--visual-composer-control,32px)] shrink-0 rounded-full bg-brand hover:bg-brand/90", mobile && "size-11")}
             disabled={sending || (!busy && !hasContent) || (hasContent && failed)}
             title={stopMode ? (mobile ? "Stop" : "Stop (Esc)") : failed ? "Remove the image that failed" : sendLabel}
             aria-label={stopMode ? "Stop" : sendLabel}
@@ -476,6 +488,20 @@ export function Composer({
           </Button>
         </div>
       </div>
+    </div>
+  )
+}
+
+// The busy bar's status, docked in the composer: a pulse, the step (or "thinking"), its summary cut to fit, and the
+// time it has run. Kept to one line so the bar stays as slim as --visual-composer-bar-h.
+function BusyStatus({ step }: { step?: Step }) {
+  const elapsed = useElapsed(step?.at)
+  return (
+    <div role="status" data-step-line data-composer-status className="flex min-w-0 flex-1 items-center gap-1.5 text-meta">
+      <span aria-hidden className="size-1.5 shrink-0 animate-pulse rounded-full bg-brand" />
+      <span className="shrink-0 font-medium text-foreground">{step ? step.name : "thinking"}</span>
+      {step?.summary && <span className="min-w-0 truncate font-mono text-muted-foreground">{step.summary}</span>}
+      {elapsed && <span className="ml-auto shrink-0 pl-1 text-muted-foreground tabular-nums">{elapsed}</span>}
     </div>
   )
 }

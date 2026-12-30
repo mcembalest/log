@@ -32,7 +32,7 @@ import { PendingMailStrip } from "@/components/PendingMailStrip";
 import { Replies } from "@/components/Message";
 import { Sender, viewerMarkdown } from "@/components/Prose";
 import { NewMessagePill, Transcript, useTranscript } from "@/components/Transcript";
-import { currentStep, Offline, StepLine, UpdatePill, useConnected } from "@/components/ChatChrome";
+import { currentStep, Offline, UpdatePill, useConnected } from "@/components/ChatChrome";
 import { useMobile } from "@/lib/mobile";
 import { useThreadQueue } from "@/lib/useQueue";
 import type { Message } from "@/lib/chat-types";
@@ -330,10 +330,9 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
             )}
           >
             <NewMessagePill t={t} />
-            {/* What the thread is doing now and whether log is reachable, as the main chat's header shows; hidden when idle and connected. */}
+            {/* Whether log is reachable and the page current; what the thread is doing sits on the Composer's busy bar. */}
             <Offline connected={connected} inline />
             <UpdatePill inline />
-            <StepLine busy={live.busy} step={live.busy ? currentStep(messages) : undefined} className="mb-2" />
             {!rawOn && <Region where="bottom" className="px-0 pb-2" />}
             <Composer
               input={input}
@@ -344,6 +343,8 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
               onSend={onSend}
               onStop={onStop}
               draft={draft}
+              step={live.busy ? currentStep(messages) : undefined}
+              showStatus
             />
           </div>
         </Dress>

@@ -11,7 +11,7 @@ import {
   setVisualPreview,
 } from "@/lib/visual"
 import { DEFAULT_VISUAL_IDENTITY, renderVisualCss } from "@/lib/visual-tokens"
-import { buildGeometrySavePatch } from "@/components/GeometrySlidersPanel"
+import { applyLiveToScheme, buildGeometrySavePatch } from "@/lib/geometry-save"
 
 describe("live visual preview & geometry calculus studio", () => {
   test("applyVisualDraft clamps bounds, preserves flush 0px laneGap, and derives Auto laneGap from density", () => {
@@ -32,6 +32,7 @@ describe("live visual preview & geometry calculus studio", () => {
       maxBoardW: 3200,
       maxChatW: 640,
       railW: 200,
+      composerPad: 3,
     })
 
     const autoSpacious = applyVisualDraft(flush, { density: "spacious", laneGapAuto: true })
@@ -138,5 +139,43 @@ describe("live visual preview & geometry calculus studio", () => {
     )
     expect(autoPatch["visual.density"]).toBe("compact")
     expect(autoPatch["visual.geometry.laneGap"]).toBe(-1)
+    // An Auto composerPad already in config needs no write when density changes
+    expect(autoPatch["visual.geometry.composerPad"]).toBeUndefined()
+  })
+
+  test("composerPad: Auto derives from density, explicit drags clamp and save, Auto clears an explicit override", () => {
+    const base = DEFAULT_VISUAL_IDENTITY
+    expect(base.geometry.composerPad).toBe(5)
+    expect(applyVisualDraft(base, { density: "compact" }).geometry.composerPad).toBe(3)
+    expect(applyVisualDraft(base, { density: "spacious", composerPadAuto: true, geometry: { composerPad: 11 } }).geometry.composerPad).toBe(8)
+    const dragged = applyVisualDraft(base, { composerPadAuto: false, geometry: { composerPad: 40 } })
+    expect(dragged.geometry.composerPad).toBe(12)
+    // An explicit value survives a density change
+    expect(applyVisualDraft(dragged, { density: "compact" }).geometry.composerPad).toBe(12)
+    expect(buildGeometrySavePatch(base, applyVisualDraft(base, { geometry: { composerPad: 2 } }), true, false)).toEqual({
+      "visual.geometry.composerPad": 2,
+    })
+    const pinned = { ...base, geometry: { ...base.geometry, composerPad: 9 } }
+    expect(buildGeometrySavePatch(pinned, applyVisualDraft(pinned, { composerPadAuto: true }), true, true)).toEqual({
+      "visual.geometry.composerPad": -1,
+    })
+    // Folding into a custom scheme: Auto drops the key, explicit pins it
+    const scheme = { ...base, id: "mine", label: "Mine", source: "config" as const, geometry: { composerPad: 9 } }
+    expect(applyLiveToScheme(scheme, dragged, true, true).geometry?.composerPad).toBeUndefined()
+    expect(applyLiveToScheme(scheme, dragged, true, false).geometry?.composerPad).toBe(12)
+  })
+
+  test("live preview emits --visual-composer-* tokens that condense with density and square off at radius 0", () => {
+    setVisualPreview({ density: "compact", radius: 8, scale: 1 })
+    const compact = getVisualSnapshot().hostCss
+    expect(compact).toContain("--visual-composer-pad:3px")
+    expect(compact).toContain("--visual-composer-bar-h:20px")
+    expect(compact).toContain("--visual-composer-control:28px")
+    setVisualPreview({ density: "comfortable", radius: 0, scale: 1, composerPadAuto: false, geometry: { composerPad: 6 } })
+    const square = getVisualSnapshot().hostCss
+    expect(square).toContain("--visual-composer-pad:6px")
+    expect(square).toContain("--visual-composer-gap:3px")
+    expect(square).toContain("--visual-composer-radius:0px")
+    clearVisualPreview()
   })
 })
