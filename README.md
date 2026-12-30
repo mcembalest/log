@@ -27,5 +27,5 @@ Workers are different from threads, and both are driven by a model + harness + p
 ![A file develops across successive turns in its thread, with connections to neighboring threads and increasingly detailed versions.](docs/thread-overview.svg)
 
 - [Documentation](https://mcembalest.github.io/log/)
-- [System design](docs/Log.md)
-- [MCP](docs/scoped-mcp.md)
+- [System design](https://mcembalest.github.io/log/#system-map)
+- [MCP](https://mcembalest.github.io/log/#mcp-reference)
