@@ -245,17 +245,22 @@ return { ranked };`,
 	branch: {
 		label: "escalate only uncertain cases",
 		script: `const items = ["a", "b", "c", "d", "e", "f", "g", "h"];
-const out = [];
-for (const it of items) {
-  const c = await models.classify(m, { state: it, questions: { keep: { type: "bool" } } });
-  if (c.conf < 0.6) {
-    out.push(await tools.llm_query({ prompt: it }));
-  }
-}
+const keep = { type: "bool", instructions: "Keep this item?",
+  criteria: { true: "Useful", false: "Irrelevant" } };
+const scores = await Promise.all(items.map(item =>
+  models.classify(m, { state: { item }, questions: { keep } })));
+const uncertain = items.filter((item, i) => {
+  const p = scores[i].answers.keep.probability;
+  return Math.max(p, 1 - p) < 0.6;
+});
+const out = await Promise.all(uncertain.map(prompt => tools.llm_query({ prompt })));
 return { out };`,
-		calls: [...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => sys1(i, { keep: { type: "bool" } })), ...[20, 21].map((i) => call(i, "llm_query", { prompt: `item ${i - 19}` }, { effect: "model" }))],
+		calls: [
+			...[1, 2, 3, 4, 5, 6, 7, 8].map(i => sys1(i, { keep: { type: "bool" } }, { start: 0, end: 10 })),
+			...["a", "h"].map((prompt, i) => call(9 + i, "llm_query", { prompt }, { effect: "model", start: 10, end: 20 })),
+		],
 		caption: "The script checks the classifier’s confidence against a threshold. Only the uncertain cases, 2 of 8 here, go to the second model.",
-		expect: { tools: ["models.classify", "llm_query"], multiplicity: ["sparse", "sequential"] },
+		expect: { tools: ["models.classify", "llm_query"], multiplicity: ["parallel-1d", "sparse"] },
 	},
 	recursive: {
 		label: "recursive sub-calls",
