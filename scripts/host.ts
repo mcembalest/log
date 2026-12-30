@@ -200,7 +200,7 @@ async function main() {
 	}
 	if (cmd === "configure") return configure();
 	if (setup) await configure(true);
-	if (!existsSync(join(home, "log.sqlite")) && !existsSync(process.env.LOG_CONFIG || join(home, "config.json")))
+	if (!existsSync(join(home, "log.sqlite")) && !existsSync(process.env.LOG_CONFIG || join(home, "config.json")) && !existsSync(join(home, "log.config.ts")))
 		throw Error(`Run ${cli} configure first`);
 	const { mainPort, embedPort } = await import("../server/origin.ts");
 	const ports = [mainPort(), embedPort()];

@@ -1,13 +1,18 @@
 // The config over HTTP, for the contact card (web/src/components/settings) and anyone with the local token:
-//   GET  /api/config       observational view: groups, settings, newest generations, desired vs applied sync state, activity tree
-//   GET  /api/config/file  observational active declarative JSON config (?all=1 includes defaults) — never mutates state
-//   POST /api/config/file  explicitly reconcile <home>/config.json through the unified validation and effects path
+//   GET  /api/config       observational view: groups, settings, newest generations, desired vs applied sync state, activity tree,
+//                          and `ir`: the source behind it (log.config.ts or config.json), its constraints and drift
+//   GET  /api/config/file  observational active declarative JSON config (?all=1 includes defaults), with the same metadata
+//                          under `$ir` (ignored by replace/apply; ?ir=0 leaves it out) — never mutates state
+//   POST /api/config/file  explicitly reconcile the config file (log.config.ts or config.json) through the unified
+//   POST /api/config/reconcile   validation and effects path; {reset: true} replaces with an authored source whole
+//   POST /api/config/bake  {dryRun?} fold live edits into clean <home>/log.config.ts source (preview, or write atomically)
 //   GET  /api/activity     hierarchical room/thread activity tree, 7d wakes, plugins and nightly routine
 //   POST /api/config       {set: {path: value}} (null: back to default), {replace: {...}}, {to: n} (rollback), or {reconcile: true}
 //   POST /api/watchers     {id, on}  pauses or resumes one thread's watcher (listeners.ts), which is that thread's, not config
 // Reads stay strictly observational. Every mutation — UI edit, declarative replace, file import, startup and rollback —
 // runs through one validation (`refuse`) and effects path and tracks desired vs applied generations.
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { basename } from "node:path";
 import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
 import { buildActivitySnapshot, type WorkspaceTree } from "./activity.ts";
@@ -26,6 +31,7 @@ import {
 	type SidebarItem,
 } from "../web/src/lib/sidebar-config.ts";
 import { runSidebarAi, type SidebarAiComplete } from "./sidebar-ai.ts";
+import { bakeLogConfig, configSourceMeta } from "./define-log.ts";
 import {
 	buildConfigEvidence,
 	buildPolicySummary,
@@ -48,6 +54,7 @@ import {
 	GROUPS,
 	generations,
 	inspectFile,
+	inspectFileAsync,
 	latestGeneration,
 	type Path,
 	reconcileFile,
@@ -90,7 +97,7 @@ export type SyncStatus = {
 };
 export type ConfigHandler = ((req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>) & {
 	apply: (ask: Ask, meta: { by: string; why?: string }) => Promise<ApplyOutcome>;
-	reconcileFile: (meta?: { by?: string; why?: string; materializeIfMissing?: boolean }) => Promise<ApplyOutcome & { file: FileStatus }>;
+	reconcileFile: (meta?: { by?: string; why?: string; materializeIfMissing?: boolean; reset?: boolean }) => Promise<ApplyOutcome & { file: FileStatus }>;
 	reconcileStartup: () => Promise<ApplyOutcome & { file: FileStatus }>;
 	syncStatus: () => SyncStatus;
 };
@@ -282,11 +289,14 @@ export const configRoutes = (o: Options): ConfigHandler => {
 		}
 	};
 
+	// "config.json" or "log.config.ts": who a file reconciliation is by, unless the request names a sender.
+	const sourceName = () => basename(configFile(o.home));
 	const reconcileFromFile = async ({
-		by = "config.json",
-		why = "loaded from config.json",
+		by = sourceName(),
+		why = `loaded from ${sourceName()}`,
 		materializeIfMissing = false,
-	}: { by?: string; why?: string; materializeIfMissing?: boolean } = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
+		reset = false,
+	}: { by?: string; why?: string; materializeIfMissing?: boolean; reset?: boolean } = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
 		const res = await reconcileFile({
 			home: o.home,
 			by,
@@ -294,6 +304,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			refuse: o.refuse,
 			effects: runEffects,
 			materializeIfMissing,
+			reset,
 		});
 		if (res.ok) {
 			if (res.changes.length) {
@@ -314,7 +325,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 	};
 
 	const reconcileStartup = async (): Promise<ApplyOutcome & { file: FileStatus }> => {
-		const fileRes = await reconcileFromFile({ by: "config.json", why: "loaded from config.json", materializeIfMissing: true });
+		const fileRes = await reconcileFromFile({ by: sourceName(), why: `loaded from ${sourceName()}`, materializeIfMissing: true });
 		// Even if config.json had no changes (or was refused), ensure the running model aligns with the active generation.
 		if (o.currentModel) {
 			const live = o.currentModel();
@@ -355,7 +366,11 @@ export const configRoutes = (o: Options): ConfigHandler => {
 		return fileRes;
 	};
 
-	const view = () => configView({ ...o, sync: syncStatus() });
+	// Evaluates an authored source first (so the sync file status is current), then adds its IR metadata.
+	const view = async () => {
+		await inspectFileAsync(o.home, o.refuse);
+		return { ...configView({ ...o, sync: syncStatus() }), ir: await configSourceMeta(o.home) };
+	};
 
 	const handler = (async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
 		const fail = (why: string, status = 400, extra?: Record<string, unknown>) => (
@@ -458,30 +473,51 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			return o.json(req, res, recorded), true;
 		}
 		if (url.pathname === "/api/config/file" && req.method === "GET") {
-			return o.json(req, res, exportConfig(o.home, { full: url.searchParams.get("all") === "1" })), true;
+			const declarative = exportConfig(o.home, { full: url.searchParams.get("all") === "1" });
+			if (url.searchParams.get("ir") === "0") return o.json(req, res, declarative), true;
+			return o.json(req, res, { ...declarative, $ir: await configSourceMeta(o.home) }), true;
 		}
-		if (url.pathname === "/api/config/file" && req.method === "POST") {
-			let why: string | undefined;
+		if (url.pathname === "/api/config/bake" && req.method === "POST") {
+			let dryRun = false;
+			try {
+				const rawBody = (await o.body?.(req))?.trim();
+				if (rawBody) dryRun = JSON.parse(rawBody)?.dryRun === true;
+			} catch (e) {
+				return fail(e instanceof Error ? e.message : String(e));
+			}
+			let bake: Awaited<ReturnType<typeof bakeLogConfig>>;
+			try {
+				bake = await bakeLogConfig(o.home, { dryRun });
+			} catch (e) {
+				return fail(e instanceof Error ? e.message : String(e), 500);
+			}
+			if (!bake.ok && !dryRun) return fail(`can't bake: ${bake.errors.join("; ")}`, 409, { bake });
+			if (bake.written) console.log(`log: config baked into ${bake.path} (${bake.changes.length} change(s) folded in)`);
+			return o.json(req, res, { bake, ...(await view()), picks: await o.picks?.() }), true;
+		}
+		if ((url.pathname === "/api/config/file" || url.pathname === "/api/config/reconcile") && req.method === "POST") {
+			let why: string | undefined, reset = false;
 			try {
 				const rawBody = (await o.body?.(req))?.trim();
 				if (rawBody) {
 					const parsed = JSON.parse(rawBody);
 					if (typeof parsed?.why === "string") why = parsed.why.slice(0, 200);
+					reset = parsed?.reset === true;
 				}
 			} catch (e) {
 				return fail(e instanceof Error ? e.message : String(e));
 			}
-			const by = (await o.sender?.(req)) ?? "config.json";
-			const outcome = await reconcileFromFile({ by, why: why ?? "reconciled from config.json" });
+			const by = (await o.sender?.(req)) ?? sourceName();
+			const outcome = await reconcileFromFile({ by, why: why ?? `reconciled from ${sourceName()}`, reset });
 			if (!outcome.ok) return fail(outcome.error, outcome.stage === "effects" ? 500 : 400, { stage: outcome.stage, sync: syncStatus() });
-			return o.json(req, res, { ...view(), picks: await o.picks?.() }), true;
+			return o.json(req, res, { ...(await view()), picks: await o.picks?.() }), true;
 		}
 		if (url.pathname === "/api/activity" && req.method === "GET") {
 			const tree = o.tree?.() ?? { root: 1, rooms: [], artifacts: [] };
 			return o.json(req, res, buildActivitySnapshot({ home: o.home, tree, watchers: o.watchers?.all() ?? [] })), true;
 		}
 		if (url.pathname === "/api/config" && req.method === "GET") {
-			return o.json(req, res, { ...view(), picks: await o.picks?.() }), true;
+			return o.json(req, res, { ...(await view()), picks: await o.picks?.() }), true;
 		}
 		if (url.pathname === "/api/config" && req.method === "POST") {
 			let payload: Record<string, unknown>;
@@ -493,7 +529,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			const by = (await o.sender?.(req)) ?? "a script";
 			const why = typeof payload.why === "string" ? payload.why.slice(0, 200) : undefined;
 			const outcome = payload.reconcile === true
-				? await reconcileFromFile({ by, why: why ?? "reconciled from config.json" })
+				? await reconcileFromFile({ by, why: why ?? `reconciled from ${sourceName()}`, reset: payload.reset === true })
 				: await apply(
 					payload.to !== undefined
 						? { to: Number(payload.to) }
@@ -503,14 +539,14 @@ export const configRoutes = (o: Options): ConfigHandler => {
 					{ by, why },
 				);
 			if (!outcome.ok) return fail(outcome.error, outcome.stage === "effects" ? 500 : 400, { stage: outcome.stage, sync: syncStatus() });
-			return o.json(req, res, { ...view(), picks: await o.picks?.() }), true;
+			return o.json(req, res, { ...(await view()), picks: await o.picks?.() }), true;
 		}
 		if (url.pathname === "/api/watchers" && req.method === "POST") {
 			const { id, on } = JSON.parse(await o.body(req));
 			if (!(o.watchers?.all() ?? []).some((w) => w.id === id) || typeof on !== "boolean") return fail("no such watcher");
 			o.watchers.setPaused(id, on ? 0 : 1);
 			console.log(`log: watcher ${id} ${on ? "resumed" : "paused"} from the contact card`);
-			return o.json(req, res, { ...view(), picks: await o.picks?.() }), true;
+			return o.json(req, res, { ...(await view()), picks: await o.picks?.() }), true;
 		}
 		return false;
 	}) as ConfigHandler;

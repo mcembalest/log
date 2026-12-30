@@ -4,7 +4,7 @@ This repository (`mcembalest/log`) is the single shared codebase for Log. Person
 
 ## State and instance directories
 
-- **State folder (`LOG_HOME`):** defaults to `~/.log-server` (avoiding generic `~/.log` collisions on shared or fresh machines). Holds `log.sqlite`, `config.json`, `jobs/`, `media/`, `worktrees/`, `deps/`, and immutable `releases/`. Existing installations can point `LOG_HOME` at any directory explicitly.
+- **State folder (`LOG_HOME`):** defaults to `~/.log-server` (avoiding generic `~/.log` collisions on shared or fresh machines). Holds `log.sqlite`, `config.json` (or an authored `log.config.ts`, see below), `jobs/`, `media/`, `worktrees/`, `deps/`, and immutable `releases/`. Existing installations can point `LOG_HOME` at any directory explicitly.
 - **Private instance folder (`LOG_INSTANCE`):** defaults to `$LOG_HOME/instance` (`~/.log-server/instance` on fresh installs). Optional — Log boots cleanly without one.
 
 ```text
@@ -22,6 +22,41 @@ This repository (`mcembalest/log`) is the single shared codebase for Log. Person
       backup.ts             # optional daily backup runner (invoked with LOG_CORE_DIR)
     ops/
       night/briefs/*.md     # optional nightly routine brief templates
+```
+
+## Declarative config: `ConfigIR`, `log.config.ts` and live patches
+
+Every declarative source compiles through one pipeline, `compileConfigIR()` in `server/config-ir.ts`, into a versioned envelope:
+
+```json
+{ "version": 1, "sourceKind": "ts", "values": { "threads.model": "NeonApi" }, "plugins": [], "constraints": [] }
+```
+
+Values may be nested by group (`{ "visual": { "preset": "ap-green" } }`) or flat dot paths. Each key and value is checked against `SCHEMA`, defaults drop out, plugin defaults sit under the config's own values, and built-in invariants (distinct ports, `local.maxTokens` within `local.context`, disjoint work and personal routing) run with any named `constraints` on the effective config. A JSON constraint is `{ "name", "when"?, "assert": [{ "path", "op", "value" }] }`, where `value` may be `{ "ref": "other.path" }`.
+
+The config file is `$LOG_CONFIG`, else `<home>/log.config.ts` when it exists, else `<home>/config.json`. `log.config.ts` is plain TypeScript with no dependencies, typed from `SCHEMA` by `server/define-log.ts`:
+
+```ts
+import { defineLog } from "./live/server/define-log.ts";
+
+export default defineLog({
+	visual: { preset: "ap-green", scale: 0.9 },
+	threads: { model: "NeonApi", compactAt: 300_000 },
+	constraints: [{ name: "few-gates", check: (c) => c["limits.gates"] <= 10 }],
+});
+```
+
+On a deployed host, `"./live/server/define-log.ts"` follows the current release; bake writes it by default when that file exists. From a checkout, import `server/define-log.ts` by its absolute path. Never import from `releases/<id>/`, which is pruned.
+
+The file may also export `config`, or a zero-argument factory. It is imported fresh whenever its bytes change. `composeConfigs(base, plugin, local)` layers configs deterministically, and `definePlugin()` declares a reusable layer.
+
+**Two layers.** Effective state is the authored source plus the live generations in `log.sqlite`. With `log.config.ts` (or a JSON `ConfigIR` envelope) active, edits from the app or `POST /api/config` record generations as usual and never rewrite the file. Reconciling the file at startup, or with `POST /api/config/reconcile` or `POST /api/config/file`, applies only the keys its author changed since it was last adopted, so live edits to other keys survive restarts. `{ "reset": true }` replaces the live config with the file. `GET /api/config` (`ir`) and `GET /api/config/file` (`$ir`) show the source kind, IR version, path, constraint results against the live config, `authoredOverrides`, and `driftedFromAuthored` with the drift itself. `POST /api/config/bake` folds live edits back into clean `log.config.ts` source, grouped by schema group with defaults omitted. `{ "dryRun": true }` previews it. Bake writes atomically, refuses when the result would break its own constraints, and keeps declarative constraints. TypeScript `check` functions can't be rendered, so bake lists them in `dropped`. A plain flat `config.json` keeps its old behavior: it is mirrored on every edit and reconciled whole.
+
+**CUE and Nix.** Any tool that prints the same JSON goes through the same compiler. Point `LOG_CONFIG` at the output, or write it to `config.json`:
+
+```sh
+cue export log.cue --out json > ~/.log-server/config.json
+nix eval --json .#logConfig > ~/.log-server/config.json
 ```
 
 ## External plugin seam (`createInstance`)
