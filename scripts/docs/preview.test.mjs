@@ -75,9 +75,11 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		// The generated pictures sit beside the page, and the page embeds the same diagram.
 		const diagram = readFileSync(new URL("thread-map.svg", url));
 		assert.ok(page.includes(diagram.toString("base64")));
+		// The Code Mode detail sits beside the page in literal colors, and the page draws it inline in its own roles
 		const codemodeMap = readFileSync(new URL("codemode-map.svg", url));
 		assert.ok(codemodeMap.length);
-		assert.ok(page.includes(codemodeMap.toString("base64")));
+		assert.ok(!page.includes(codemodeMap.toString("base64")));
+		assert.match(page.toString(), /<figure class="hero-figure" data-diagram="codemode-map" data-roles="diagram"><svg [^>]*data-view="detail"/);
 		const overview = readFileSync(new URL("thread-overview.svg", url));
 		assert.ok(page.includes(overview.toString("base64")));
 		assert.equal((page.toString().match(/<figure class="hero-figure" data-diagram="thread-overview"/g) ?? []).length, 1);

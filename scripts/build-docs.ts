@@ -63,7 +63,8 @@ const { compileReference, typeErrors } = await import("./docs/module-reference.t
 const { DOCS_DATA, docsDataProblem, GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
 const { icon, iconCss } = await import("./docs/icons.ts");
-const { compileHeadlineSvg, docsThemeCss } = await import("./docs/theme.ts");
+const { compileHeadlineSvg, diagramRolesCss, docsThemeCss } = await import("./docs/theme.ts");
+const { codemodeMapProblems } = await import("./docs/codemode-map.ts");
 const OUT = join(ROOT, "docs", "index.html");
 const THREAD_OVERVIEW_OUT = join(ROOT, "docs", "thread-overview.svg");
 const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
@@ -109,7 +110,7 @@ const svg = (source: string) => "data:image/svg+xml;base64," + Buffer.from(sourc
 const logo = svg(read("web/public/log.svg"));
 // Both compiled in memory, so a preview shows them without writing the checkout.
 const headlineSvg = () => compileHeadlineSvg(read(HEADLINE_TEMPLATE));
-const docsCss = () => docsThemeCss() + iconCss() + read("scripts/docs/style.css") + syntaxCss(read("web/src/index.css"));
+const docsCss = () => docsThemeCss() + diagramRolesCss() + iconCss() + read("scripts/docs/style.css") + syntaxCss(read("web/src/index.css"));
 const inline = (text: string) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 const block = (label: string, code: string, js = false) =>
 	`<div class="snippet"><div>${label}<button type="button" data-copy>Copy</button></div><pre><code>${js ? codeLines(highlightJs(code.trim())) : esc(code.trim())}</code></pre></div>`;
@@ -227,10 +228,10 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"README thread map",
 	);
 	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg(threadMapSvg)}"></figure>`;
-	const codemodeAlt = "A thread uses successive code and circuit blocks to develop a file.";
-	const mapVb = mapSvg.match(/viewBox="[-\d.]+ [-\d.]+ (\d+) (\d+)"/);
-	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
-	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
+	// Drawn inline in the page's diagram roles (theme.ts diagramRolesCss), so it takes the page's light or dark scheme and the
+	// same frame, surfaces, control order and code colors as the circuit figures under it. docs/codemode-map.svg is the
+	// same drawing in literal colors, for use outside the page.
+	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map" data-roles="diagram">${mapInline}</figure>`;
 	const overviewAlt = required(readme.match(/^!\[(.+)\]\(docs\/thread-overview\.svg\)$/m)?.[1], "README thread overview");
 	const overview = `<figure class="hero-figure" data-diagram="thread-overview"><img alt="${esc(overviewAlt)}" src="${svg(overviewSvg)}"></figure>`;
 	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
@@ -416,7 +417,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 			`<h3 id="codemode-recursive">Recursive sub-calls</h3>` +
 			circuitFig("fig-recursive", CIRCUITS.recursive) +
 			`<span id="codemode-live-wiring"></span><h3 id="codemode-pilot">Parsed from a script</h3>` +
-			(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot, scheme: "secondary" }), codemodeFigure(repo, "secondary")),
+			(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot }), codemodeFigure(repo)),
 	)}
  ${source("harness/codemode.ts")}
  ${related(`<a href="#cfg-codemode">${esc(GROUPS.codemode.label)}</a>`, `<a href="${repo}/blob/main/web/src/components/Codemode.tsx">Codemode.tsx</a>`)}`,
@@ -812,6 +813,7 @@ function authorParts(text: string): string[] {
 
 const threadMapSvg = headlineSvg();
 const mapSvg = codemodeMapSvg(threadMapSvg, undefined, "detail");
+const mapInline = codemodeMapSvg(threadMapSvg, undefined, "detail", true);
 const overviewSvg = codemodeMapSvg(threadMapSvg, undefined, "overview");
 const html = buildHtml(threadMapSvg, mapSvg, overviewSvg).replace(/[ \t]+$/gm, "");
 const llms = renderLlms(read("README.md"));
@@ -1009,7 +1011,9 @@ if (check || preview) {
 		...(html.includes(svg(overviewSvg)) ? [] : ["docs/index.html: must embed the generated overview"]),
 		...((html.match(/<figure class="hero-figure" data-diagram="thread-overview"/g) ?? []).length === 1 ? [] : ["Thread overview must appear once"]),
 		...(againThreadMap === threadMapSvg ? [] : [`${HEADLINE}: two builds differ`]),
-		...(html.includes(svg(mapSvg)) ? [] : ["docs/index.html: must embed the generated docs/codemode-map.svg"]),
+		...(html.includes(mapInline) ? [] : ["docs/index.html: must draw the Code Mode detail inline"]),
+		...codemodeMapProblems(mapInline, threadMapSvg).map((e) => `inline ${e}`),
+		...(/var\(--d-[\w-]+\)/.test(mapInline) && !/#[0-9a-f]{3,8}\b/i.test(mapInline) ? [] : ["docs/index.html: the inline Code Mode detail must draw in the page's diagram roles, not literal colors"]),
 		...((html.match(/<figure class="hero-figure" data-diagram="codemode-map"/g) ?? []).length === 1 ? [] : ["Code Mode diagram must appear once"]),
 		...(outputs.map((o) => relative(ROOT, o.path)).sort().join() === [...GENERATED_DOCS].sort().join() ? [] : ["scripts/docs/inputs.ts: GENERATED_DOCS must list every file this build writes"]),
 		...llmsProblems(llms, (file) => (existsSync(join(ROOT, file)) ? read(file) : undefined)),
