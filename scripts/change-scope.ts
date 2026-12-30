@@ -1,8 +1,10 @@
 // Which checks a diff needs. CI (`.github/workflows/public.yml`), `scripts/check-public.sh auto` and
-// `scripts/fast-edit.ts` all ask here, so there is one allowlist. Three scopes:
+// `scripts/fast-edit.ts` all ask here, so there is one allowlist. Four scopes:
 //   docs-prose          only public markdown, validated overview dimensions and generated files in docs/
-//   docs-diagram-asset  the same plus the headline SVG, which the web app imports, so the web build runs too
-//   full                everything else
+//   docs-data           the same plus edits to the docs data modules (DOCS_DATA), which only the docs import; each
+//                       must parse as data only (docsDataProblem), and the docs check type-checks it
+//   docs-diagram-asset  docs-prose plus the headline SVG, which the web app imports, so the web build runs too
+//   full                everything else, including docs data together with the headline SVG
 // Fails closed: a path, status, file mode or git answer it doesn't recognize is `full`, with the reason.
 //
 //   bun scripts/change-scope.ts --base <sha> --head <sha> [--linear] [--clean] [--github-output] [--json]
@@ -14,9 +16,9 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIAGRAM_ASSETS, GENERATED_DOCS, isPublicMarkdown, matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./docs/inputs.ts";
+import { DIAGRAM_ASSETS, DOCS_DATA, docsDataProblem, GENERATED_DOCS, isPublicMarkdown, matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./docs/inputs.ts";
 
-export const CHANGE_SCOPES = ["docs-prose", "docs-diagram-asset", "full"] as const;
+export const CHANGE_SCOPES = ["docs-prose", "docs-data", "docs-diagram-asset", "full"] as const;
 export type ChangeScope = (typeof CHANGE_SCOPES)[number];
 
 /** Paths that always need full review; `scripts/fast-edit.ts` refuses them outright. */
@@ -45,6 +47,8 @@ export interface ChangeEntry {
 	unsafeContent?: string;
 	/** Raw candidate text, never the settings imported from the classifier's checkout. */
 	layoutText?: string;
+	/** Raw candidate text of a docs data module, checked as data and never imported here. */
+	dataText?: string;
 }
 
 export interface ScopeResult {
@@ -56,6 +60,7 @@ export interface ScopeResult {
 const full = (reason: string, files: string[] = []): ScopeResult => ({ mode: "full", reason, files });
 /** One printable ASCII line, so a hostile file name can't add a line to $GITHUB_OUTPUT or a command to the CI log. */
 const quote = (path: string): string => JSON.stringify(path).replace(/[^\x20-\x7e]/g, "?");
+const ascii = (text: string): string => text.replace(/[^\x20-\x7e]/g, "?").slice(0, 160);
 
 function badPath(path: string): string | undefined {
 	if (!path) return "empty path";
@@ -71,6 +76,7 @@ function pathScope(path: string): { mode: ChangeScope; why?: string } {
 	if (isProtectedPath(path)) return { mode: "full", why: "protected path" };
 	if (DIAGRAM_ASSETS.includes(path)) return { mode: "docs-diagram-asset" };
 	if (path === OVERVIEW_LAYOUT || isPublicMarkdown(path) || (path.startsWith("docs/") && GENERATED_DOCS.includes(path))) return { mode: "docs-prose" };
+	if (DOCS_DATA.has(path)) return { mode: "docs-data" };
 	if (path === "scripts/build-docs.ts" || path.startsWith("scripts/docs/")) return { mode: "full", why: "docs generator code" };
 	if (/^(?:\.github|scripts)\//.test(path)) return { mode: "full", why: "CI or tooling" };
 	if (matchesDocsInput(path)) return { mode: "full", why: "code the docs are generated from" };
@@ -81,7 +87,8 @@ function pathScope(path: string): { mode: ChangeScope; why?: string } {
 export function classifyChanges(entries: readonly ChangeEntry[]): ScopeResult {
 	const files = [...new Set(entries.flatMap((e) => (e.oldPath === undefined ? [e.path] : [e.oldPath, e.path])))].sort();
 	if (!entries.length) return full("empty diff");
-	let mode: ChangeScope = "docs-prose";
+	let data = false;
+	let diagram = false;
 	let blocked: string | undefined;
 	let docs = 0;
 	for (const e of entries) {
@@ -93,17 +100,26 @@ export function classifyChanges(entries: readonly ChangeEntry[]): ScopeResult {
 			return full(`file mode ${quote(`${e.oldMode} to ${e.newMode}`)}: ${quote(e.path)}`, files);
 		if (e.unsafeContent) return full(`${e.unsafeContent}: ${quote(e.path)}`, files);
 		if (e.path === OVERVIEW_LAYOUT && !overviewLayout(e.layoutText ?? "")) return full("invalid or missing overview layout", files);
+		if (DOCS_DATA.has(e.path)) {
+			const bad = docsDataProblem(e.path, e.dataText ?? "");
+			if (bad) return full(`invalid docs data (${ascii(bad)}): ${quote(e.path)}`, files);
+		}
 		const scope = pathScope(e.path);
 		if (scope.mode === "full") blocked ??= `${scope.why}: ${quote(e.path)}`;
 		else {
 			docs++;
 			// The generated files and both diagram files already exist; only a new markdown page is an ordinary addition.
 			if (e.status === "A" && !isPublicMarkdown(e.path)) return full(`unexpected new file: ${quote(e.path)}`, files);
-			if (scope.mode === "docs-diagram-asset") mode = scope.mode;
+			if (scope.mode === "docs-diagram-asset") diagram = true;
+			if (scope.mode === "docs-data") data = true;
 		}
 	}
 	if (blocked) return full(docs ? `mixed diff, ${blocked}` : blocked, files);
-	return { mode, reason: mode === "docs-prose" ? "only public docs" : "only public docs and the headline diagram", files };
+	// Neither fast path runs the other's checks.
+	if (data && diagram) return full("docs data and the headline diagram together", files);
+	if (diagram) return { mode: "docs-diagram-asset", reason: "only public docs and the headline diagram", files };
+	if (data) return { mode: "docs-data", reason: "only public docs and docs data", files };
+	return { mode: "docs-prose", reason: "only public docs", files };
 }
 
 const git = (repo: string, ...args: string[]): Buffer =>
@@ -167,6 +183,7 @@ function diffEntries(repo: string, range: string[], read: (path: string) => Buff
 			const content = read(e.path);
 			e.unsafeContent = contentProblem(e.path, content);
 			if (e.path === OVERVIEW_LAYOUT && content.length <= 256) e.layoutText = content.toString("utf8");
+			if (DOCS_DATA.has(e.path)) e.dataText = content.toString("utf8");
 		}
 	}
 	return entries;

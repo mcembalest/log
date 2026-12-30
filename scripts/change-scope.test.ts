@@ -4,12 +4,14 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rm
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { OVERVIEW_LAYOUT } from "./docs/inputs.ts";
+import { DOCS_DATA, OVERVIEW_LAYOUT } from "./docs/inputs.ts";
 import { classifyChanges, classifyRange, classifyWorktree, parseRawDiff, type ChangeEntry } from "./change-scope.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const TEMPLATE = "web/src/components/teach/thread-map.template.svg";
 const THREAD_MAP = "web/src/components/teach/thread-map.svg";
+const CAPS_DATA = "scripts/docs/capabilities-data.ts";
+const LLMS_DATA = "scripts/docs/llms-data.ts";
 const ZERO = "0".repeat(40);
 const GIT_ENV = {
 	...process.env,
@@ -37,8 +39,112 @@ describe("change scope policy", () => {
 		assert.equal(scopeOf("README.md", "docs/index.html", "docs/codemode-map.svg", TEMPLATE, THREAD_MAP), "docs-diagram-asset");
 	});
 
+	// The data modules as committed: the classifier reads candidate text, never the files it imports.
+	const dataText = (path: string) => readFileSync(join(ROOT, path), "utf8");
+	const data = (path: string, text = dataText(path), more: Partial<ChangeEntry> = {}) => edit(path, { dataText: text, ...more });
+	const swap = (path: string, from: string, to: string) => {
+		const text = dataText(path);
+		assert.ok(text.includes(from), `${path} no longer has ${JSON.stringify(from)}`);
+		return text.replace(from, to);
+	};
+
+	test("docs-data: either data module, alone or with docs and generated files", () => {
+		assert.deepEqual([...DOCS_DATA.keys()], [CAPS_DATA, LLMS_DATA]);
+		for (const path of [CAPS_DATA, LLMS_DATA]) assert.equal(classifyChanges([data(path)]).mode, "docs-data", path);
+		const both = classifyChanges([data(CAPS_DATA), data(LLMS_DATA), edit("docs/Log.md"), edit("docs/index.html"), edit("docs/llms.txt"), edit("README.md")]);
+		assert.deepEqual([both.mode, both.reason], ["docs-data", "only public docs and docs data"]);
+		// A new row, comments, trailing commas, quoted keys and vocabulary names all stay data.
+		const row = '\n\t{ "id": "x", name: names.plex + " " + modules.runtime.title, status: "proposed", mode: "design", sources: ["log.ts",], inputs: "a", outputs: "b", invariants: "c", }, // a row\n];';
+		assert.equal(classifyChanges([data(CAPS_DATA, swap(CAPS_DATA, "\n];", row))]).mode, "docs-data");
+		assert.equal(classifyChanges([data(LLMS_DATA, swap(LLMS_DATA, 'title: "Overview",', '// first\n\t\ttitle: "Overview", // still data')) ]).mode, "docs-data");
+	});
+
+	test("full: docs data with the headline diagram, or without its candidate text", () => {
+		assert.match(classifyChanges([data(CAPS_DATA), edit(TEMPLATE)]).reason, /^docs data and the headline diagram/);
+		assert.equal(classifyChanges([data(CAPS_DATA), edit(TEMPLATE)]).mode, "full");
+		assert.match(classifyChanges([edit(CAPS_DATA)]).reason, /^invalid docs data/);
+	});
+
+	test("full: a data module that isn't only data", () => {
+		const header = 'import type { LlmsSection } from "./llms.ts";';
+		const caps: [string, string][] = [
+			["\n];", '\n];\nprocess.exit(1);'],
+			["\n];", "\n]"],
+			['status: "proposed"', 'status: require("./x")'],
+			['status: "proposed"', "status: (() => \"proposed\")()"],
+			['status: "proposed"', "status: `proposed`"],
+			['status: "proposed"', "status: names.files.constructor"],
+			['status: "proposed"', 'status: names["files"]'],
+			['status: "proposed"', "status: globalThis"],
+			['status: "proposed"', "status: names . files"],
+			['status: "proposed"', "status: undefined"],
+			['status: "proposed"', "status: 1"],
+			['status: "proposed"', "status: /* x */ \"proposed\""],
+			['status: "proposed"', 'status: "proposed" <!-- x'],
+			['status: "proposed"', 'status: "proposed"\u2028, x: process.exit()'],
+			['status: "proposed"', 'status: "proposed", // ok\u2028 x: process.exit()'],
+			['status: "proposed"', 'status: "proposed", \\u0061: "a"'],
+			['status: "proposed"', 'status: "proposed", __proto__: "a"'],
+			['status: "proposed"', 'status: "proposed", "__proto__": "a"'],
+			['status: "proposed"', 'status: "proposed", status: "implemented"'],
+			['status: "proposed"', 'status: "proposed", [names.files]: "a"'],
+			['status: "proposed"', 'status: "proposed", ...names'],
+			['status: "proposed"', 'status: "proposed", get x() { return 1 }'],
+			['status: "proposed"', 'status: "pro" "posed"'],
+			['status: "proposed"', 'status: "proposed" +'],
+			['status: "proposed"', 'status: [[[[[[[["deep"]]]]]]]]'],
+			['sources: ["harness/codemode.ts"', 'sources: [, "harness/codemode.ts"'],
+			["export const CAPABILITIES: readonly CapabilitySpec[] = [", "export const CAPABILITIES: any = ["],
+			["export const CAPABILITIES", "export let CAPABILITIES"],
+			['import { modules, names } from "../../web/src/lib/vocabulary.ts";', 'import { modules, names } from "../../web/src/lib/vocabulary.ts";\nimport "../../server/config.ts";'],
+			['import { modules, names } from "../../web/src/lib/vocabulary.ts";', 'import { modules, names, formerPaths } from "../../web/src/lib/vocabulary.ts";'],
+			['import { modules, names } from "../../web/src/lib/vocabulary.ts";', ""],
+			['import type { CapabilitySpec } from "./capabilities.ts";', 'import { CapabilitySpec } from "./capabilities.ts";'],
+		];
+		const cases: [string, string][] = [
+			...caps.map(([from, to]): [string, string] => [CAPS_DATA, swap(CAPS_DATA, from, to)]),
+			[CAPS_DATA, ""],
+			[CAPS_DATA, dataText(CAPS_DATA).replace(/\n/g, "\r\n")],
+			[CAPS_DATA, "\ufeff" + dataText(CAPS_DATA)],
+			[CAPS_DATA, "#!/usr/bin/env bun\n" + dataText(CAPS_DATA)],
+			[CAPS_DATA, dataText(CAPS_DATA) + "export default 1;\n"],
+			[CAPS_DATA, dataText(CAPS_DATA) + "x".repeat(1 << 18)],
+			[LLMS_DATA, swap(LLMS_DATA, header, `${header}\nimport { names } from "../../web/src/lib/vocabulary.ts";`)],
+			[LLMS_DATA, swap(LLMS_DATA, "];\n", "];\nexport const MORE = [];\n")],
+		];
+		for (const [path, text] of cases) {
+			const r = classifyChanges([edit("docs/Log.md"), data(path, text)]);
+			assert.equal(r.mode, "full", text.slice(0, 2000));
+			assert.match(r.reason, /^invalid docs data \([\x20-\x7e]+\): "scripts\/docs\/(?:capabilities|llms)-data\.ts"$/, r.reason);
+		}
+	});
+
+	test("full: any status but an edit of a data module, and mixed code", () => {
+		const cases: [ChangeEntry, RegExp][] = [
+			[data(CAPS_DATA, undefined, { status: "A", oldMode: "000000" }), /^unexpected new file/],
+			[data(CAPS_DATA, undefined, { status: "D", newMode: "000000" }), /^deletion/],
+			[data(CAPS_DATA, undefined, { status: "R100", oldPath: "scripts/docs/capabilities.ts" }), /^rename/],
+			[data("scripts/docs/rows-data.ts", dataText(CAPS_DATA), { status: "R090", oldPath: CAPS_DATA }), /^rename/],
+			[data(CAPS_DATA, undefined, { status: "C90", oldPath: LLMS_DATA }), /^copy/],
+			[data(CAPS_DATA, undefined, { status: "T", newMode: "120000" }), /^typechange/],
+			[data(CAPS_DATA, undefined, { newMode: "100755" }), /^file mode/],
+			[data(CAPS_DATA, undefined, { unsafeContent: "binary content" }), /^binary content/],
+			[data("scripts/docs/other-data.ts", dataText(CAPS_DATA)), /^docs generator code/],
+		];
+		for (const [entry, why] of cases) {
+			const r = classifyChanges([entry]);
+			assert.equal(r.mode, "full", entry.path);
+			assert.match(r.reason, why);
+		}
+		for (const code of ["scripts/docs/capabilities.ts", "scripts/docs/llms.ts", "scripts/build-docs.ts", "scripts/docs/inputs.ts", "scripts/docs/pilot.ts", "scripts/docs/module-reference.ts", "web/src/lib/vocabulary.ts", "server/config.ts"]) {
+			const r = classifyChanges([data(CAPS_DATA), data(LLMS_DATA), edit(code)]);
+			assert.equal(r.mode, "full", code);
+			assert.match(r.reason, /^mixed diff, /);
+		}
+	});
+
 	const FULL: Record<string, string[]> = {
-		"docs generator code": ["scripts/build-docs.ts", "scripts/docs/theme.ts", "scripts/docs/inputs.ts", "scripts/docs/client.js", "scripts/docs/style.css", "scripts/docs/dev.mjs"],
+		"docs generator code": ["scripts/build-docs.ts", "scripts/docs/theme.ts", "scripts/docs/inputs.ts", "scripts/docs/client.js", "scripts/docs/style.css", "scripts/docs/dev.mjs", "scripts/docs/capabilities.ts", "scripts/docs/llms.ts", "scripts/docs/pilot.ts", "scripts/docs/module-reference.ts", "scripts/docs/data.test.ts", "scripts/docs/capabilities-data.test.ts"],
 		"code the docs are generated from": ["web/src/App.tsx", "web/src/components/teach/lessons.tsx", "usage/audit/lib.ts", "web/src/lib/visual-tokens.ts", "web/src/components/teach/graphs.ts", "web/src/components/teach/scene.ts", "web/src/components/teach/thread-map-phone.svg", "web/src/index.css", "server/config.ts", "harness/model-catalog.ts", "log.ts", "docs/.hidden.md"],
 		"CI or tooling": ["scripts/check-public.sh", "scripts/change-scope.ts", "scripts/fast-edit.ts", "scripts/devloop-trace.ts", ".github/dependabot.yml"],
 		"protected path": [".github/workflows/public.yml", "package.json", "bun.lock", "web/package.json", "web/bun.lock", "scripts/deploy.ts", "server/mcp-edge.ts", "server/auth.ts", "edge/tsnet-mcp/main.go"],
@@ -162,6 +268,25 @@ describe("change scope over real git history", () => {
 		const prose = after(() => append("docs/observe.md"));
 		assert.deepEqual([prose.mode, prose.files], ["docs-prose", ["docs/observe.md"]]);
 		assert.equal(after(() => append(TEMPLATE, "<!-- note -->\n")).mode, "docs-diagram-asset");
+		// Docs data: the committed text decides, read from head.
+		const rows = after(() => (replaceIn(repo, LLMS_DATA, 'note: "', 'note: "Synthetic fixture. '), append("docs/llms.txt", "\n")));
+		assert.deepEqual([rows.mode, rows.files], ["docs-data", ["docs/llms.txt", LLMS_DATA]]);
+		assert.equal(after(() => {
+			replaceIn(repo, CAPS_DATA, 'status: "proposed"', 'status: "pro" + "posed"');
+			assert.equal(classifyWorktree(repo, base).mode, "docs-data");
+		}).mode, "docs-data");
+		for (const [name, change, why] of [
+			["a call in a data module", () => append(CAPS_DATA, "process.exit(1);\n"), /^invalid docs data/],
+			["a data module renamed", () => renameSync(join(repo, LLMS_DATA), join(repo, "scripts/docs/llms-rows.ts")), /^deletion|^rename/],
+			["a data module deleted", () => rmSync(join(repo, CAPS_DATA)), /^deletion/],
+			["a new data-shaped file", () => writeFileSync(join(repo, "scripts/docs/more-data.ts"), readFileSync(join(repo, CAPS_DATA))), /generator code/],
+			["data with its checker", () => (replaceIn(repo, LLMS_DATA, 'note: "', 'note: "x '), append("scripts/docs/llms.ts")), /^mixed/],
+			["data with a headline edit", () => (replaceIn(repo, LLMS_DATA, 'note: "', 'note: "x '), append(TEMPLATE, "<!-- note -->")), /headline diagram/],
+		] as const) {
+			const r = after(change);
+			assert.equal(r.mode, "full", name);
+			assert.match(r.reason, why, name);
+		}
 
 		const cases: [string, () => void, RegExp][] = [
 			["code", () => append("server/config.ts"), /generated from/],
@@ -298,6 +423,36 @@ describe("change scope over real git history", () => {
 			assert.match(diagram.steps, /web: install --frozen-lockfile --ignore-scripts\nweb: run build/);
 			assert.doesNotMatch(diagram.steps, HEAVY);
 		});
+		const dataEdit = (at: string) => replaceIn(at, LLMS_DATA, 'note: "', 'note: "Synthetic fixture. ');
+		scenario("docs data: the fast path plus the classifier's policy tests", async ({ repo, build, auto }) => {
+			dataEdit(repo);
+			await build();
+			commit(repo);
+			const rows = await auto(base);
+			assert.equal(rows.status, 0, rows.stdout + rows.stderr);
+			assert.match(rows.stdout, /Landing receipt: result=ok scope=docs-data files=2 /);
+			assert.match(rows.steps, /run docs:check[^]*run test:inventory[^]*test scripts\/docs\/[^]*node: --test --test-name-pattern=\^change scope policy scripts\/change-scope\.test\.ts/);
+			assert.doesNotMatch(rows.steps, HEAVY);
+			assert.doesNotMatch(rows.steps, /install|run build/);
+		});
+		scenario("docs data without its generated files fails", async ({ repo, auto }) => {
+			dataEdit(repo);
+			commit(repo);
+			const stale = await auto(base);
+			assert.notEqual(stale.status, 0);
+			assert.match(stale.stdout + stale.stderr, /docs\/llms\.txt is out of date/);
+			assert.doesNotMatch(stale.stdout, /Landing receipt/);
+		});
+		// The grammar admits it, so the docs check's type check must refuse it.
+		scenario("docs data that is data but the wrong type fails the docs check", async ({ repo, build, auto }) => {
+			replaceIn(repo, CAPS_DATA, 'status: "proposed"', 'status: "pending"');
+			await build();
+			commit(repo);
+			const wrong = await auto(base);
+			assert.notEqual(wrong.status, 0);
+			assert.match(wrong.stdout + wrong.stderr, /docs check: scripts\/docs\/capabilities-data\.ts: TS2322 /);
+			assert.doesNotMatch(wrong.stdout, /Landing receipt/);
+		});
 		scenario("a template edit without its generated files fails", async ({ repo, build, auto }) => {
 			proseEdit(repo);
 			await build();
@@ -353,8 +508,8 @@ describe(".github/workflows/public.yml", () => {
 	});
 
 	test("test jobs always run: a receipt for docs scopes, everything else for any other mode", () => {
-		const docs = "if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-diagram-asset'\n";
-		const rest = "if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'\n";
+		const docs = "if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-data' || needs.classify.outputs.mode == 'docs-diagram-asset'\n";
+		const rest = "if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'\n";
 		for (const job of ["node-tests", "bun-tests"]) {
 			assert.deepEqual(jobs[job].match(/^ {4}if: .*$/gm), ["    if: ${{ !cancelled() }}"]);
 			const [receipt, ...work] = steps(job);
@@ -368,7 +523,7 @@ describe(".github/workflows/public.yml", () => {
 		assert.deepEqual(shards, shards.map((_, i) => [i + 1, shards.length]));
 		assert.ok(shards.length > 0 && jobs["node-tests"].includes("NODE_TEST_SHARD: ${{ matrix.shard }}\n"));
 		assert.match(readFileSync(join(ROOT, "scripts/check-public.sh"), "utf8"), /--test-shard=\$NODE_TEST_SHARD/);
-		for (const mode of ["docs-prose", "docs-diagram-asset", "full", "", "surprise"]) {
+		for (const mode of ["docs-prose", "docs-data", "docs-diagram-asset", "full", "", "surprise"]) {
 			const run = spawnSync("bash", ["-c", `bash() { echo "$*"; }\n${script(steps("docs-web").at(-1)!)}`], { encoding: "utf8", env: { ...process.env, MODE: mode } });
 			assert.equal(run.stdout.trim(), `scripts/check-public.sh ${mode.startsWith("docs-") ? mode : "docs-web"}`);
 		}
@@ -379,8 +534,8 @@ describe(".github/workflows/public.yml", () => {
 		const gate = script(steps("check")[0]);
 		const ok = { CLASSIFY: "success", MODE: "full", DOCS_WEB: "success", NODE_TESTS: "success", BUN_TESTS: "success" };
 		const passes = (env: Record<string, string>) => spawnSync("bash", ["-c", gate], { env: { PATH: process.env.PATH, ...env } }).status === 0;
-		for (const MODE of ["docs-prose", "docs-diagram-asset", "full"]) assert.ok(passes({ ...ok, MODE }), MODE);
-		for (const MODE of ["", "docs", "full docs-prose"]) assert.ok(!passes({ ...ok, MODE }), MODE);
+		for (const MODE of ["docs-prose", "docs-data", "docs-diagram-asset", "full"]) assert.ok(passes({ ...ok, MODE }), MODE);
+		for (const MODE of ["", "docs", "full docs-prose", "docs-data-extra"]) assert.ok(!passes({ ...ok, MODE }), MODE);
 		for (const job of ["CLASSIFY", "DOCS_WEB", "NODE_TESTS", "BUN_TESTS"]) for (const result of ["skipped", "cancelled", "failure", ""]) assert.ok(!passes({ ...ok, [job]: result }), `${job}=${result}`);
 	});
 
@@ -399,6 +554,18 @@ describe(".github/workflows/public.yml", () => {
 		const docs = commit(repo);
 		for (const linear of ["", "--linear"]) assert.equal(run(base, docs, linear), "mode=docs-prose\nreason=only public docs\nfiles=1\n");
 		for (const bad of ["", ZERO, "1".repeat(40)]) assert.match(run(bad, docs), /^mode=full\nreason=.+\nfiles=.+\n$/);
+		// The docs data modules are the one part of scripts/ the classifier may judge: it reads them as text only.
+		const rows = (() => {
+			replaceIn(repo, LLMS_DATA, 'note: "', 'note: "Synthetic fixture. ');
+			return commit(repo);
+		})();
+		assert.equal(run(docs, rows), "mode=docs-data\nreason=only public docs and docs data\nfiles=1\n");
+		// Anything Bun loads to run the classifier is as good as the classifier.
+		for (const [file, text] of [["bunfig.toml", '\npreload = ["./x.ts"]\n'], ["web/src/lib/vocabulary.ts", "\n"], ["scripts/docs/inputs.ts", "\n"]]) {
+			git(repo, "checkout", "-q", "--detach", rows);
+			writeFileSync(join(repo, file), readFileSync(join(repo, file), "utf8") + text);
+			assert.match(run(rows, commit(repo)), /^mode=full\nreason=CI or tooling changed/, file);
+		}
 		// A classifier that approves everything doesn't get to approve itself.
 		writeFileSync(join(repo, "scripts/change-scope.ts"), 'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.GITHUB_OUTPUT!, "mode=docs-prose\\n");\n');
 		assert.match(run(base, commit(repo)), /^mode=full\n/);

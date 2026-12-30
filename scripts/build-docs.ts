@@ -9,12 +9,14 @@
 //   - Thread diagram:     `web/src/components/teach/thread-map.svg`, compiled from thread-map.template.svg
 //   - Colors and fonts:   `scripts/docs/theme.ts`, for the page and both generated pictures; code colors from
 //                         web/src/index.css (`scripts/docs/highlight.ts`); icons from `scripts/docs/icons.ts`
-//   - Capabilities:       `scripts/docs/capabilities.ts` (the #system-map table, each row grounded in live code)
+//   - Capabilities:       `scripts/docs/capabilities.ts` (the #system-map table, each row grounded in live code; the
+//                         rows themselves are data in capabilities-data.ts)
 //   - Figures:            `scripts/docs/pilot.ts`: How Log works' graphs (web/src/components/teach/graphs.ts) through
 //                         teach/scene.ts for #system-map and the #architecture viewpoints, and synthetic Code Mode
 //                         scripts through the real web/src/lib/js-dataflow.ts for #introduction, #codemode and
 //                         docs/thread-overview.svg (README and introduction) and docs/codemode-map.svg (Code Mode guide)
-//   - docs/llms.txt:      `scripts/docs/llms.ts` (README.md's first sentence and an allowlist of public markdown)
+//   - docs/llms.txt:      `scripts/docs/llms.ts` (README.md's first sentence and an allowlist of public markdown, data in
+//                         llms-data.ts)
 //
 // Usage:
 //   bun run docs:dev                    watch sources and reload the local preview
@@ -26,7 +28,8 @@
 //                                       two pictures; every required anchor is there; #system-map keeps its vocabulary;
 //                                       no middot chains outside the verbatim quotes; every figure draws its whole
 //                                       graph or script with its evidence and keeps 11px words at 320px (verifyFigures);
-//                                       docs/llms.txt keeps its format, allowlist and privacy rules (llmsProblems)
+//                                       docs/llms.txt keeps its format, allowlist and privacy rules (llmsProblems);
+//                                       the docs data modules stay data only and type-check (docsDataProblems)
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } from "node:fs";
@@ -56,8 +59,8 @@ const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, n
 const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
 const { modules: vocabulary } = await import("../web/src/lib/vocabulary.ts");
 const { configReference, fileReference, httpRoutes, meshReference, renderRouteIndex } = await import("./docs/http.ts");
-const { compileReference } = await import("./docs/module-reference.ts");
-const { GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
+const { compileReference, typeErrors } = await import("./docs/module-reference.ts");
+const { DOCS_DATA, docsDataProblem, GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
 const { icon, iconCss } = await import("./docs/icons.ts");
 const { compileHeadlineSvg, docsThemeCss } = await import("./docs/theme.ts");
@@ -952,14 +955,15 @@ function middotProblems(): string[] {
 function privateReads(): string[] {
 	const seen = new Set<string>();
 	const out: string[] = [];
-	// words: also the words of a Keychain read; off for capabilities.ts, whose rows describe the Keychain in prose.
-	const visit = (file: string, words = true) => {
+	const prose = new Set([join(ROOT, "scripts/docs/capabilities-data.ts")]);
+	// words: also the words of a Keychain read; off for capabilities-data.ts, whose rows describe the Keychain in prose.
+	const visit = (file: string) => {
 		if (seen.has(file)) return;
 		seen.add(file);
 		const src = readFileSync(file, "utf8");
-		const bad = (words ? /["'](?:node:sqlite|bun:sqlite|node:child_process|child_process|node:os)["']|\bhomedir\(|\bprocess\.env\b|\bKeychain\b|\bsecurity find-/ : /["'](?:node:sqlite|bun:sqlite|node:child_process|child_process|node:os)["']|\bhomedir\(|\bprocess\.env\b/).exec(src.replace(/^\s*\/\/.*$/gm, ""));
+		const bad = (!prose.has(file) ? /["'](?:node:sqlite|bun:sqlite|node:child_process|child_process|node:os)["']|\bhomedir\(|\bprocess\.env\b|\bKeychain\b|\bsecurity find-/ : /["'](?:node:sqlite|bun:sqlite|node:child_process|child_process|node:os)["']|\bhomedir\(|\bprocess\.env\b|\bsecurity find-/).exec(src.replace(/^\s*\/\/.*$/gm, ""));
 		if (bad) out.push(`${relative(ROOT, file)}: ${bad[0]} (a docs module reads nothing private)`);
-		for (const m of src.matchAll(/(?:from|import)\s*\(?\s*"(\.\.?\/[^"]+\.ts)"/g)) visit(resolve(file, "..", m[1]), words);
+		for (const m of src.matchAll(/(?:from|import)\s*\(?\s*"(\.\.?\/[^"]+\.ts)"/g)) visit(resolve(file, "..", m[1]));
 	};
 	visit(join(ROOT, "scripts/docs/http.ts"));
 	visit(join(ROOT, "scripts/docs/module-reference.ts"));
@@ -969,8 +973,27 @@ function privateReads(): string[] {
 	visit(join(ROOT, "scripts/docs/theme.ts"));
 	visit(join(ROOT, "scripts/docs/icons.ts"));
 	if (!seen.has(join(ROOT, "web/src/lib/visual-tokens.ts"))) out.push("scripts/docs/theme.ts: no longer compiles through web/src/lib/visual-tokens.ts");
-	visit(join(ROOT, "scripts/docs/capabilities.ts"), false);
+	visit(join(ROOT, "scripts/docs/capabilities.ts"));
 	return out;
+}
+
+// The docs data modules keep the grammar the classifier allows (docsDataProblem) and type-check strictly against their
+// imports, because the docs-data scope skips the server typecheck.
+function docsDataProblems(): string[] {
+	const data = [...DOCS_DATA.keys()];
+	const sources = new Map<string, string>();
+	for (const file of data) {
+		sources.set(file, read(file));
+		for (const [, id] of DOCS_DATA.get(file)!.join("\n").matchAll(/ from "(\.\.?\/[^"]+)";/g)) {
+			const dep = relative(ROOT, resolve(ROOT, file, "..", id));
+			sources.set(dep, read(dep));
+		}
+	}
+	const grammar = data.flatMap((file) => {
+		const bad = docsDataProblem(file, read(file));
+		return bad ? [`${file}: ${bad}`] : [];
+	});
+	return [...grammar, ...typeErrors(sources, data)];
 }
 
 if (check || preview) {
@@ -998,6 +1021,7 @@ if (check || preview) {
 		...systemMapProblems(),
 		...middotProblems(),
 		...verifyCapabilities(ROOT),
+		...docsDataProblems(),
 		...verifyFigures(html, docsCss(), { teach: TEACH_FIGURES, circuits: CIRCUIT_FIGS }, mapSvg, threadMapSvg),
 		...verifyFigures(html, docsCss(), { teach: TEACH_FIGURES, circuits: CIRCUIT_FIGS }, overviewSvg, threadMapSvg),
 	];

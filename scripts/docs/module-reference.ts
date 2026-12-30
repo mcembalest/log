@@ -80,6 +80,17 @@ function unwrap(n?: ts.Expression): ts.FunctionExpression | ts.ArrowFunction | u
 	if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n)) return unwrap(n.expression);
 	if (ts.isCallExpression(n) && /^(?:React\.)?(?:memo|forwardRef)$/.test(n.expression.getText())) return unwrap(n.arguments[0]);
 }
+/** Strict type errors in `check` alone, compiled with the rest of `files`. An import outside `files` is unresolved in its importer. */
+export function typeErrors(files: Map<string, string>, check: readonly string[]): string[] {
+	const { program } = programFor(files);
+	return check.flatMap(path => {
+		const file = program.getSourceFile("/src/" + path);
+		if (!file) return [`${path}: not compiled`];
+		return [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]
+			.map(d => `${path}: TS${d.code} ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`);
+	});
+}
+
 export function compileReference(files: Map<string, string>): ModuleRef[] {
 	const { program, resolve } = programFor(files);
 	const checker = program.getTypeChecker();
