@@ -6,7 +6,48 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { httpRoutes, renderRouteIndex } from "./http-index.ts";
 import { GENERATED_DOCS } from "./inputs.ts";
+
+// Run the same extractor over synthetic modules without loading any handler.
+function routes(body) {
+	const files = new Map([
+		["log.ts", "function serve(req, res, url) {" + body + "}"],
+		["unmounted.ts", 'function serve(req,res,url){ if(url.pathname === "/api/unmounted") return true; }'],
+	]);
+	return httpRoutes(files, [...files.keys()].map(path => ({ path, declarations: [], imports: [], reexports: [] })));
+}
+
+test("HTTP index preserves method/path pairs and ignores comments, clients, values and detached modules", () => {
+	const result = routes(`
+		const p = url.pathname;
+		// if (p === "/api/comment") return true;
+		fetch("/api/client");
+		if ((p === "/api/a" && req.method === "GET") || (p === "/api/b" && req.method === "POST")) return true;
+		if (p === "/api/c") {
+			const before = url.searchParams.get("before") ?? "canary";
+			const auth = url.searchParams.get("token");
+			return res.end("canary");
+		}
+		if (p !== "/api/d" || req.method !== "PUT") return false;
+		return true;
+	`);
+	assert.deepEqual(result.map(r => [r.method, r.path, r.conventional, r.query]), [
+		["GET", "/api/a", false, []], ["POST", "/api/b", false, []],
+		["GET", "/api/c", true, ["before"]], ["PUT", "/api/d", false, []],
+	]);
+	assert.throws(() => renderRouteIndex(result, new Map([["POST /api/a", "made-up"]])), /No handler/);
+});
+
+test("HTTP index fails closed on unsupported routes or contradictory registrations", () => {
+	for (const body of [
+		'if (url.pathname === "/api/a" && req.method === method) return true;',
+		'if (url.pathname === "/api/a?value=canary") return true;',
+		'if (url.pathname.startsWith("/api/unknown/")) return true;',
+		'if (url.pathname === "/api/a") return true; if (url.pathname === "/api/a") return true;',
+		String.raw`const m = url.pathname.match(/^\/api\/q\/(.*)$/); if (m) return true;`,
+	]) assert.throws(() => routes(body), /HTTP|route/);
+});
 
 // Two cold snapshots each type-check public declarations twice for determinism.
 test("docs preview returns distinct verified snapshots without writing tracked outputs", { timeout: 120_000 }, (t) => {
@@ -51,6 +92,18 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 			assert.ok(http.includes(word), word);
 		for (const word of ["GET /api/artifacts/by-path", "GET /api/artifacts/{id}/versions", "GET /api/artifacts/{id}</a>", "?version=1", "thread_id: number", "versions: FileVersion[]", "writer?: ArtifactWriter", "who: string", "source: string"])
 			assert.ok(http.includes(word), word);
+		const table = http.split('<table data-group="http">')[1]?.split("</table>")[0];
+		assert.ok(table);
+		const pairs = [...table.matchAll(/<tr id="([^"]+)"><td><a href="#\1"><code>([^<]+)<\/code>/g)].map(m => m[2]);
+		assert.ok(pairs.length >= 150, "review any reduction in the audited core surface");
+		assert.equal(new Set(pairs).size, pairs.length);
+		assert.equal((table.match(/>Contract<\/a>/g) ?? []).length, 8);
+		for (const pair of ["HEAD /api/file", "GET /api/config", "POST /api/config", "PUT /api/view", "DELETE /api/secrets/{name}",
+			"POST /api/artifacts/{id}/queue/mode", "POST /api/cel/{block}/write", "GET /api/why/{repo}/{commit}",
+			"POST /api/runs/reply", "GET /api/explorer/weave/minutes", "GET /api/todos/boundary/room/{id}"])
+			assert.ok(pairs.includes(pair), pair);
+		assert.match(table, /id="http-get-jobs".*Query keys.*<code>from<\/code>.*<code>to<\/code>/);
+		assert.doesNotMatch(table, /api\/reading|POST \/api\/health|GET \/api\/stop/);
 		assert.doesNotMatch(http, /\[(type omitted|unresolved)\]/);
 		const modules = new Map([...text.matchAll(/<script type="application\/json" data-module="([^"]+)">([^<]*)<\/script>/g)].map(m => [m[1], JSON.parse(m[2])]));
 		const aliases = JSON.parse(text.match(/<script type="application\/json" id="module-aliases">([^<]*)<\/script>/)[1]);

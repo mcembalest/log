@@ -278,6 +278,10 @@ def check():
             with sqlite3.connect((state / "log.sqlite").as_uri() + "?mode=ro", uri=True) as db:
                 assert db.execute("SELECT count(*) FROM tasks WHERE kind = 'pi.generation'").fetchone()[0] == 0
                 assert db.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+            # Representative guards in the route index: a conventional read, an early rejection and a file subroute.
+            assert json.loads(get("/api/jobs?from=1&to=2")[2])["jobs"] == []
+            assert isinstance(json.loads(get(route + "/messages?turns=all")[2])["messages"], list)
+            assert get("/api/explorer/topos")[0] == 200
             for path in ["/", "/api/rooms", "/api/messages?before=9007199254740991"]:
                 assert get(path)[0] == 200, path
             assert (state / "log.sqlite").exists(), "expected default state in ~/.log-server/log.sqlite"
