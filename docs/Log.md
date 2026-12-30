@@ -102,9 +102,9 @@ Configuration defines how an instance runs, independently of its stored history.
 | Web UI | `bun scripts/host.ts run` prints the local UI address; optional private Tailscale Serve, isolated preview port |
 | Programmatic MCP | Optional loopback `:4749/mcp` ([Scoped MCP](scoped-mcp.md)), optional private gateway and edge ([Gateway](mcp-gateway.md), [tsnet edge](mcp-tsnet-edge.md)) |
 | Web bundle | `cd web && bun run build` |
-| Histories and state | Pi Durable in `LOG_HOME` (`log.sqlite` for Main, nested folders and versioned files with dedicated threads), `organs.json` |
+| Histories and state | Pi Durable in `LOG_HOME` (`log.sqlite` for Main, nested folders and versioned files with dedicated threads) |
 | Time zone | `LOG_TZ` |
-| Configuration | [config.json](../server/config.ts), [Keychain](../server/secrets.ts) |
+| Configuration | [`log.config.ts` / `config.json`](instances.md#declarative-config-configir-logconfigts-and-live-patches), [Keychain](../server/secrets.ts) |
 | Workers | Rex multiplexer, Apple containers by default |
 | Installation | [Quickstart](../README.md#quickstart), [Instances](instances.md) |
 
@@ -115,4 +115,5 @@ Configuration defines how an instance runs, independently of its stored history.
 - [History](../memory/history.ts), [Context](../harness/view.ts), [Compaction](../harness/compaction.ts), [Memory](../memory/)
 - [Code Mode](../harness/codemode.ts), [Sub-calls](../harness/llm-query.ts)
 - [Models](../harness/models.ts), [Drivers](../harness/drivers.ts), [Activity](../server/activity.ts), [Plugins](../server/plugins.ts)
+- [ConfigIR](../server/config-ir.ts), [Typed configuration](../server/define-log.ts), [Config API](../server/config-api.ts)
 - [Todos](../todos/), [Usage](../usage/), [Specs](../specs/tla/)
