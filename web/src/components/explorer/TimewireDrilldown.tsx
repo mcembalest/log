@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils"
 
 function rgbCss(fiber: PlacedFiber, geom: CableGeometry, isDark: boolean): string {
   const g = geom.groups[fiber.groupIndex]
-  const rgb = groupHueRgb(g ?? { id: 0, title: "", kind: "other", threadCount: 0 }, fiber.groupIndex, isDark)
+  const rgb = groupHueRgb(g ?? { id: 0, title: "", kind: "other", hue: 0, threadCount: 0 }, isDark)
   return `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`
 }
 

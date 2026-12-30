@@ -1,5 +1,5 @@
 // Reusable SVG defs (arrowheads, open triangles, unattributed hatch pattern) and unified
-// visual-grammar legend shared across OrganigramView and SheafView.
+// visual-grammar legend shared across OrganigramView and RoomLocalChart.
 import type { EdgeKind } from "@/components/explorer/visual-grammar"
 
 export function markerId(prefix: string, kind: EdgeKind): string | undefined {

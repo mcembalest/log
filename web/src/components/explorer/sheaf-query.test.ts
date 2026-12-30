@@ -1,21 +1,16 @@
 import { describe, expect, it } from "bun:test"
 import {
   classifyTimelineWheel,
-  computeActivityHistogram,
   MIN_WINDOW_SPAN_MS,
   parseDurationMs,
   parseSheafSpan,
   parseTimelineQuery,
-  presetSlicesForSpan,
   removeQueryChip,
-  selectActivityHistogram,
   sheafSpanDurationMs,
   slideTimeWindow,
   toggleQueryToken,
   zoomTimeWindow,
 } from "./sheaf-query"
-import type { SheafData } from "./sheaf-layout"
-import { buildFlexibleTimeMapper } from "./visual-grammar"
 
 describe("sheaf-query: structured general query parser", () => {
   it("parses room, kind, app, state, truth, has, last, quoted values, and free text", () => {
@@ -45,7 +40,7 @@ describe("sheaf-query: structured general query parser", () => {
   })
 })
 
-describe("sheaf-query: smooth zoom, slide, and warp invariants", () => {
+describe("sheaf-query: zoom and slide", () => {
   const bounds = { start: 1_700_000_000_000, end: 1_700_000_000_000 + 24 * 3_600_000 }
 
   it("zooms around anchor timestamp without drifting or violating bounds", () => {
@@ -73,80 +68,7 @@ describe("sheaf-query: smooth zoom, slide, and warp invariants", () => {
     expect(left.end - left.start).toBe(6 * 3_600_000)
   })
 
-  it("buildFlexibleTimeMapper preserves monotonicity and accurate toTime inverse across warp in [0, 1]", () => {
-    const t0 = bounds.start
-    const times = [t0, t0 + 10 * 60_000, t0 + 20 * 60_000, t0 + 18 * 3_600_000, bounds.end]
-    for (const warp of [0, 0.35, 0.7, 1]) {
-      const m = buildFlexibleTimeMapper(times, 100, 900, 5, warp)
-      let prev = -Infinity
-      for (const t of times) {
-        const p = m.toPos(t)
-        expect(p).toBeGreaterThan(prev)
-        prev = p
-        // Round-trip inverse stays accurate for cursor-anchored zoom
-        expect(Math.abs(m.toTime(p) - t)).toBeLessThan(1000)
-      }
-    }
-    // Linear (warp=0) places t0+18h at 75% of [100,900] = 700, while Flex (warp=1) compresses the 18h gap.
-    const lin = buildFlexibleTimeMapper(times, 100, 900, 5, 0)
-    const flx = buildFlexibleTimeMapper(times, 100, 900, 5, 1)
-    expect(lin.toPos(t0 + 18 * 3_600_000)).toBeCloseTo(700, 0)
-    expect(flx.toPos(t0 + 20 * 60_000)).toBeGreaterThan(lin.toPos(t0 + 20 * 60_000) + 100)
-  })
-
-  it("computes activity histogram bins across turns, edges, and workers", () => {
-    const data: SheafData = {
-      since: bounds.start,
-      now: bounds.end,
-      days: 1,
-      root: 1,
-      nodes: [
-        {
-          id: 1,
-          title: "Main",
-          home: null,
-          room: true,
-          state: "idle",
-          turns: [{ at: bounds.start + 3_600_000, side: "in", w: 1 }],
-          turnCount: 1,
-          usd: 0,
-          lastAt: bounds.start + 3_600_000,
-          openTodos: 0,
-          gates: 0,
-          queuedMail: 0,
-          runningWorkers: 0,
-          waits: 0,
-        },
-      ],
-      workers: [{ id: "w1", thread: 1, name: "job", status: "done", started: bounds.end - 3_600_000, ended: bounds.end - 1_800_000, cost: 0 }],
-      edges: [{ id: "e1", from: 1, to: 1, at: bounds.start + 12 * 3_600_000, kind: "ask", truth: "incorporated" }],
-      counts: {
-        states: { running: 0, gated: 0, blocked: 0, idle: 1, muted: 0 },
-        truths: { incorporated: 1, read: 0, submitted: 0, queued: 0, unknown: 0 },
-        activeWorkers: 0,
-      },
-    }
-    const bins = computeActivityHistogram(data, 24)
-    expect(bins.length).toBe(24)
-    expect(bins.reduce((s, b) => s + b.turns, 0)).toBe(1)
-    expect(bins.reduce((s, b) => s + b.edges, 0)).toBe(1)
-    expect(bins.reduce((s, b) => s + b.workers, 0)).toBe(1)
-
-    // selectActivityHistogram falls back to client computation when server omits histogram
-    expect(selectActivityHistogram(data, 24).length).toBe(24)
-    expect(selectActivityHistogram({ ...data, histogram: [] }, 24).length).toBe(24)
-
-    // selectActivityHistogram prefers uncapped server histogram verbatim when present
-    const serverHistogram = [
-      { start: bounds.start, end: bounds.start + 12 * 3_600_000, turns: 420, edges: 19, workers: 8, total: 447 },
-      { start: bounds.start + 12 * 3_600_000, end: bounds.end, turns: 310, edges: 11, workers: 5, total: 326 },
-    ]
-    const picked = selectActivityHistogram({ ...data, histogram: serverHistogram }, 72)
-    expect(picked).toBe(serverHistogram)
-    expect(picked[0].turns).toBe(420)
-  })
-
-  it("parses sheaf spans including 1h, 7h, and all and chooses fitting trailing presets per span", () => {
+  it("parses sheaf spans including 1h, 7h, and all", () => {
     expect(parseSheafSpan("1h")).toBe("1h")
     expect(parseSheafSpan("7h")).toBe("7h")
     expect(parseSheafSpan("1")).toBe("1")
@@ -162,11 +84,6 @@ describe("sheaf-query: smooth zoom, slide, and warp invariants", () => {
     expect(sheafSpanDurationMs("1")).toBeNull()
     expect(sheafSpanDurationMs("all")).toBeNull()
 
-    expect(presetSlicesForSpan(86_400_000).map((p) => p.label)).toEqual(["30m", "2h", "6h"])
-    expect(presetSlicesForSpan(7 * 86_400_000).map((p) => p.label)).toEqual(["2h", "6h", "24h"])
-    expect(presetSlicesForSpan(60 * 86_400_000).map((p) => p.label)).toEqual(["6h", "24h", "7d"])
-    expect(presetSlicesForSpan(7 * 3_600_000).map((p) => p.label)).toEqual(["30m", "2h", "6h"])
-    expect(presetSlicesForSpan(3_600_000).map((p) => p.label)).toEqual(["10m", "30m"])
   })
 
   it("preserves native vertical wheel scroll in scroll mode while supporting pinch/ctrl zoom and horizontal pan", () => {

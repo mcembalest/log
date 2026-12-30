@@ -1,12 +1,17 @@
 import { describe, expect, it } from "bun:test"
+import { evalOrganigram, ringPoint } from "../../lib/organigram-layout"
+import { angleOf, seatThreads } from "./topos-ring"
+import type { ToposEntities, ToposThread } from "./topos-types"
 import {
   activityAt,
   axisTickDays,
   buildBondsByDay,
   buildCableGeometry,
   buildGroupShades,
+  buildSourceWires,
   cableLowerEnvelope,
   cableRadiusScale,
+  cableRoll,
   computeStrandAnalysis,
   dayToX,
   doubleHelixPosition,
@@ -19,6 +24,8 @@ import {
   projectRing,
   shieldJobsAt,
   shieldJobsSummary,
+  sharesOf,
+  sourcePositions,
   type LabelBox,
   type TimewireData,
 } from "./timewire-model"
@@ -132,13 +139,127 @@ const sampleData = (): TimewireData => ({
   links: [
     { from: 101, fromKind: "thread", to: 102, day: 10, count: 6 },
     { from: 1, fromKind: "thread", to: 101, day: 10, count: 4 },
-    { from: "chatgpt", fromKind: "mcp", to: 1, day: 11, count: 2 },
+    { from: "app:gpt", fromKind: "source", to: 1, day: 11, count: 2 },
   ],
   moments: [
-    { id: "first_wire", day: 3, date: "2026-11-01", label: "First wire joins", value: 1 },
-    { id: "peak_shield", day: 5, date: "2026-11-03", label: "Thickest shield", value: 19 },
-    { id: "peak_crosstalk", day: 10, date: "2026-11-08", label: "Most cross-talk", value: 10 },
+    { id: "first_wire", day: 3, date: "2026-11-01", label: "First thread joins", value: 1 },
+    { id: "peak_shield", day: 5, date: "2026-11-03", label: "Most AI workers", value: 19 },
+    { id: "peak_crosstalk", day: 10, date: "2026-11-08", label: "Most thread messages", value: 10 },
   ],
+})
+
+const topos = (data: TimewireData, extra: ToposThread[] = []): ToposEntities => ({
+  at: 0,
+  root: 1,
+  organRoom: 100,
+  organs: [{ role: "ui", id: 101, label: "UI" }, { role: "todos", id: 102, label: "Todos" }],
+  threads: [
+    ...data.threads.map((t) => ({ id: t.id, title: t.title, home: t.home, room: t.isRoom, total: t.total, ...(t.organRole ? { organ: t.organRole } : {}) })),
+    { id: 100, title: "Organs", home: 1, room: true, total: 0 },
+    { id: 200, title: "Research", home: 1, room: true, total: 0 },
+    ...extra,
+  ],
+  sources: [
+    { key: "device:phone", kind: "device", label: "Phone", status: "active", total: 0, lastAt: null, hours: [] },
+    { key: "app:gpt", kind: "account", label: "GPT", status: "active", total: 2, lastAt: null, hours: [] },
+    { key: "app:old", kind: "account", label: "Old", status: "past", total: 1, lastAt: null, hours: [] },
+  ],
+})
+const cable = (data: TimewireData) => buildCableGeometry(data, topos(data))
+
+/** A full instance: nine organs, more folders than gaps, and threads in all of them. */
+const fullTopos = (): { data: TimewireData; topos: ToposEntities } => {
+  const roles = ["log", "workers", "todos", "artifacts", "ref", "usage", "ui", "memory", "mesh"]
+  const data = sampleData()
+  const make = (id: number, home: number, isRoom = false) => ({ id, title: `T${id}`, home, topRoomId: null, isRoom, isOrgan: false, firstDay: id % 9, lastDay: 11, total: 5 + (id % 40), maxDaily: 5, counts: Array.from({ length: 12 - (id % 9) }, () => 1) })
+  data.threads = [data.threads[0], ...roles.map((_, i) => make(10 + i, 100)), ...Array.from({ length: 9 }, (_, i) => make(200 + i, 1, true))]
+  for (let i = 0; i < 85; i++) data.threads.push(make(1000 + i, i % 5 ? 200 + (i % 9) : 200))
+  const base = topos(data)
+  return { data, topos: { ...base, organs: roles.map((role, i) => ({ role, id: 10 + i, label: role })) } }
+}
+
+describe("timewire and organigram", () => {
+  it("draws every thread, in the seat the shared ring gives it, with no two bundles touching", () => {
+    const { data, topos: t } = fullTopos()
+    const geom = buildCableGeometry(data, t)
+    expect(geom.fibers.length).toBe(data.threads.length)
+    const ring = seatThreads(t)
+    for (const f of geom.fibers) expect(geom.groups[f.groupIndex].title).toBe(ring.seatOf.get(f.thread.id)!.title)
+    expect(geom.groups.at(-1)?.title).toBe("Other")
+    geom.bundles.forEach((a, i) => {
+      expect(a.p + a.r).toBeLessThanOrEqual(0.6001)
+      for (const b of geom.bundles.slice(i + 1)) {
+        const gap = Math.hypot(a.p * Math.cos(a.a) - b.p * Math.cos(b.a), a.p * Math.sin(a.a) - b.p * Math.sin(b.a)) - a.r - b.r
+        expect(gap, `${a.group.title}/${b.group.title}`).toBeGreaterThan(0)
+      }
+    })
+  })
+
+  it("puts every organ and folder in the same direction as Organigram, on any day and at any twist", () => {
+    const { data, topos: t } = fullTopos()
+    const order = ["usage", "log", "workers"]
+    const geom = buildCableGeometry(data, t, order)
+    const ring = seatThreads(t, order)
+    const shape = { organs: ring.organOrder.length, apps: 1, idleApps: 0, devices: 1 }
+    const g = evalOrganigram(shape, { w: 1180, h: 660 })
+    const D = data.days.length
+    for (const [cut, lay] of [[11.9, 0.6], [4.3, 1], [2, 0]]) {
+      const cam = fitCamera(1000, 460, 90, 0, D, D)
+      const X = dayToX(cut, cut, D, D)
+      const [ox, oy] = projectPoint(X, 0, 0, cam)
+      ring.seats.forEach((seat, i) => {
+        if (seat.ring === "core") return
+        const b = geom.bundles[i]
+        const an = b.a + cableRoll(lay, cut) + lay * cut * 0.17
+        const [x, y] = projectPoint(X, b.p * Math.cos(an), b.p * Math.sin(an), cam)
+        const flat = ringPoint({ ...g, ringX: 1, ringY: 1, outerX: 1, outerY: 1 }, shape.organs, seat.slot, seat.ring === "organ" ? "organ" : "outer")
+        const len = Math.hypot(x - ox, y - oy)
+        expect((x - ox) / len, seat.key).toBeCloseTo(flat.x - g.cx, 5)
+        expect((y - oy) / len, seat.key).toBeCloseTo(flat.y - g.cy, 5)
+        expect((x - ox) / len, seat.key).toBeCloseTo(Math.cos(angleOf(seat.slot, ring.steps)), 5)
+      })
+    }
+  })
+
+  it("from above, the cut face fills the frame on every day, not only the last", () => {
+    const spans = [-1.7, -0.5, 0, 1.7].map((x) => {
+      const cam = fitCamera(780, 460, 90, 0, 62, 62, () => 0.7, [[0.6, -1.4]], 100, { x, radius: 0.7 })
+      return projectPoint(x, 0, 0.7, cam)[0] - projectPoint(x, 0, -0.7, cam)[0]
+    })
+    for (const w of spans) expect(Math.abs(w)).toBeCloseTo(Math.abs(spans[0]), 6)
+    expect(Math.abs(spans[0])).toBeGreaterThan(280)
+  })
+
+  it("stands devices and accounts to the right in list order, with what each sent by day", () => {
+    const data = sampleData()
+    const wires = buildSourceWires(data, topos(data))
+    expect(wires.map((w) => w.source.label)).toEqual(["Phone", "GPT"])
+    expect(wires[1].counts[11]).toBe(2)
+    expect([...wires[1].threads]).toEqual([1])
+    expect(wires[0].total).toBe(0)
+    for (const narrow of [false, true]) {
+      const at = sourcePositions(wires, narrow)
+      const W = narrow ? 366 : 1000
+      const cam = fitCamera(W, 320, 90, 0, 12, 12, undefined, at, 80)
+      const X = dayToX(11.9, 11.9, 12, 12)
+      const [ox] = projectPoint(X, 0, 0, cam)
+      const [phone, gpt] = at.map(([y, z]) => projectPoint(X, y, z, cam))
+      expect(gpt[0]).toBeGreaterThan(ox)
+      expect(phone[0]).toBeLessThan(W - 80)
+      if (narrow) expect(phone[1]).toBeLessThan(gpt[1])
+      else expect(phone[0]).toBeGreaterThan(gpt[0])
+    }
+    expect(sharesOf([3, 1, 0])).toEqual([75, 25, 0])
+    expect(sharesOf([0, 0])).toEqual([0, 0])
+  })
+
+  it("gives a thread the shared list has not met yet a place in Other", () => {
+    const data = sampleData()
+    const before = topos(data)
+    data.threads.push({ ...data.threads[4], id: 999, title: "Just started" })
+    const geom = buildCableGeometry(data, before)
+    expect(geom.groups[geom.fiberById.get(999)!.groupIndex].title).toBe("Other")
+  })
 })
 
 describe("timewire-model", () => {
@@ -148,16 +269,15 @@ describe("timewire-model", () => {
     expect(formatIsoDay(null)).toBe("—")
   })
 
-  it("derives groups from real rooms + topRoomId with Main at core and Other for ungrouped", () => {
+  it("groups threads by organ, and gathers folders in Other when three organs leave a single gap", () => {
     const data = sampleData()
-    const geom = buildCableGeometry(data)
-    expect(geom.groups.map((g) => g.title)).toEqual(["Main", "Log", "Research", "Other"])
-    expect(geom.bundles.length).toBe(4)
+    const geom = cable(data)
+    expect(geom.groups.map((g) => g.title)).toEqual(["Main", "Mesh", "Todos", "UI", "Other"])
     expect(geom.bundles[0].p).toBe(0)
     expect(geom.fibers.length).toBe(5)
     for (let g = 1; g < geom.bundles.length; g++) {
       const b = geom.bundles[g]
-      expect(b.p - b.r).toBeGreaterThan(0.11)
+      expect(b.p - b.r).toBeGreaterThan(0.105)
       expect(Number.isFinite(b.a)).toBe(true)
     }
   })
@@ -202,8 +322,8 @@ describe("timewire-model", () => {
       links: [],
       moments: [],
     }
-    const geom = buildCableGeometry(minimal)
-    expect(geom.bundles.length).toBe(1)
+    const geom = buildCableGeometry(minimal, { at: 0, root: 1, sources: [], organs: [], threads: [{ id: 1, title: "Main", home: null, room: true, total: 1 }] })
+    expect(geom.groups.map((g) => g.title)).toEqual(["Main", "Mesh"])
     expect(geom.fibers.length).toBe(1)
     const cam = fitCamera(390, 360, 48, 16, 1, 1)
     expect(Number.isFinite(cam.scale)).toBe(true)
@@ -217,12 +337,12 @@ describe("timewire-model", () => {
     expect(activityAt(data.threads[0], 0, 100)).toBeCloseTo(1, 5)
     expect(activityAt(data.threads[1], 3, 100)).toBeCloseTo(0.5, 5)
     expect(activityAt(data.threads[1], 2, 100)).toBe(0)
-    expect(formatMomentLabel(data.moments[1])).toBe("Nov 3: thickest shield")
+    expect(formatMomentLabel(data.moments[1])).toBe("Nov 3: most AI workers")
   })
 
   it("computes theme shades and dynamic axis ticks across phone widths", () => {
     const data = sampleData()
-    const geom = buildCableGeometry(data)
+    const geom = cable(data)
     const darkShades = buildGroupShades(geom.groups, [16, 50, 40], true)
     const lightShades = buildGroupShades(geom.groups, [247, 247, 245], false)
     expect(darkShades.length).toBe(geom.groups.length)
@@ -234,7 +354,7 @@ describe("timewire-model", () => {
   it("aggregates directed links into bidirectional DNA base-pair bonds sorted strongest-first", () => {
     const data = sampleData()
     data.links.push({ from: 102, fromKind: "thread", to: 101, day: 10, count: 3 })
-    const geom = buildCableGeometry(data)
+    const geom = cable(data)
     const bonds = buildBondsByDay(data.links, geom.fiberById)
     expect(bonds.has(11)).toBe(false) // MCP link ignored
     const day10 = bonds.get(10)!
@@ -247,7 +367,7 @@ describe("timewire-model", () => {
     const data = sampleData()
     data.links.push({ from: 102, fromKind: "thread", to: 101, day: 10, count: 3 })
     data.links.push({ from: 101, fromKind: "thread", to: 102, day: 8, count: 2 })
-    const geom = buildCableGeometry(data)
+    const geom = cable(data)
 
     const solo = computeStrandAnalysis(101, geom, data.links, data.days.length)
     expect(solo).not.toBeNull()

@@ -1,7 +1,7 @@
 // Pure general query parser, time-window zoom/slide/squeeze math, and activity histogram builder
 // for the Topos Timeline (#topos/timeline). Zero DOM or React imports so every invariant is unit-tested.
 import type { EdgeKind } from "@/components/explorer/visual-grammar"
-import type { OmegaTruth, SheafData, SheafState } from "@/components/explorer/sheaf-layout"
+import type { OmegaTruth, SheafState } from "@/components/explorer/sheaf-layout"
 
 export type SheafSpan = "1h" | "7h" | "1" | "7" | "30" | "90" | "all"
 
@@ -266,67 +266,4 @@ export interface ActivityBin {
   edges: number
   workers: number
   total: number
-}
-
-const ALL_PRESET_SLICES: { label: string; ms: number }[] = [
-  { label: "10m", ms: 10 * 60_000 },
-  { label: "30m", ms: 30 * 60_000 },
-  { label: "2h", ms: 2 * 3_600_000 },
-  { label: "6h", ms: 6 * 3_600_000 },
-  { label: "24h", ms: 24 * 3_600_000 },
-  { label: "7d", ms: 7 * 86_400_000 },
-]
-
-/** Pick up to 3 useful trailing zoom presets that fit inside the current outer span. */
-export function presetSlicesForSpan(totalSpanMs: number): { label: string; ms: number }[] {
-  const fitting = ALL_PRESET_SLICES.filter((p) => p.ms < totalSpanMs * 0.9)
-  return fitting.length <= 3 ? fitting : fitting.slice(-3)
-}
-
-/** Prefer the uncapped server SQLite histogram when present; fall back to client computation. */
-export function selectActivityHistogram(data: SheafData | null | undefined, binCount = 72): ActivityBin[] {
-  if (!data) return []
-  if (Array.isArray(data.histogram) && data.histogram.length > 0) return data.histogram
-  return computeActivityHistogram(data, binCount)
-}
-
-/**
- * Build a fixed-size activity histogram across `[data.since, data.now]` for the Time Brush minimap.
- * Fast single pass over turns, cross-branch edges, and worker starts.
- */
-export function computeActivityHistogram(data: SheafData, binCount = 72): ActivityBin[] {
-  const n = Math.max(12, Math.min(160, Math.floor(binCount)))
-  const span = Math.max(1, data.now - data.since)
-  const step = span / n
-  const bins: ActivityBin[] = Array.from({ length: n }, (_, i) => ({
-    start: data.since + i * step,
-    end: data.since + (i + 1) * step,
-    turns: 0,
-    edges: 0,
-    workers: 0,
-    total: 0,
-  }))
-  const idxOf = (at: number) => Math.max(0, Math.min(n - 1, Math.floor(((at - data.since) / span) * n)))
-
-  for (const node of data.nodes) {
-    for (const t of node.turns) {
-      if (t.at < data.since || t.at > data.now) continue
-      const b = bins[idxOf(t.at)]
-      b.turns += 1
-      b.total += 1
-    }
-  }
-  for (const e of data.edges) {
-    if (e.at < data.since || e.at > data.now) continue
-    const b = bins[idxOf(e.at)]
-    b.edges += 1
-    b.total += 2
-  }
-  for (const w of data.workers) {
-    const at = Math.max(data.since, Math.min(data.now, w.started))
-    const b = bins[idxOf(at)]
-    b.workers += 1
-    b.total += 2
-  }
-  return bins
 }

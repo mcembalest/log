@@ -24,7 +24,7 @@ import {
 import { ChevronDown, ChevronUp, Maximize2, Minus, MoreHorizontal, Plus } from "lucide-react"
 import { ActivePlacesStrip } from "@/components/ActivePlacesStrip"
 import { openArtifact } from "@/components/ArtifactCard"
-import { BrandMark, BrandMarkSvg } from "@/components/BrandMarks"
+import { BrandMarkSvg } from "@/components/BrandMarks"
 import {
   buildMeshGraph,
   withHeldNode,
@@ -47,6 +47,8 @@ import {
 } from "@/components/explorer/OrganigramPanels"
 import { RoomLocalChart } from "@/components/explorer/RoomLocalChart"
 import { formatTruncationNotice, useSheaf } from "@/components/explorer/sheaf-layout"
+import { useTopos } from "@/components/explorer/topos-data"
+import { threadTally } from "@/components/explorer/topos-ring"
 import { EDGE_GRAMMAR } from "@/components/explorer/visual-grammar"
 import { markerId, VisualGrammarDefs, VisualGrammarLegend } from "@/components/explorer/VisualGrammarSvg"
 import type { Live, Todo } from "@/components/TodoModal"
@@ -134,6 +136,16 @@ const SPEEDS: Speed[] = [0.5, 1, 2]
 /** A phone hides the rails, so it only explains the lines it draws. */
 const COMPACT_LEGEND: ComponentProps<typeof VisualGrammarLegend>["items"] = ["request", "support", "handoff"]
 const fmtCount = (n: number): string => (n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`)
+/** A month of messages as bars standing on a node's lower edge. Height is the square root of the count. */
+const volumePath = (days: readonly number[], busiest: number, w: number, h: number): string => {
+  const inset = Math.min(h / 2, 12)
+  const step = (w - 2 * inset) / days.length
+  const tall = (h - 4) / Math.sqrt(busiest)
+  return days
+    .map((n, i) => (n ? `M${(inset - w / 2 + i * step).toFixed(1)} ${h / 2 - 1}v${(-Math.sqrt(n) * tall).toFixed(1)}h${Math.max(0.8, step - 0.6).toFixed(1)}V${h / 2 - 1}Z` : ""))
+    .join("")
+}
+
 const fitLabel = (label: string, px: number): string => {
   const max = Math.max(4, Math.floor(px / 6.6))
   return label.length > max ? `${label.replace(/…$/, "").slice(0, max - 1).trimEnd()}…` : label
@@ -214,6 +226,7 @@ export function OrganigramView({
   const visual = useVisualIdentity()
 
   const { data: sheaf } = useSheaf(7, 0)
+  const topos = useTopos()
   const [snapshot, setSnapshot] = useState<MeshSnapshot | null>(null)
   const [conn, setConn] = useState<ConnState>("connecting")
   const [clock, setClock] = useState<string>(() => fmtClock(Date.now()))
@@ -288,7 +301,7 @@ export function OrganigramView({
   )
   const stageOptsRef = useRef(stage)
   stageOptsRef.current = stage
-  const restGraph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf, { stage }), [sheaf, snapshot, stage, windowOrgans])
+  const restGraph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf, { stage, topos }), [sheaf, snapshot, stage, topos, windowOrgans])
   // The organ in hand follows the pointer; its lines follow it, and the rest of the ring previews the drop.
   const heldId = morph?.meta.kind === "organ" ? morph.meta.id : null
   const graph = heldId && morph ? withHeldNode(restGraph, heldId, morph.pointer) : restGraph
@@ -296,8 +309,12 @@ export function OrganigramView({
   const heldSlot = held?.organKey
     ? ringPoint(graph.geometry, graph.shape.organs, graph.organOrder.indexOf(held.organKey), "organ")
     : null
+  const toposRef = useRef(topos)
+  toposRef.current = topos
   const graphRef = useRef(graph)
   graphRef.current = graph
+
+  const busiestDay = useMemo(() => Math.max(1, ...graph.nodes.flatMap((n) => n.volume?.days ?? [])), [graph.nodes])
 
   const obligations = useMemo(
     () => projectObligations(todos, todosLive, { rootId: 1, roomOf: (id) => graph.roomOf.get(id) }),
@@ -480,7 +497,7 @@ export function OrganigramView({
   const hydrateSnapshot = useCallback(
     (snap: MeshSnapshot) => {
       setSnapshot(snap)
-      graphRef.current = buildMeshGraph(snap, windowOrgans, sheaf, { stage: stageOptsRef.current })
+      graphRef.current = buildMeshGraph(snap, windowOrgans, sheaf, { stage: stageOptsRef.current, topos: toposRef.current })
       const events = Array.isArray(snap.events) ? snap.events : []
       const recentStart = Math.max(0, events.length - 6)
       events.forEach((ev, idx) => {
@@ -896,19 +913,6 @@ export function OrganigramView({
       .slice(0, 3)
   }, [filter, graph.byId, showThoughts, thoughts])
 
-  const membraneNodes = useMemo(
-    () =>
-      graph.nodes.filter(
-        (n) =>
-          n.zone === "web" ||
-          n.zone === "external" ||
-          n.zone === "host" ||
-          n.zone === "unconnected" ||
-          n.zone === "device",
-      ),
-    [graph.nodes],
-  )
-
   const matrixOrgans = useMemo(() => {
     const out: { id: number; label: string; count: number; tone: ObligationTone }[] = []
     const seen = new Set<number>()
@@ -1124,24 +1128,6 @@ export function OrganigramView({
         </div>
       )}
 
-      {/* Compact 390px phone Membrane Boundary Strip (Devices x Accounts) */}
-      {isCompactStage && membraneNodes.length > 0 && (
-        <div className="mesh-membrane-strip" aria-label="Devices and accounts boundary" data-membrane-strip>
-          {membraneNodes.map((n) => (
-            <button
-              key={n.id}
-              type="button"
-              className="mesh-membrane-chip inline-flex items-center gap-1.5"
-              data-status={n.status}
-              onClick={() => setSelectedId((prev) => (prev === n.id ? null : n.id))}
-            >
-              {n.brand && <BrandMark name={n.brand} size={14} />}
-              <span>{n.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* Interactive SVG Organigram stage */}
       <div
         ref={stageRef}
@@ -1198,27 +1184,33 @@ export function OrganigramView({
               />
               {heldSlot && <circle cx={heldSlot.x} cy={heldSlot.y} r={graph.geometry.organR + 4} className="mesh-slot" />}
 
-              {!isCompactStage && (
-                <>
-                  {(
-                    [
-                      ["Apps", graph.geometry.appX, graph.geometry.appHW],
-                      ["Devices", graph.geometry.devX, graph.geometry.devHW],
-                    ] as const
-                  ).map(([title, x, hw]) => (
-                    <g key={title}>
-                      <rect x={x - hw - 10} y={14} width={hw * 2 + 20} height={stage.h - 28} rx={12} className="mesh-zone-fill" />
-                      <text x={x} y={34} textAnchor="middle" className="mesh-zone-title">
-                        {title}
-                      </text>
-                    </g>
-                  ))}
-                  {graph.accountsSplitY !== null && (
-                    <text x={graph.geometry.appX} y={graph.accountsSplitY} textAnchor="middle" className="mesh-rail-sub">
-                      Not connected
-                    </text>
-                  )}
-                </>
+              {isCompactStage && (
+                <rect
+                  x={graph.geometry.appX - graph.geometry.appHW - 3}
+                  y={6}
+                  width={graph.geometry.appHW * 2 + 6}
+                  height={stage.h - 12}
+                  rx={10}
+                  className="mesh-zone-fill"
+                />
+              )}
+              {(
+                [
+                  ["Accounts", graph.geometry.appX, graph.geometry.appHW, graph.geometry.appTop, graph.geometry.appHH],
+                  ["Devices", graph.geometry.devX, graph.geometry.devHW, graph.geometry.devTop, graph.geometry.devHH],
+                ] as const
+              ).map(([title, x, hw, top, hh]) => (
+                <g key={title}>
+                  {!isCompactStage && <rect x={x - hw - 10} y={14} width={hw * 2 + 20} height={stage.h - 28} rx={12} className="mesh-zone-fill" />}
+                  <text x={x} y={isCompactStage ? top - hh - 9 : 34} textAnchor="middle" className="mesh-zone-title">
+                    {title}
+                  </text>
+                </g>
+              ))}
+              {graph.accountsSplitY !== null && (
+                <text x={graph.geometry.appX} y={graph.accountsSplitY} textAnchor="middle" className="mesh-rail-sub">
+                  Not connected
+                </text>
               )}
             </g>
 
@@ -1230,12 +1222,12 @@ export function OrganigramView({
                   const a = graph.byId.get(lk.from)
                   const b = graph.byId.get(lk.to)
                   if (!a || !b) return null
-                  if (isCompactStage && (a.external || b.external)) return null
+                  // One column holds both ends on a phone, so this line would run behind the names; choosing either end shows it.
+                  if (isCompactStage && a.external && b.external && a.zone !== "enclosure" && b.zone !== "enclosure" && focusId !== a.id && focusId !== b.id) return null
                   const state = edgeVisible(lk)
                   const mId = markerId("org-vg", lk.flowKind)
                   const grammar = EDGE_GRAMMAR[lk.flowKind]
                   const expandFinite =
-                    !isCompactStage &&
                     lk.scopeMode === "bundled-finite" &&
                     Boolean(lk.bundledTargets?.length) &&
                     Boolean(focusId) &&
@@ -1342,8 +1334,7 @@ export function OrganigramView({
                 })
               })()}
               {/* Separate per-thread observed client traffic overlay on client focus (strictly separate from declared/authorized links) */}
-              {!isCompactStage &&
-                focusId &&
+              {focusId &&
                 graph.observedTraffic
                   .filter((lk) => lk.from === focusId || lk.to === focusId)
                   .map((lk) => {
@@ -1386,13 +1377,13 @@ export function OrganigramView({
             {/* Nodes */}
             <g>
               {graph.nodes.map((n) => {
-                if (isCompactStage && n.external) return null
                 const dim = Boolean(connectedSet && !connectedSet.has(n.id))
                 const selected = selectedId === n.id
                 const w = n.w ?? 168
                 const h = n.h ?? 42
                 const roomy = n.r >= 28
-                const showSub = Boolean(n.sub) && h >= 32
+                const sub = n.volume && n.volume.total > 0 ? `${fmtCount(n.volume.total)} sent` : n.sub
+                const showSub = Boolean(sub) && h >= 32
                 const bucket = showObligations ? bucketFor(n.cid) : undefined
                 return (
                   <g
@@ -1403,6 +1394,7 @@ export function OrganigramView({
                     data-status={n.status}
                     data-dim={dim}
                     data-selected={selected}
+                    data-volume={n.volume?.total ? "" : undefined}
                     data-draggable={n.organKey ? "true" : undefined}
                     data-live={morph && (morph.meta.kind === "ring" || n.id === heldId) ? "true" : undefined}
                     style={{ transform: `translate(${n.x.toFixed(1)}px, ${n.y.toFixed(1)}px)` }}
@@ -1553,7 +1545,12 @@ export function OrganigramView({
                           className="mesh-node-body"
                           style={n.configError ? { stroke: "var(--mesh-alert)", strokeWidth: 2 } : undefined}
                         />
-                        {n.brand && (
+                        {n.volume && n.volume.total > 0 && (
+                          <path className="mesh-spark" d={volumePath(n.volume.days, busiestDay, w, h)}>
+                            <title>{`${fmtCount(n.volume.total)} messages in all. Bars: each of the last 30 days, one scale for every device and account.`}</title>
+                          </path>
+                        )}
+                        {n.brand && !isCompactStage && (
                           <BrandMarkSvg
                             name={n.brand}
                             x={-w / 2 + 8}
@@ -1562,7 +1559,7 @@ export function OrganigramView({
                             color="var(--mesh-ink)"
                           />
                         )}
-                        {n.secondaryBrand && (
+                        {n.secondaryBrand && !isCompactStage && (
                           <BrandMarkSvg
                             name={n.secondaryBrand}
                             x={w / 2 - 22}
@@ -1573,15 +1570,15 @@ export function OrganigramView({
                           />
                         )}
                         <text
-                          x={n.brand && !n.secondaryBrand ? 9 : 0}
+                          x={n.brand && !n.secondaryBrand && !isCompactStage ? 9 : 0}
                           y={showSub ? -6 : 0}
                           textAnchor="middle"
                           dominantBaseline="central"
                           className="mesh-node-label"
                         >
-                          {fitLabel(n.label, w - (n.brand ? 40 : 12))}
+                          {fitLabel(n.label, w - (isCompactStage ? 6 : n.brand ? 40 : 12))}
                         </text>
-                        {showSub && n.sub && (
+                        {showSub && sub && (
                           <text
                             x={n.brand && !n.secondaryBrand ? 9 : 0}
                             y={9}
@@ -1589,7 +1586,7 @@ export function OrganigramView({
                             dominantBaseline="central"
                             className="mesh-node-sub"
                           >
-                            {fitLabel(n.sub, w - (n.brand ? 30 : 8))}
+                            {fitLabel(sub, w - (n.brand ? 30 : 8))}
                           </text>
                         )}
                         {bucket && bucket.openCount > 0 && (
@@ -1623,6 +1620,11 @@ export function OrganigramView({
               <span className="mesh-tooltip-id">{hoveredNode.vsm ?? (hoveredNode.cid ? `#${hoveredNode.cid}` : "")}</span>
             </div>
             <div className="mesh-tooltip-role">{hoveredNode.role}</div>
+            {hoveredNode.volume && (
+              <div className="mesh-tooltip-role">
+                {hoveredNode.volume.total.toLocaleString("en-US")} messages sent, {hoveredNode.volume.days.reduce((a, b) => a + b, 0).toLocaleString("en-US")} in the last 30 days
+              </div>
+            )}
             {(hoveredNode.scopeRead || hoveredNode.scopeSend) && (
               <div className="mesh-tooltip-scope">
                 {hoveredNode.scopeRead && <span>{hoveredNode.scopeRead}</span>}
@@ -1724,6 +1726,9 @@ export function OrganigramView({
       <footer className="mesh-footer">
         <div className="flex flex-wrap items-center justify-between gap-x-3.5 gap-y-1 border-b border-border/50 px-3.5 py-1.5">
           <VisualGrammarLegend items={isCompactStage ? COMPACT_LEGEND : undefined} />
+          {roomId == null && topos && (
+            <span className="text-meta text-muted-foreground" data-topos-tally>{threadTally(topos.threads)}</span>
+          )}
           {roomId == null && globalTruncationNotice && (
             <span
               data-truncation-badge

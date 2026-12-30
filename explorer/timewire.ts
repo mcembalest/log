@@ -3,7 +3,9 @@
 // past days are never re-scanned and warm/incremental requests answer in <5 ms.
 import { DatabaseSync } from "node:sqlite";
 import { readOrgans, TZ } from "../server/organs.ts";
+import { eventIndexFor, MIN_VALID_MS } from "./event-index.ts";
 import { SheafRoomNotFoundError, subsiteOf } from "./sheaf-scope.ts";
+import { catalogue, organList, sourceBook } from "./topos-entities.ts";
 
 export type TimewireRoom = {
 	id: number;
@@ -44,8 +46,9 @@ export type TimewireDaily = {
 };
 
 export type TimewireLink = {
+	/** A thread id, or the key of a device or account in /api/explorer/topos. */
 	from: number | string;
-	fromKind: "thread" | "mcp";
+	fromKind: "thread" | "source";
 	to: number;
 	day: number;
 	count: number;
@@ -80,11 +83,10 @@ type DayBucket = {
 	t: Record<string, number>;
 	u: Record<string, number>;
 	k: [number, number, number, number, number]; // [log.user, pi.user, pi.assistant, log.third, log.event]
-	l: Record<string, number>; // "t:<from>-><to>" | "c:<client>-><to>"
 };
 
 type RollupState = {
-	v: 1;
+	v: 2;
 	tz: string;
 	minId: number;
 	lastEntryId: number;
@@ -94,8 +96,7 @@ type RollupState = {
 };
 
 const STORE = "explorer.timewire";
-const VERSION = 1;
-const MIN_VALID_MS = 946_684_800_000; // 2000-01-01T00:00:00Z — ignores corrupt/epoch-0 timestamps
+const VERSION = 2;
 const KIND_INDEX: Record<string, number> = {
 	"log.user": 0,
 	"pi.user": 1,
@@ -103,9 +104,6 @@ const KIND_INDEX: Record<string, number> = {
 	"log.third": 3,
 	"log.event": 4,
 };
-const ART_BY_RE = /^(?:artifact|room)\s+(\d+)/;
-const MCP_BY_RE = /^MCP app\s+([^\s/]+)/i;
-const MAIL_HEADER_RE = /third person: from (?:(?:artifact|room) (\d+)|(log \(main chat\))|MCP app ([^\s/,\]]+))/g;
 
 type CachedRun = { day: string; threadId: number | null; kindIdx: 0 | 1 | 2 };
 type RunsCacheEntry = { count: number; maxAt: number; maxStarted: number; rows: CachedRun[] };
@@ -144,7 +142,7 @@ const enumerateDays = (first: string, last: string): string[] => {
 	return out;
 };
 
-const emptyBucket = (): DayBucket => ({ t: {}, u: {}, k: [0, 0, 0, 0, 0], l: {} });
+const emptyBucket = (): DayBucket => ({ t: {}, u: {}, k: [0, 0, 0, 0, 0] });
 
 const isValidState = (v: unknown, tz: string): v is RollupState => {
 	if (!v || typeof v !== "object") return false;
@@ -193,21 +191,14 @@ const savePersisted = (dbPath: string, state: RollupState, now: number): void =>
 	}
 };
 
-const addLink = (bucket: DayBucket, key: string): void => {
-	bucket.l[key] = (bucket.l[key] ?? 0) + 1;
-};
-
 type EntryRow = {
 	id: number;
 	conversation_id: number;
 	kind: string;
 	at: number | null;
-	from_id: number | null;
-	by_str: string | null;
-	mail_txt: string | null;
 };
 
-const mergeEntries = (state: RollupState, rows: EntryRow[], root: number, tz: string): void => {
+const mergeEntries = (state: RollupState, rows: EntryRow[], tz: string): void => {
 	for (const r of rows) {
 		if (typeof r.at !== "number" || !Number.isFinite(r.at) || r.at < MIN_VALID_MS) continue;
 		const kindIdx = KIND_INDEX[r.kind];
@@ -224,43 +215,6 @@ const mergeEntries = (state: RollupState, rows: EntryRow[], root: number, tz: st
 		const prevLast = state.lastDay[cid];
 		if (!prevLast || d > prevLast) state.lastDay[cid] = d;
 
-		if (kindIdx === 3) {
-			if (typeof r.from_id === "number" && Number.isInteger(r.from_id) && r.from_id > 0) {
-				if (r.from_id !== r.conversation_id) addLink(bucket, `t:${r.from_id}->${r.conversation_id}`);
-				continue;
-			}
-			const by = typeof r.by_str === "string" ? r.by_str : "";
-			if (!by) continue;
-			const mArt = ART_BY_RE.exec(by);
-			if (mArt) {
-				const from = Number(mArt[1]);
-				if (from > 0 && from !== r.conversation_id) addLink(bucket, `t:${from}->${r.conversation_id}`);
-				continue;
-			}
-			if (by.startsWith("log (main chat)")) {
-				if (root !== r.conversation_id) addLink(bucket, `t:${root}->${r.conversation_id}`);
-				continue;
-			}
-			const mMcp = MCP_BY_RE.exec(by);
-			if (mMcp) {
-				addLink(bucket, `c:${mMcp[1]}->${r.conversation_id}`);
-				continue;
-			}
-			if (by === "mail" && typeof r.mail_txt === "string") {
-				MAIL_HEADER_RE.lastIndex = 0;
-				let m: RegExpExecArray | null;
-				while ((m = MAIL_HEADER_RE.exec(r.mail_txt)) !== null) {
-					if (m[1]) {
-						const from = Number(m[1]);
-						if (from > 0 && from !== r.conversation_id) addLink(bucket, `t:${from}->${r.conversation_id}`);
-					} else if (m[2]) {
-						if (root !== r.conversation_id) addLink(bucket, `t:${root}->${r.conversation_id}`);
-					} else if (m[3]) {
-						addLink(bucket, `c:${m[3]}->${r.conversation_id}`);
-					}
-				}
-			}
-		}
 	}
 };
 
@@ -273,14 +227,7 @@ const fetchEntryRange = (db: DatabaseSync, afterId: number, upToId: number): Ent
 					json_extract(record, '$.data.at'),
 					json_extract(record, '$.at'),
 					json_extract(record, '$.model[0].timestamp')
-				) AS at,
-				json_extract(record, '$.data.from') AS from_id,
-				json_extract(record, '$.data.by') AS by_str,
-				CASE
-					WHEN json_extract(record, '$.kind') = 'log.third' AND json_extract(record, '$.data.by') = 'mail'
-					THEN json_extract(record, '$.data.text')
-					ELSE NULL
-				END AS mail_txt
+				) AS at
 			FROM entries
 			WHERE id > ? AND id <= ?
 				AND json_extract(record, '$.kind') IN ('log.user','pi.user','pi.assistant','log.third','log.event')`,
@@ -380,7 +327,30 @@ export const clearTimewireCache = (): void => {
 	runsCache.clear();
 };
 
-export const timewire = ({
+/** Messages by sender, receiver and day, from the same index Timeweave reads. */
+const linksByDay = async (dbPath: string, home: string | undefined, root: number, tz: string, indexFile?: string): Promise<Map<string, { from: number | string; to: number; date: string; count: number }>> => {
+	const index = eventIndexFor(dbPath, root, indexFile);
+	await index.follow();
+	const { keyOf } = sourceBook(home);
+	const dates = new Map<number, string>();
+	const out = new Map<string, { from: number | string; to: number; date: string; count: number }>();
+	// Every time zone in use is offset by whole quarter hours, so one quarter hour is one local date.
+	for (const r of index.db.prepare("SELECT from_ref AS ref, to_thread AS too, at / 900000 AS quarter, count(*) AS n FROM links GROUP BY ref, too, quarter").all()) {
+		const quarter = Number(r.quarter);
+		let date = dates.get(quarter);
+		if (!date) dates.set(quarter, (date = dayKeyOf(quarter * 900_000, tz)));
+		const ref = String(r.ref);
+		const from = /^\d/.test(ref) ? Number(ref) : keyOf(ref);
+		const to = Number(r.too);
+		const key = `${date} ${from} ${to}`;
+		const hit = out.get(key);
+		if (hit) hit.count += Number(r.n);
+		else out.set(key, { from, to, date, count: Number(r.n) });
+	}
+	return out;
+};
+
+export const timewire = async ({
 	dbPath,
 	home,
 	rooms: rawRooms = [],
@@ -391,6 +361,7 @@ export const timewire = ({
 	organs: organsArg,
 	now = Date.now(),
 	persist = true,
+	indexFile,
 }: {
 	dbPath: string;
 	home?: string;
@@ -402,19 +373,22 @@ export const timewire = ({
 	organs?: Record<string, number>;
 	now?: number;
 	persist?: boolean;
-}): TimewireData => {
+	indexFile?: string;
+}): Promise<TimewireData> => {
 	const organs = organsArg ?? (home ? readOrgans(home) : {});
 	const organRoleById = new Map<number, string>();
 	for (const [role, id] of Object.entries(organs)) {
-		if (Number.isInteger(id) && id > 0) organRoleById.set(id, role);
+		if (role !== "room" && Number.isInteger(id) && id > 0) organRoleById.set(id, role);
 	}
 
-	const { rooms: allRooms, roomMap } = buildRoomTree(rawRooms, root, organs.room);
+	const names = catalogue({ rooms: rawRooms, items: rawItems, organs: organList(organs), root });
+	const titled = (i: ItemLike): ItemLike => ({ ...i, title: names.get(i.id)?.title });
+	const { rooms: allRooms, roomMap } = buildRoomTree([{ id: root, title: "Main" }, ...rawRooms.filter((r) => r.id !== root).map(titled)], root, organs.room);
 	const itemMap = new Map<number, { id: number; title: string; home: number }>();
 	for (const it of rawItems) {
 		if (roomMap.has(it.id)) continue;
 		const h = it.home != null && roomMap.has(it.home) ? it.home : root;
-		itemMap.set(it.id, { id: it.id, title: it.title ?? `#${it.id}`, home: h });
+		itemMap.set(it.id, { id: it.id, title: titled(it).title ?? `#${it.id}`, home: h });
 	}
 
 	let subsite: Set<number> | null = null;
@@ -447,7 +421,7 @@ export const timewire = ({
 		} else if (cached && cached.minId === minId && cached.lastEntryId <= maxId) {
 			if (cached.lastEntryId < maxId) {
 				const delta = fetchEntryRange(db, cached.lastEntryId, maxId);
-				mergeEntries(cached, delta, root, tz);
+				mergeEntries(cached, delta, tz);
 				cached.lastEntryId = maxId;
 				if (persist) savePersisted(dbPath, cached, now);
 			}
@@ -456,7 +430,7 @@ export const timewire = ({
 		} else {
 			state = { v: VERSION, tz, minId, lastEntryId: maxId, days: {}, firstDay: {}, lastDay: {} };
 			const rows = fetchEntryRange(db, 0, maxId);
-			mergeEntries(state, rows, root, tz);
+			mergeEntries(state, rows, tz);
 			memCache.set(cacheKey, state);
 			if (persist) savePersisted(dbPath, state, now);
 		}
@@ -549,7 +523,7 @@ export const timewire = ({
 			home: homeId,
 			topRoomId: topRoomId === root && cid !== root ? null : topRoomId,
 			isRoom,
-			isOrgan: organRole !== undefined || (homeId !== null && organs.room !== undefined && homeId === organs.room),
+			isOrgan: organRole !== undefined,
 			...(organRole ? { organRole } : {}),
 			...(deleted ? { deleted: true } : {}),
 			firstDay: first,
@@ -613,27 +587,6 @@ export const timewire = ({
 				daily.total[i] = tot;
 				daily.user[i] = usr;
 			}
-
-			for (const [lk, count] of Object.entries(bucket.l)) {
-				if (count <= 0) continue;
-				const arrow = lk.indexOf("->");
-				if (arrow < 3) continue;
-				const prefix = lk.slice(0, 2);
-				const rawFrom = lk.slice(2, arrow);
-				const to = Number(lk.slice(arrow + 2));
-				if (!Number.isInteger(to)) continue;
-				if (subsite && !subsite.has(to)) continue;
-				if (prefix === "t:") {
-					const from = Number(rawFrom);
-					if (!Number.isInteger(from) || from === to) continue;
-					if (subsite && !subsite.has(from)) continue;
-					links.push({ from, fromKind: "thread", to, day: i, count });
-					crosstalkByDay[i] += count;
-				} else if (prefix === "c:") {
-					links.push({ from: rawFrom, fromKind: "mcp", to, day: i, count });
-					crosstalkByDay[i] += count;
-				}
-			}
 		}
 
 		const rSlot = runsByDay.get(d);
@@ -644,6 +597,13 @@ export const timewire = ({
 		}
 	}
 
+	for (const { from, to, date, count } of (await linksByDay(dbPath, home, root, tz, indexFile)).values()) {
+		const day = dayIndex.get(date);
+		if (day === undefined || (subsite && (!subsite.has(to) || (typeof from === "number" && !subsite.has(from))))) continue;
+		links.push({ from, fromKind: typeof from === "number" ? "thread" : "source", to, day, count });
+		// Your own messages are counted as yours, not as cross-talk.
+		if (typeof from === "number" || from.startsWith("app:")) crosstalkByDay[day] += count;
+	}
 	links.sort((a, b) => a.day - b.day || b.count - a.count);
 
 	// Derive live peak moments (zero hardcoded dates).
@@ -678,13 +638,13 @@ export const timewire = ({
 			id: "first_wire",
 			day: firstWireDay,
 			date: days[firstWireDay],
-			label: "First wire joins",
+			label: "First thread joins",
 			value: firstWireCount,
 		});
 	}
-	pushPeak("peak_shield", "Thickest shield", daily.runsAgent);
-	pushPeak("peak_crosstalk", "Most cross-talk", crosstalkByDay);
-	pushPeak("peak_user", "Most messages", daily.user);
+	pushPeak("peak_shield", "Most AI workers", daily.runsAgent);
+	pushPeak("peak_crosstalk", "Most thread messages", crosstalkByDay);
+	pushPeak("peak_user", "Most messages from you", daily.user);
 	pushPeak("peak_active", "Most active threads", daily.activeThreads);
 	moments.sort((a, b) => a.day - b.day);
 

@@ -321,6 +321,38 @@ export function OrganInspector({
         </div>
       )}
 
+      {node.volume && (
+        <div className="flex items-end justify-between gap-3 border-b border-border/70 px-3 py-2 text-xs" data-inspector-volume>
+          <span>
+            {fmtCount(node.volume.total)} messages sent
+            <span className="block text-meta text-muted-foreground">{fmtCount(node.volume.days.reduce((a, b) => a + b, 0))} in the last 30 days</span>
+          </span>
+          <svg viewBox="0 0 120 24" className="h-6 w-30 shrink-0" aria-hidden="true">
+            {node.volume.days.map((n, i) => {
+              const h = n && Math.max(1, 23 * Math.sqrt(n / Math.max(...node.volume!.days)))
+              return n ? <rect key={i} x={i * 4} y={24 - h} width={3.2} height={h} fill="var(--mesh-accent)" /> : null
+            })}
+          </svg>
+        </div>
+      )}
+      {node.gathered && (
+        <ul className="border-b border-border/70 px-1.5 py-1.5 text-xs" data-inspector-gathered>
+          {node.gathered.map((t) => (
+            <li key={t.id}>
+              <button
+                type="button"
+                disabled={t.deleted}
+                onClick={() => openThreadId(t.id)}
+                className="flex w-full items-center justify-between gap-3 rounded px-1.5 py-1 text-left enabled:cursor-pointer enabled:hover:bg-muted disabled:text-muted-foreground"
+              >
+                <span className="truncate">{t.title}{t.deleted ? " (deleted)" : ""}</span>
+                <span className="shrink-0 font-mono text-meta text-muted-foreground">{fmtCount(t.total)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* Boundary state and McCallum real counts */}
       <div className="mesh-ins-scopes">
         {node.status === "historical" && <span className="mesh-pill">historical (no grant)</span>}

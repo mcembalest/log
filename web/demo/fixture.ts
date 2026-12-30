@@ -1,5 +1,7 @@
 // Deterministic, zero-private-data fixture for the static demo build and local UI preview loop.
 // Every timestamp is pinned relative to NOW so snapshots, layouts, and tests stay reproducible.
+import type { ToposEntities } from "@/components/explorer/topos-types"
+import type { WeaveCells, WeaveData, WeaveMinutes } from "@/components/explorer/weave-types"
 import { BUILTIN_SCHEMES, DEFAULT_VISUAL_IDENTITY, renderVisualCss } from "@/lib/visual-tokens"
 
 export const NOW = 1_760_000_000_000 // 2025-10-09T08:53:20.000Z
@@ -497,5 +499,79 @@ export const buildWindow = (sinceParam?: number, untilParam?: number, bucketCoun
       lod: s.lod,
     },
     histogram: s.histogram,
+  }
+}
+
+/** A week of messages for each demo thread, ending with the ones buildSheaf shows. */
+const weaveMessages = () =>
+  buildSheaf().nodes.map((node, n) => {
+    const said = node.turns.map((t) => ({ at: t.at, out: t.side === "out" }))
+    const oldest = Math.min(...said.map((m) => m.at))
+    const past = Array.from({ length: 7 * 24 }, (_, h) => h).flatMap((h) => {
+      const burst = (h * 7 + n * 5) % 11 < 3 && h % 24 > 5 ? 1 + ((h * 3 + n) % 4) : 0
+      return Array.from({ length: burst }, (_, i) => ({
+        at: NOW - 7 * DAY + h * HOUR + ((i * 13 + h * 7 + n * 3) % 60) * 60_000,
+        out: i % 2 === 1,
+      }))
+    })
+    return { node, messages: [...past.filter((m) => m.at < oldest), ...said].sort((a, b) => a.at - b.at) }
+  })
+
+const weaveCells = (messages: { at: number; out: boolean }[], slotMs: number): WeaveCells => {
+  const cells: WeaveCells = []
+  for (const m of messages) {
+    const slot = Math.floor(m.at / slotMs)
+    if (cells[cells.length - 3] !== slot) cells.push(slot, 0, 0)
+    cells[cells.length - (m.out ? 1 : 2)]++
+  }
+  return cells
+}
+
+export const buildWeave = (): WeaveData => {
+  const s = buildSheaf()
+  const all = weaveMessages()
+  return {
+    now: NOW,
+    root: 1,
+    bounds: { minAt: Math.min(...all.flatMap((t) => t.messages.map((m) => m.at))), maxAt: NOW },
+    threads: all.map(({ node, messages }) => ({
+      id: node.id,
+      title: node.title,
+      home: node.home,
+      room: node.room,
+      state: "idle" as const,
+      openTodos: node.openTodos,
+      gates: node.gates,
+      hours: weaveCells(messages, HOUR),
+    })),
+    links: s.edges.map((e) => ({
+      id: e.id, at: e.at, from: e.from, to: e.to, kind: e.kind, truth: e.truth as "read" | "incorporated", preview: e.preview,
+    })),
+    workers: s.workers.map(({ id, thread, name, cel, status, started, ended }) => ({ id, thread, name, cel, status, started, ended })),
+  }
+}
+
+export const buildWeaveMinutes = (since: number, until: number): WeaveMinutes => ({
+  since,
+  until,
+  threads: Object.fromEntries(
+    weaveMessages().map(({ node, messages }) => [
+      String(node.id),
+      weaveCells(messages.filter((m) => m.at >= since && m.at < until), 60_000),
+    ]),
+  ),
+})
+
+/** The one list Organigram, Timeweave and Timewire share. The demo has no devices or accounts of its own. */
+export const buildTopos = (): ToposEntities => {
+  const { threads, root, now } = buildWeave()
+  return {
+    at: now,
+    root,
+    sources: [],
+    organs: [],
+    threads: threads.map(({ id, title, home, room, hours }) => ({
+      id, title, home, room, total: hours.reduce((n, v, i) => (i % 3 ? n + v : n), 0),
+    })),
   }
 }

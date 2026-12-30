@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { closeEventIndexes } from "./event-index.ts";
 import { handleExplorer } from "./http.ts";
 import { SheafRoomNotFoundError } from "./sheaf-scope.ts";
 import { clearTimewireCache, timewire } from "./timewire.ts";
@@ -37,7 +38,7 @@ const addRun = (db: DatabaseSync, id: string, thread: string | null, started: nu
 
 const utc = (ymd: string, hour = 15) => Date.parse(`${ymd}T${String(hour).padStart(2, "0")}:00:00Z`);
 
-test("timewire rolls up dense days, room tree, all link sources, runs, and derived moments", () => {
+test("timewire rolls up dense days, room tree, all link sources, runs, and derived moments", async () => {
 	clearTimewireCache();
 	const { dir, dbPath, db } = makeDb();
 	try {
@@ -97,7 +98,7 @@ test("timewire rolls up dense days, room tree, all link sources, runs, and deriv
 			{ id: 200, title: "Core", home: 100 },
 			{ id: 301, title: "Paper", home: 310 },
 		];
-		const res = timewire({
+		const res = await timewire({
 			dbPath,
 			rooms,
 			items,
@@ -139,10 +140,14 @@ test("timewire rolls up dense days, room tree, all link sources, runs, and deriv
 		assert.equal(ghost?.deleted, true);
 		assert.equal(ghost?.topRoomId, null);
 
-		// Links: 2 on day 2 (200->300, 1->301; self-link 200->200 dropped), 4 on day 3 (1->200, loggpt->200, 200->301, 1->301)
-		assert.equal(res.links.length, 6);
+		// Between threads: 2 on day 2 (200->300, 1->301; self-link 200->200 dropped), 3 on day 3 (1->200, 200->301, 1->301).
+		// From outside: the user's own messages on 3 days, and loggpt->200.
+		assert.equal(res.links.filter((l) => l.fromKind === "thread").length, 5);
+		assert.deepEqual(
+			res.links.filter((l) => l.fromKind === "source").map((l) => [l.from, l.to, l.day, l.count]).sort(),
+			[["app:loggpt", 200, 3, 1], ["device:unnamed", 1, 0, 1], ["device:unnamed", 1, 3, 2], ["device:unnamed", 200, 2, 1]],
+		);
 		assert.ok(res.links.some((l) => l.from === 200 && l.to === 300 && l.day === 2 && l.fromKind === "thread"));
-		assert.ok(res.links.some((l) => l.from === "loggpt" && l.to === 200 && l.day === 3 && l.fromKind === "mcp"));
 		assert.ok(res.links.some((l) => l.from === 200 && l.to === 301 && l.day === 3 && l.fromKind === "thread"));
 		assert.ok(!res.links.some((l) => l.from === 200 && l.to === 200));
 
@@ -155,18 +160,19 @@ test("timewire rolls up dense days, room tree, all link sources, runs, and deriv
 		assert.equal(mById.peak_crosstalk.value, 4);
 		assert.equal(mById.peak_user.date, "2026-11-04");
 	} finally {
+		closeEventIndexes();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
 
-test("timewire persists rollup in log_state and incrementally merges new entries across restarts", () => {
+test("timewire persists rollup in log_state and incrementally merges new entries across restarts", async () => {
 	clearTimewireCache();
 	const { dir, dbPath, db } = makeDb();
 	try {
 		addEntry(db, 1, 1, { kind: "log.user", data: { at: utc("2026-12-01"), text: "day1" } });
 		addEntry(db, 2, 10, { kind: "log.user", data: { at: utc("2026-12-01") + 1000, text: "day1b" } });
 
-		const first = timewire({
+		const first = await timewire({
 			dbPath,
 			rooms: [{ id: 10, title: "R1", home: 1 }],
 			tz: "UTC",
@@ -177,7 +183,7 @@ test("timewire persists rollup in log_state and incrementally merges new entries
 
 		// Verify persisted in log_state
 		const persisted = db
-			.prepare("SELECT value FROM log_state WHERE store = 'explorer.timewire' AND key = 'v1:UTC'")
+			.prepare("SELECT value FROM log_state WHERE store = 'explorer.timewire' AND key = 'v2:UTC'")
 			.get() as { value?: string } | undefined;
 		assert.ok(persisted?.value);
 		assert.equal(JSON.parse(persisted.value).lastEntryId, 2);
@@ -187,7 +193,7 @@ test("timewire persists rollup in log_state and incrementally merges new entries
 		addEntry(db, 3, 10, { kind: "log.user", data: { at: utc("2026-12-02"), text: "day2" } });
 		addEntry(db, 4, 10, { kind: "log.third", data: { at: utc("2026-12-02") + 500, from: 1 } });
 
-		const second = timewire({
+		const second = await timewire({
 			dbPath,
 			rooms: [{ id: 10, title: "R1", home: 1 }],
 			tz: "UTC",
@@ -197,11 +203,10 @@ test("timewire persists rollup in log_state and incrementally merges new entries
 		assert.deepEqual(second.days, ["2026-12-01", "2026-12-02"]);
 		assert.deepEqual(second.daily.user, [2, 1]);
 		assert.deepEqual(second.daily.total, [2, 2]);
-		assert.equal(second.links.length, 1);
-		assert.equal(second.links[0].from, 1);
-		assert.equal(second.links[0].to, 10);
+		assert.deepEqual(second.links.filter((l) => l.fromKind === "thread"), [{ from: 1, fromKind: "thread", to: 10, day: 1, count: 1 }]);
 	} finally {
 		db.close();
+		closeEventIndexes();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
@@ -224,7 +229,7 @@ test("timewire supports ?room=<id> subsite scoping and HTTP handler routes + err
 		];
 		const items = [{ id: 51, title: "Doc A1", home: 50 }];
 
-		const scoped = timewire({ dbPath, rooms, items, root: 1, room: 50, tz: "UTC", now: utc("2026-12-10", 20) });
+		const scoped = await timewire({ dbPath, rooms, items, root: 1, room: 50, tz: "UTC", now: utc("2026-12-10", 20) });
 		assert.deepEqual(scoped.scope, { roomId: 50, title: "Room A" });
 		assert.deepEqual(
 			scoped.threads.map((t) => t.id).sort((a, b) => a - b),
@@ -232,10 +237,10 @@ test("timewire supports ?room=<id> subsite scoping and HTTP handler routes + err
 		);
 		assert.deepEqual(scoped.daily.runsAgent, [1]);
 		assert.deepEqual(scoped.daily.user, [1]);
-		assert.equal(scoped.links.length, 1);
+		assert.deepEqual(scoped.links.map((l) => [l.from, l.to]).sort(), [["device:unnamed", 50], [50, 51]].sort());
 
-		assert.throws(
-			() => timewire({ dbPath, rooms, items, root: 1, room: 9999, tz: "UTC" }),
+		await assert.rejects(
+			timewire({ dbPath, rooms, items, root: 1, room: 9999, tz: "UTC" }),
 			SheafRoomNotFoundError,
 		);
 
@@ -299,6 +304,7 @@ test("timewire supports ?room=<id> subsite scoping and HTTP handler routes + err
 		assert.equal(missingRoom.status, 404);
 		assert.equal(JSON.parse(missingRoom.bodyText).error, "unknown_room");
 	} finally {
+		closeEventIndexes();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
