@@ -597,6 +597,32 @@ h2:target a {
 .lead.prose {
 	color: var(--muted);
 }
+#introduction .lead {
+	font-size: calc(20px * var(--scale));
+	color: var(--ink);
+}
+.file-versions {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: 2%;
+	margin: calc(20px * var(--scale)) 0;
+}
+.file-versions svg {
+	width: 100%;
+	font-family: var(--font-code);
+}
+.file-versions text {
+	font-size: 16px;
+}
+@media (max-width: 600px) {
+	.file-versions text {
+		font-size: 25px;
+		transform: translate(-6px, 5px);
+	}
+	.file-versions text + path {
+		transform: translateX(12px);
+	}
+}
 .hero-figure {
 	margin: calc(24px * var(--scale)) 0 calc(32px * var(--scale));
 	padding: 0;

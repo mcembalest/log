@@ -28,4 +28,4 @@ Workers are different from threads, and both are driven by a model + harness + p
 
 - [Documentation](https://mcembalest.github.io/log/)
 - [System design](https://mcembalest.github.io/log/#system-map)
-- [MCP](https://mcembalest.github.io/log/#mcp-reference)
+- [MCP](https://mcembalest.github.io/log/#mcp)

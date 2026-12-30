@@ -62,9 +62,9 @@ describe("docs data modules", () => {
 		}
 		for (const [root, children] of Object.entries({
 			mcp: ["mcp-setup", "mcp-grants", "mcp-job_events_poll", "mcp-job_receipt", "mcp-events", "mcp-gateway", "mcp-tsnet"],
-			"api-reference": ["http-reference", "codemode-reference", "module-reference", "mod-server"],
+			"api-reference": ["system-map", "cap-topos-mesh", "cap-usage", "http-reference", "codemode-reference", "module-reference", "mod-server"],
 			"config-reference": ["config-ir", "cfg-threads", "system.plugins"],
-			introduction: ["quickstart", "system-map", "cap-topos-mesh", "cap-usage"],
+			introduction: ["quickstart", "workspace", "install", "open"],
 			"running-your-own": ["account-routing", "set-up-private-access"],
 			architecture: ["fig-todos", "usage", "fig-usage", "history", "standing-rules", "codemode"],
 			"files-folders": ["library", "file-sharing", "files-artifacts"],
@@ -78,6 +78,19 @@ describe("docs data modules", () => {
 		for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.has(id), id);
 		assert.ok(html.includes('href="#mcp-job_events_poll"><code>job_events_poll</code>'));
 		assert.ok(!html.includes("ui-modernization-plan.md"));
+	});
+
+	test("the introduction shows work over time and quickstart, with architecture in Reference", () => {
+		const html = read("docs/index.html");
+		const page = (id: string) => html.split(`<section id="${id}"`)[1].split("<footer>")[0];
+		const home = page("introduction");
+		assert.match(home, /long-term goals[\s\S]*class="file-versions" data-roles="diagram" href="#files-artifacts"[\s\S]*id="quickstart"/);
+		assert.deepEqual([...home.matchAll(/data-version="(\d+)"/g)].map(m => m[1]), ["1", "2", "3", "4"]);
+		assert.doesNotMatch(home, /hero-figure|system-map|System map/);
+		assert.ok(page("api-reference").includes('<figure class="hero-figure"><img'));
+		assert.ok(page("files-folders").includes('data-diagram="thread-overview"'));
+		assert.ok(read("README.md").includes("[MCP](https://mcembalest.github.io/log/#mcp)"));
+		assert.ok(page("mcp").includes('id="mcp-reference"'));
 	});
 
 	test("guide inputs fail closed on arbitrary links, private text or stale heading references", () => {
