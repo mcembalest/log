@@ -38,10 +38,45 @@ import { Artifact, ArtifactIndex, thirdInput, type ArtifactDoc, type ArtifactEnt
 import { inRepo, outsideWriter, RECHECK } from "./writers.ts";
 import { droppedNotes, notesGuard, restoreNotes } from "./notes.ts";
 import { fileInfo, findArtifactByPath, ingestSoon, OUTSIDE, setIngestSoon } from "./filebacked.ts";
+import { fileHttp } from "./file-http.ts";
 import { createIn, touch, updateIn } from "./tool.ts";
 import { onMailChange, pendingMail } from "../harness/mail.ts";
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export interface FileAtPath {
+	id: number;
+	thread_id: number;
+	title: string;
+	type: string;
+	version: number;
+	path?: string;
+	home?: number | null;
+}
+
+export interface FileVersion {
+	n: number;
+	at: number;
+	message: string;
+	by?: number | string;
+	writer?: ArtifactWriter;
+	who: string;
+}
+
+export interface FileRead {
+	id: number | string;
+	title: string;
+	type: string;
+	language?: string;
+	path?: string;
+	readOnly?: boolean;
+	version: number;
+	versions: FileVersion[];
+	n: number;
+	source: string;
+	message: string;
+	at: number;
+}
 
 interface Client {
 	res: ServerResponse;
@@ -460,7 +495,7 @@ export const startArtifacts = async ({
 			}
 			return true;
 		}
-		if (!p.startsWith("/api/artifacts") && p !== "/api/rooms" && p !== "/api/clothes") return false;
+		if (!p.startsWith(fileHttp.base) && p !== "/api/rooms" && p !== "/api/clothes") return false;
 		if (p === "/api/artifacts" && req.method === "POST") {
 			// Create without a model call: {title, type, source}, or {path} to open a file (the view's "Open as artifact"),
 			// limited to what the file viewer may show (files.ts); the same path answers its artifact.
@@ -521,12 +556,12 @@ export const startArtifacts = async ({
 				return res.writeHead(/^conflict/.test(msg) ? 409 : 400, { "content-type": "text/plain" }).end(msg), true;
 			}
 		}
-		if (p === "/api/artifacts/by-path" && req.method === "GET") {
-			const raw = String(url.searchParams.get("path") ?? "").trim();
+		if (p === `${fileHttp.base}/${fileHttp.byPath}` && req.method === fileHttp.method) {
+			const raw = String(url.searchParams.get(fileHttp.path) ?? "").trim();
 			if (!raw) return res.writeHead(400, { "content-type": "application/json" }).end('{"error":"missing path"}'), true;
 			const item = findArtifactByPath(index, raw);
 			if (!item) return res.writeHead(404, { "content-type": "application/json" }).end('{"error":"no artifact for path"}'), true;
-			return json(req, res, { id: item.id, thread_id: item.id, title: item.title, type: item.type, version: item.version, path: item.path, home: item.home }), true;
+			return json(req, res, { id: item.id, thread_id: item.id, title: item.title, type: item.type, version: item.version, path: item.path, home: item.home } satisfies FileAtPath), true;
 		}
 		if (p === "/api/artifacts/events") {
 			// A stream of artifact events alone (tests, tools); views get them on /api/events.
@@ -561,7 +596,7 @@ export const startArtifacts = async ({
 			res.writeHead(204).end();
 			return true;
 		}
-		const m = p.match(/^\/api\/artifacts\/([^/]+)(?:\/([\w-]+(?:\/[\w-]+)?))?$/);
+		const m = p.slice(fileHttp.base.length).match(/^\/([^/]+)(?:\/([\w-]+(?:\/[\w-]+)?))?$/);
 		if (!m) return false;
 		const [, raw, what] = m;
 		const id = idOf(decodeURIComponent(raw))!;
@@ -601,14 +636,14 @@ export const startArtifacts = async ({
 				return res.writeHead(/^conflict/.test(msg) ? 409 : 400, { "content-type": "text/plain" }).end(msg), true;
 			}
 		}
-		if (!what && req.method === "GET") {
+		if (!what && req.method === fileHttp.method) {
 			// ?version=n (default the newest): that version's source with the artifact's meta.
 			const doc = await docOf(id);
 			if (!doc) return res.writeHead(404).end(), true;
-			const n = Number(url.searchParams.get("version")) || doc.version;
+			const n = Number(url.searchParams.get(fileHttp.version)) || doc.version;
 			const v = doc.versions.find((x) => x.n === n);
 			if (!v) return res.writeHead(404).end(), true;
-			return json(req, res, { ...meta(id, doc), n, source: v.source, message: v.message, at: v.at }), true;
+			return json(req, res, { ...meta(id, doc), n, source: v.source, message: v.message, at: v.at } satisfies FileRead), true;
 		}
 		if (what === "pdf" && (req.method === "GET" || req.method === "HEAD")) {
 			// The newest markdown version as a PDF, printed on demand (pdf.ts); ?short=1 stops at the `## Agent notes` line,
@@ -640,10 +675,10 @@ export const startArtifacts = async ({
 			const r = await new Promise((done) => execFile(script, [], { cwd: dirname(doc.path!), timeout: 60_000, maxBuffer: 1 << 24 }, (e, out, err) => done({ code: e ? (typeof e.code === "number" ? e.code : 1) : 0, text: `${out}${err}`.trimEnd() })));
 			return json(req, res, r), true;
 		}
-		if (what === "versions") {
+		if (what === fileHttp.versions) {
 			const doc = await docOf(id);
 			if (!doc) return res.writeHead(404).end(), true;
-			return json(req, res, meta(id, doc).versions), true;
+			return json(req, res, meta(id, doc).versions satisfies FileVersion[]), true;
 		}
 		if (what === "frame") {
 			// The frame's srcdoc for one version; markdown and code have none (204), the view renders those itself.

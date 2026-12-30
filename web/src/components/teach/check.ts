@@ -185,6 +185,7 @@ const NOT_DRAWN = {
 	"vocabulary.ts": "public labels and source paths used by the docs, settings and navigation",
 	"visual-tokens.ts": "root visual identity compiler for /api/visual/tokens.{css,json}, live blocks, artifacts and System → Design Kit: shared tokens, not a mover",
 	"model-catalog.ts": "shared thread model aliases and worker model list (MODELS, WORKER_MODELS) for the harness and docs: declaration table, inside the harness",
+	"file-http.ts": "File read routes and query parameters shared by the handler and API reference",
 	"config-http.ts": "Config read routes and query parameters shared by the handler and API reference",
 	"mesh-http.ts": "Mesh HTTP paths and stream labels shared by the handler and API reference",
 	"mesh-stream.ts": "live Mesh intranet snapshot and SSE stream (GET /api/mesh/snapshot, /api/mesh/stream) over log.sqlite and grant metadata: read-only seam",
