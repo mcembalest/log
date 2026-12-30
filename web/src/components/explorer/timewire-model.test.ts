@@ -8,6 +8,7 @@ import {
   buildBondsByDay,
   buildCableGeometry,
   buildGroupShades,
+  buildSourceTopology,
   buildSourceWires,
   cableLowerEnvelope,
   cableRadiusScale,
@@ -26,9 +27,12 @@ import {
   shieldJobsSummary,
   sharesOf,
   sourcePositions,
+  sourceTopologyPositions,
+  topologyFocus,
   type LabelBox,
   type TimewireData,
 } from "./timewire-model"
+import { pickFiber, pickSource } from "./timewire-canvas"
 
 const sampleData = (): TimewireData => ({
   root: 1,
@@ -251,6 +255,110 @@ describe("timewire and organigram", () => {
     }
     expect(sharesOf([3, 1, 0])).toEqual([75, 25, 0])
     expect(sharesOf([0, 0])).toEqual([0, 0])
+  })
+
+  it("routes devices through Log web and their accounts into Log, as Organigram does", () => {
+    const data = sampleData()
+    data.links = [
+      { from: "device:laptop", fromKind: "source", to: 1, day: 10, count: 3 },
+      { from: "device:laptop", fromKind: "source", to: 101, day: 10, count: 1 },
+      { from: "device:phone", fromKind: "source", to: 1, day: 10, count: 2 },
+      { from: "device:phone", fromKind: "source", to: 102, day: 11, count: 4 },
+      { from: "app:gpt", fromKind: "source", to: 101, day: 11, count: 5 },
+    ]
+    const src = (key: string, kind: "device" | "account", label: string, status: "active" | "host" | "unconnected", routes?: Array<{ to: string; kind: "web" | "account" }>) => ({
+      key, kind, label, status, total: 0, lastAt: null, hours: [], ...(routes ? { routes } : {}),
+    })
+    const t: ToposEntities = {
+      ...topos(data),
+      sources: [
+        src("device:laptop", "device", "Laptop", "active", [{ to: "web:log", kind: "web" }, { to: "app:gpt", kind: "account" }, { to: "app:gone", kind: "account" }]),
+        src("device:phone", "device", "Phone", "active"),
+        src("device:quiet", "device", "Quiet", "active", []),
+        src("app:spare", "account", "GPT Personal", "unconnected"),
+        src("app:gpt", "account", "GPT AP", "active"),
+        src("app:models", "account", "Google AP", "host"),
+      ],
+    }
+    const topo = buildSourceTopology(data, t)
+    // Accounts column: Log web on top, then accounts in use, then the idle ones; devices in their own column.
+    expect(topo.accounts.map((n) => n.label)).toEqual(["Log web", "GPT AP", "Google AP", "GPT Personal"])
+    expect(topo.devices.map((n) => n.label)).toEqual(["Laptop", "Phone", "Quiet"])
+    expect(topo.nodes.map((n) => n.key)).toEqual([...topo.accounts, ...topo.devices].map((n) => n.key))
+    expect(topo.accounts.map((n) => n.idle)).toEqual([false, false, false, true])
+
+    // Log web carries every web-routed device's messages, per day and per thread.
+    const web = topo.byKey.get("web:log")!
+    expect(web.kind).toBe("web")
+    expect(web.total).toBe(10)
+    expect(web.counts[10]).toBe(6)
+    expect(web.counts[11]).toBe(4)
+    expect([...web.threads].sort((a, b) => a - b)).toEqual([1, 101, 102])
+    expect(web.byDay.get(10)).toEqual([{ to: 1, count: 5 }, { to: 101, count: 1 }])
+    expect(topo.byKey.get("app:gpt")!.total).toBe(5)
+
+    // Devices link to Log web and accounts, never to threads; a link to an account nobody shows is dropped.
+    expect(topo.deviceLinks).toEqual([
+      { from: "device:laptop", to: "web:log", kind: "web" },
+      { from: "device:laptop", to: "app:gpt", kind: "account" },
+      { from: "device:phone", to: "web:log", kind: "web" },
+    ])
+    expect(topo.hostLinks).toEqual([{ from: "app:models", to: 1 }])
+
+    // Wide: accounts nearer the cable than devices, Log web at the top, a gap before the idle account. Narrow: one column.
+    const wide = sourceTopologyPositions(topo.nodes, false)
+    const at = (key: string, pos = wide) => pos[topo.nodes.findIndex((n) => n.key === key)]
+    expect(-at("app:gpt")[1]).toBeCloseTo(0.86)
+    expect(-at("device:phone")[1]).toBeCloseTo(1.46)
+    expect(at("web:log")[0]).toBeGreaterThan(at("app:gpt")[0])
+    const step = at("app:gpt")[0] - at("app:models")[0]
+    expect(at("app:models")[0] - at("app:spare")[0]).toBeGreaterThan(step * 1.5)
+    const narrow = sourceTopologyPositions(topo.nodes, true)
+    for (const p of narrow) expect(-p[1]).toBeCloseTo(0.86)
+    expect(at("device:quiet", narrow)[0]).toBeGreaterThan(at("web:log", narrow)[0])
+
+    // Focus lights the whole two-hop path.
+    const laptop = topologyFocus(topo, { node: "device:laptop" })!
+    expect([...laptop.nodes].sort()).toEqual(["app:gpt", "device:laptop", "web:log"])
+    expect([...laptop.links].sort()).toEqual(["device:laptop>app:gpt", "device:laptop>web:log"])
+    expect(laptop.flows.get("web:log")?.get(10)).toEqual([{ to: 1, count: 3 }, { to: 101, count: 1 }])
+    expect(laptop.flows.has("app:gpt")).toBe(false)
+    const gpt = topologyFocus(topo, { node: "app:gpt" })!
+    expect([...gpt.nodes].sort()).toEqual(["app:gpt", "device:laptop"])
+    expect([...gpt.threads!]).toEqual([101])
+    const viaWeb = topologyFocus(topo, { node: "web:log" })!
+    expect([...viaWeb.nodes].sort()).toEqual(["device:laptop", "device:phone", "web:log"])
+    const host = topologyFocus(topo, { node: "app:models" })!
+    expect([...host.links]).toEqual(["app:models>#1"])
+    const thread = topologyFocus(topo, { thread: 102 })!
+    expect([...thread.nodes].sort()).toEqual(["device:phone", "web:log"])
+    expect([...thread.links]).toEqual(["device:phone>web:log"])
+    expect(thread.flows.get("web:log")?.get(11)).toEqual([{ to: 102, count: 4 }])
+    expect(topologyFocus(topo, {})).toBeNull()
+
+    // Without any device there is no Log web.
+    expect(buildSourceTopology(data, { ...t, sources: t.sources.filter((s) => s.kind === "account") }).accounts[0].label).toBe("GPT AP")
+  })
+
+  it("lets a click land on the lit strand, not a dimmed one drawn in front of it, and on any source name", () => {
+    const geom = cable(sampleData())
+    const [a, b] = geom.fibers
+    const hits = [
+      { x: 10, y: 10, z: 99, fiber: a, radius: 8, alpha: 0.09 },
+      { x: 13, y: 10, z: 4, fiber: b, radius: 8, alpha: 1 },
+    ]
+    expect(pickFiber(hits, 10, 10)).toBe(b)
+    expect(pickFiber([hits[0]], 10, 10)).toBe(a)
+    expect(pickFiber(hits, 60, 60)).toBeNull()
+    const topo = buildSourceTopology(sampleData(), topos(sampleData()))
+    const [web, gpt] = [topo.byKey.get("web:log")!, topo.byKey.get("app:gpt")!]
+    const rects = [
+      { x: 100, y: 50, halfW: 40, halfH: 8, z: 98, wire: web },
+      { x: 104, y: 52, halfW: 6, halfH: 6, z: 3, wire: gpt },
+    ]
+    expect(pickSource(rects, 104, 52)?.key).toBe("web:log")
+    expect(pickSource(rects, 139, 50)?.key).toBe("web:log")
+    expect(pickSource(rects, 150, 50)).toBeNull()
   })
 
   it("gives a thread the shared list has not met yet a place in Other", () => {

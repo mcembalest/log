@@ -1,3 +1,4 @@
+import { PUBLICATION } from "./publication-data.ts";
 // The #system-map capabilities table: what Log can do, implemented or proposed, each row's sources and the tokens that
 // ground it in live code. The rows are data in capabilities-data.ts; this file is the checker and the renderer.
 // build-docs.ts renders it (renderSystemMapTable) and --check proves every source and grounding token still exists,
@@ -50,12 +51,15 @@ export function renderSystemMapTable(anchors?: ReadonlySet<string>): string {
 			cap.status === "implemented"
 				? `<span class="status-tag status-impl">implemented${cap.mode === "opt-in" ? " (opt-in)" : ""}</span>`
 				: `<span class="status-tag status-prop">proposed</span>`;
-		const links = cap.sources.map((src) => `<a href="${REPO}/blob/main/${esc(src)}"><code>${esc(src)}</code></a>`).join(" ");
+		const links = cap.sources.map((src) => {
+			const guide = PUBLICATION.guides.find(g => src === "docs/" + g.source + ".md");
+			return guide ? `<a href="#${esc(guide.id)}">${esc(guide.title)}</a>` : `<a href="${REPO}/blob/main/${esc(src)}"><code>${esc(src)}</code></a>`;
+		}).join(" ");
 		const titleCell =
 			cap.anchor && (!anchors || anchors.has(cap.anchor))
 				? `<a href="#${esc(cap.anchor)}"><strong>${esc(cap.name)}</strong></a>`
 				: `<strong>${esc(cap.name)}</strong>`;
-		return `<tr id="cap-${esc(cap.id)}"><td><div class="cap-head">${titleCell} ${badge}</div><div class="cap-sources">${links}</div></td><td><div class="cap-io"><span class="cap-k">In</span> ${esc(cap.inputs)}</div><div class="cap-io"><span class="cap-k">Out</span> ${esc(cap.outputs)}</div></td><td>${esc(cap.invariants)}</td></tr>`;
+		return `<tr id="cap-${esc(cap.id)}"><td><div class="cap-head">${titleCell} ${badge}</div><details class="cap-evidence"><summary>Sources (${cap.sources.length})</summary><div class="cap-sources">${links}</div></details></td><td><div class="cap-io"><span class="cap-k">In</span> ${esc(cap.inputs)}</div><div class="cap-io"><span class="cap-k">Out</span> ${esc(cap.outputs)}</div></td><td>${esc(cap.invariants)}</td></tr>`;
 	}).join("\n");
 	return `<div class="table-scroll"><table class="system-map" data-group="capability"><thead><tr><th>Capability &amp; source</th><th>Inputs / Outputs</th><th>Invariants</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }

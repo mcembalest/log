@@ -52,6 +52,8 @@ export interface VisualGeometry {
 	maxBoardW: number;
 	maxChatW: number;
 	railW: number;
+	/** Chat Composer inner padding (px); its gap, corner radius and busy-bar height derive from it (composerMetrics). */
+	composerPad: number;
 }
 
 export const VISUAL_GEOMETRY_BOUNDS = {
@@ -60,9 +62,10 @@ export const VISUAL_GEOMETRY_BOUNDS = {
 	maxBoardW: [640, 3200] as const,
 	maxChatW: [640, 3200] as const,
 	railW: [48, 200] as const,
+	composerPad: [2, 12] as const,
 } as const;
 
-export const VISUAL_GEOMETRY_KEYS = ["minLaneW", "laneGap", "maxBoardW", "maxChatW", "railW"] as const;
+export const VISUAL_GEOMETRY_KEYS = ["minLaneW", "laneGap", "maxBoardW", "maxChatW", "railW", "composerPad"] as const;
 export type VisualGeometryKey = (typeof VISUAL_GEOMETRY_KEYS)[number];
 
 export const DEFAULT_VISUAL_GEOMETRY: Readonly<VisualGeometry> = Object.freeze({
@@ -71,10 +74,32 @@ export const DEFAULT_VISUAL_GEOMETRY: Readonly<VisualGeometry> = Object.freeze({
 	maxBoardW: 1440,
 	maxChatW: 1600,
 	railW: 76,
+	composerPad: 5,
 });
 
 export const densityDefaultLaneGap = (density: VisualDensity): number =>
 	density === "compact" ? 8 : density === "spacious" ? 16 : 12;
+
+/** Auto Composer padding (`visual.geometry.composerPad` = -1) from density. */
+export const densityDefaultComposerPad = (density: VisualDensity): number =>
+	density === "compact" ? 3 : density === "spacious" ? 8 : 5;
+
+/**
+ * The chat Composer's chrome, compiled from padding, corner radius, density and type scale: inner padding, the gap
+ * between its rows, an outer radius concentric with its round Send button at radius >= 6 (square at radius 0), the
+ * matching inner radius for its controls, and the busy bar's height. Emitted as --visual-composer-* custom properties.
+ */
+export const composerMetrics = (id: { density: VisualDensity; radius: number; scale: number; composerPad: number }) => {
+	const s = Math.min(1.2, Math.max(0.85, id.scale));
+	const r2 = (n: number) => Math.round(n * 2) / 2;
+	const pad = r2(id.composerPad * s);
+	const gap = r2(Math.max(1, id.composerPad / 2) * s);
+	const control = id.density === "compact" ? 28 : id.density === "spacious" ? 36 : 32;
+	const radius = r2(Math.min(1, Math.max(0, id.radius) / 6) * (control / 2 + pad));
+	const innerRadius = r2(Math.max(0, radius - pad));
+	const barH = Math.round((id.density === "compact" ? 20 : id.density === "spacious" ? 26 : 22) * s);
+	return { pad, gap, radius, innerRadius, barH, control: Math.round(control * s) };
+};
 
 export interface VisualIdentity {
 	preset: VisualPresetId;
@@ -103,27 +128,35 @@ export type VisualPreset = VisualScheme;
 export const SAFE_SCHEME_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 export const MAX_VISUAL_SCHEMES = 64;
 
+const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
+const SYSTEM_FONTS = {
+	display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
+	body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+	mono: MONO,
+	ai: MONO,
+} as const satisfies VisualFonts;
+
 export const FONT_CHOICES = {
 	display: [
 		{ label: "Editorial Serif (Iowan / Georgia)", value: '"Iowan Old Style", "Palatino Linotype", Georgia, serif' },
 		{ label: "Classic Charter", value: 'Charter, "Bitstream Charter", Georgia, serif' },
-		{ label: "Swiss Sans (SF Pro / System)", value: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif' },
+		{ label: "Swiss Sans (SF Pro / System)", value: SYSTEM_FONTS.display },
 		{ label: "Geometric (Avenir / Inter)", value: '"Avenir Next", Inter, -apple-system, system-ui, sans-serif' },
 	],
 	body: [
-		{ label: "Swiss Sans (SF Pro / System)", value: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif' },
+		{ label: "Swiss Sans (SF Pro / System)", value: SYSTEM_FONTS.body },
 		{ label: "Editorial Serif (Charter / Georgia)", value: 'Charter, "Iowan Old Style", Georgia, serif' },
 		{ label: "Humanist Sans (Optima / Gill)", value: 'Optima, "Segoe UI", -apple-system, system-ui, sans-serif' },
 	],
 	mono: [
-		{ label: "SF Mono / Tabular", value: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace' },
+		{ label: "SF Mono / Tabular", value: MONO },
 		{ label: "Menlo / Consolas", value: 'Menlo, Monaco, Consolas, ui-monospace, monospace' },
 	],
 	ai: [
 		{ label: "Same as Body", value: 'var(--font-body)' },
-		{ label: "Distinct Mono Note", value: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace' },
+		{ label: "Distinct Mono Note", value: MONO },
 		{ label: "Italic Serif Note", value: 'Charter, Georgia, "Times New Roman", serif' },
-		{ label: "Clean UI Sans", value: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif' },
+		{ label: "Clean UI Sans", value: SYSTEM_FONTS.body },
 	],
 } as const;
 
@@ -166,9 +199,9 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 		},
 		fonts: {
 			display: '"Iowan Old Style", "Palatino Linotype", Georgia, serif',
-			body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-			mono: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-			ai: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
+			body: SYSTEM_FONTS.body,
+			mono: MONO,
+			ai: MONO,
 		},
 	},
 	studio: {
@@ -207,12 +240,7 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			viz: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#22a055", "#9085e9"],
 			providers: { ...DEFAULT_PROVIDER_COLORS.dark },
 		},
-		fonts: {
-			display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
-			body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-			mono: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-			ai: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-		},
+		fonts: { ...SYSTEM_FONTS, ai: SYSTEM_FONTS.body },
 	},
 	"high-contrast": {
 		id: "high-contrast",
@@ -250,13 +278,48 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			viz: ["#66a3ff", "#ff6b6b", "#34d399", "#fbbf24", "#c084fc", "#22d3ee", "#f472b6"],
 			providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
 		},
-		fonts: {
-			display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
-			body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-			mono: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-			ai: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-		},
+		fonts: { ...SYSTEM_FONTS },
 	},
+};
+
+// Opt in explicitly. Keeping the public scheme outside the built-ins preserves scheme ranks,
+// default selection and the meaning of an instance's own "docs" ID.
+export const LOG_PUBLIC_SCHEME: VisualScheme = {
+	// Warm paper and forest green
+	id: "docs",
+	label: "Log public",
+	layout: "compact",
+	density: "compact",
+	light: {
+		surface: "#F7F7F5",
+		surface2: "#FFFFFF",
+		fg: "#000000",
+		muted: "#3F403A",
+		border: "#BEBFB0",
+		accent: "#007854",
+		accentInk: "#007854",
+		alert: "#c81e1e",
+		alertInk: "#991b1b",
+		viz: ["#007854", "#103228", "#11A271", "#3F403A", "#7F8075", "#007854", "#103228"],
+		providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
+	},
+	dark: {
+		surface: "#0B251D",
+		surface2: "#103228",
+		fg: "#FFFFFF",
+		muted: "#BEBFB0",
+		border: "rgba(220,247,234,0.23)",
+		accent: "#25FAA1",
+		accentInk: "#25FAA1",
+		alert: "#ff6b6b",
+		alertInk: "#ffa3a3",
+		viz: ["#25FAA1", "#11A271", "#DCF7EA", "#9CBBAE", "#BEBFB0", "#25FAA1", "#11A271"],
+		providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
+	},
+	fonts: { ...SYSTEM_FONTS },
+	radius: 8,
+	hairline: 1,
+	scale: 0.85,
 };
 
 export const BUILTIN_SCHEMES: readonly VisualScheme[] = Object.freeze(Object.values(VISUAL_PRESETS));
@@ -340,12 +403,14 @@ const resolveGeometry = (
 	const baseMaxBoardW = schemeGeometry?.maxBoardW ?? DEFAULT_VISUAL_GEOMETRY.maxBoardW;
 	const baseMaxChatW = schemeGeometry?.maxChatW ?? DEFAULT_VISUAL_GEOMETRY.maxChatW;
 	const baseRailW = schemeGeometry?.railW ?? DEFAULT_VISUAL_GEOMETRY.railW;
+	const baseComposerPad = schemeGeometry?.composerPad ?? densityDefaultComposerPad(density);
 	return {
 		minLaneW: clampNum(raw["visual.geometry.minLaneW"], ...VISUAL_GEOMETRY_BOUNDS.minLaneW, baseMinLaneW),
 		laneGap: clampNum(raw["visual.geometry.laneGap"], ...VISUAL_GEOMETRY_BOUNDS.laneGap, baseLaneGap),
 		maxBoardW: clampNum(raw["visual.geometry.maxBoardW"], ...VISUAL_GEOMETRY_BOUNDS.maxBoardW, baseMaxBoardW),
 		maxChatW: clampNum(raw["visual.geometry.maxChatW"], ...VISUAL_GEOMETRY_BOUNDS.maxChatW, baseMaxChatW),
 		railW: clampNum(raw["visual.geometry.railW"], ...VISUAL_GEOMETRY_BOUNDS.railW, baseRailW),
+		composerPad: clampNum(raw["visual.geometry.composerPad"], ...VISUAL_GEOMETRY_BOUNDS.composerPad, baseComposerPad),
 	};
 };
 
@@ -619,9 +684,22 @@ const layoutGeometryVars = (g: VisualGeometry): string[] => [
 	`--visual-rail-w:${g.railW}px`,
 ];
 
+const composerVars = (id: { density: VisualDensity; radius: number; scale: number; composerPad: number }): string[] => {
+	const c = composerMetrics(id);
+	return [
+		`--visual-composer-pad:${c.pad}px`,
+		`--visual-composer-gap:${c.gap}px`,
+		`--visual-composer-radius:${c.radius}px`,
+		`--visual-composer-inner-radius:${c.innerRadius}px`,
+		`--visual-composer-bar-h:${c.barH}px`,
+		`--visual-composer-control:${c.control}px`,
+	];
+};
+
 const hostVisualMetricsVars = (id: VisualIdentity): string[] => {
 	const d = densityMetrics(id.density);
 	return [
+		...composerVars({ ...id, composerPad: id.geometry.composerPad }),
 		`--visual-radius:${id.radius}px`,
 		`--visual-hairline:${id.hairline}px`,
 		`--visual-scale:${id.scale}`,
@@ -693,6 +771,7 @@ const sharedVars = (id: Geometry): string => {
 		`--hairline:${id.hairline}px`,
 		...circuitGeometryVars(id),
 		...layoutGeometryVars(g),
+		...composerVars({ ...id, composerPad: g.composerPad }),
 		`--visual-scale:${id.scale}`,
 		`--visual-pad:${d.pad}`,
 		`--visual-gap:${d.gap}`,

@@ -53,9 +53,9 @@ export const MORE: Part[] = [
   {
     id: "usage/view",
     name: "Usage",
-    sub: "Today · Lifetime · Workers",
-    lines: ["It opens on today: one bar per hour, an hour opens its minutes, and the total opens the rows it adds up.", "Lifetime, a toggle away, is every week, day or hour since the first message, with the moments that explain the jumps."],
-    links: [{ file: "web/src/components/CostExplorer.tsx", sym: "CostModal", does: "the window" }, { file: "usage/costhistory.ts", sym: "dailyCost", does: "its numbers" }, { file: "usage/congestion.ts", sym: "readCongestion", does: "per-owner queues and blockers" }, { file: "usage/shadow-routing.ts", sym: "buildShadowRoutingSnapshot", does: "shadow-only routing plans and four-way funding clarity" }, { part: "usage/causes" }, { part: "usage/pills" }, { part: "usage/gate" }, { file: "usage/reactions.ts", sym: "react", does: "a thread past a Usage line gets the reaction as mail, measured again 7 days on" }],
+    sub: "Today · Health · Lifetime · Workers",
+    lines: ["Today separates plan equivalents and metered spend by payer. Select an hour to see its minutes. Health shows cache reads, writes and thread context.", "Lifetime, a toggle away, is every week, day or hour since the first message, with the moments that explain the jumps. Workers compares models, outcomes, time, tokens and cost per job."],
+    links: [{ file: "web/src/components/CostExplorer.tsx", sym: "CostModal", does: "the window" }, { file: "usage/overview.ts", sym: "createOverview", does: "Today and Health" }, { file: "usage/costhistory.ts", sym: "dailyCost", does: "its numbers" }, { file: "usage/congestion.ts", sym: "readCongestion", does: "per-owner queues and blockers" }, { file: "usage/shadow-routing.ts", sym: "buildShadowRoutingSnapshot", does: "shadow-only routing plans and four-way funding clarity" }, { part: "usage/causes" }, { part: "usage/pills" }, { part: "usage/gate" }, { file: "usage/reactions.ts", sym: "react", does: "a thread past a Usage line gets the reaction as mail, measured again 7 days on" }],
   },
   {
     id: "usage/causes",

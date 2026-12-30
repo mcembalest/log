@@ -11,6 +11,8 @@ import {
   BUILTIN_SCHEMES,
   DEFAULT_VISUAL_IDENTITY,
   VISUAL_GEOMETRY_BOUNDS,
+  composerMetrics,
+  densityDefaultComposerPad,
   densityDefaultLaneGap,
   renderVisualCss,
   type VisualDensity,
@@ -29,6 +31,8 @@ export type VisualLiveDraft = {
   geometry?: Partial<VisualGeometry>
   /** True when laneGap should derive from density (-1 sentinel in config.json) rather than an explicit px override. */
   laneGapAuto?: boolean
+  /** True when composerPad should derive from density (-1 sentinel in config.json) rather than an explicit px override. */
+  composerPadAuto?: boolean
 }
 
 export type VisualSnapshot = {
@@ -63,6 +67,14 @@ export function applyVisualDraft(base: VisualIdentity, draft: VisualLiveDraft): 
       : draft.density !== undefined && base.geometry.laneGap === densityDefaultLaneGap(base.density)
         ? densityDefaultLaneGap(density)
         : base.geometry.laneGap
+  const baseComposerPad = base.geometry.composerPad ?? densityDefaultComposerPad(base.density)
+  const composerPad = draft.composerPadAuto
+    ? densityDefaultComposerPad(density)
+    : g.composerPad !== undefined
+      ? clamp(g.composerPad, VISUAL_GEOMETRY_BOUNDS.composerPad[0], VISUAL_GEOMETRY_BOUNDS.composerPad[1])
+      : draft.density !== undefined && baseComposerPad === densityDefaultComposerPad(base.density)
+        ? densityDefaultComposerPad(density)
+        : baseComposerPad
 
   const geometry: VisualGeometry = {
     minLaneW: clamp(
@@ -82,6 +94,7 @@ export function applyVisualDraft(base: VisualIdentity, draft: VisualLiveDraft): 
       VISUAL_GEOMETRY_BOUNDS.maxChatW[1],
     ),
     railW: clamp(g.railW ?? base.geometry.railW, VISUAL_GEOMETRY_BOUNDS.railW[0], VISUAL_GEOMETRY_BOUNDS.railW[1]),
+    composerPad,
   }
 
   return {
@@ -119,10 +132,31 @@ let snapshot: VisualSnapshot = committedSnapshot
 const subs = new Set<() => void>()
 let loading = false
 
+// The Composer's chrome tokens, set inline on the root while a draft is previewing so a dragged Density / Composer
+// padding / Radius / Scale wins over any cached stylesheet at once; cleared again once committed or reverted.
+const COMPOSER_VARS = ["pad", "gap", "radius", "inner-radius", "bar-h", "control"] as const
+const morphComposer = (root: HTMLElement, id: VisualIdentity, previewing: boolean) => {
+  if (!previewing) {
+    for (const k of COMPOSER_VARS) root.style.removeProperty(`--visual-composer-${k}`)
+    return
+  }
+  const c = composerMetrics({ ...id, composerPad: id.geometry.composerPad ?? densityDefaultComposerPad(id.density) })
+  const v: Record<(typeof COMPOSER_VARS)[number], number> = {
+    pad: c.pad,
+    gap: c.gap,
+    radius: c.radius,
+    "inner-radius": c.innerRadius,
+    "bar-h": c.barH,
+    control: c.control,
+  }
+  for (const k of COMPOSER_VARS) root.style.setProperty(`--visual-composer-${k}`, `${v[k]}px`)
+}
+
 const applyRootMorph = (s: VisualSnapshot) => {
   if (typeof document === "undefined") return
   const root = document.documentElement
   const id = s.identity
+  morphComposer(root, id, s.previewing)
   root.dataset.visualDensity = id.density
   root.dataset.visualLayout = id.layout
   if (s.previewing) {

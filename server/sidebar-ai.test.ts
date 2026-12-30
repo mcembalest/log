@@ -85,6 +85,51 @@ test("runSidebarAi resolves crisp commands instantaneously without calling the L
 	assert.equal(called, 0);
 });
 
+test("runSidebarAi resolves both 'Folders' and 'Files' to the default Folders button instantly", async () => {
+	const files = DEFAULT_SIDEBAR_ITEMS.find((i) => i.id === "files");
+	assert.equal(files?.label, "Folders");
+	for (const word of ["Folders", "Files"]) {
+		let called = 0;
+		const res = await runSidebarAi({
+			prompt: `only Main chat, ${word}, Todos`,
+			items: DEFAULT_SIDEBAR_ITEMS,
+			complete: async () => {
+				called++;
+				return { text: "{}" };
+			},
+		});
+		assert.equal(res.ok, true);
+		if (res.ok) {
+			assert.equal(res.source, "instant");
+			assert.deepEqual(res.items.map((i) => i.id), ["main", "files", "todos"]);
+			assert.equal(res.items.find((i) => i.id === "files")?.label, "Folders");
+		}
+		assert.equal(called, 0);
+	}
+});
+
+test("runSidebarAi resolves both 'Multiplexer' and 'Plex' to the default Multiplexer button instantly", async () => {
+	assert.equal(DEFAULT_SIDEBAR_ITEMS.find((i) => i.id === "plex")?.label, "Multiplexer");
+	for (const word of ["Multiplexer", "Plex"]) {
+		let called = 0;
+		const res = await runSidebarAi({
+			prompt: `only Main chat, ${word}, Todos`,
+			items: DEFAULT_SIDEBAR_ITEMS,
+			complete: async () => {
+				called++;
+				return { text: "{}" };
+			},
+		});
+		assert.equal(res.ok, true);
+		if (res.ok) {
+			assert.equal(res.source, "instant");
+			assert.deepEqual(res.items.map((i) => i.id), ["main", "plex", "todos"]);
+			assert.equal(res.items.find((i) => i.id === "plex")?.label, "Multiplexer");
+		}
+		assert.equal(called, 0);
+	}
+});
+
 test("runSidebarAi delegates open-ended prompts to the LLM and validates the returned JSON", async () => {
 	const res = await runSidebarAi({
 		prompt: "create a calm writing workspace with chat and files",

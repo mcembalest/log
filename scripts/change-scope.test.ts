@@ -11,7 +11,7 @@ const ROOT = resolve(import.meta.dirname, "..");
 const TEMPLATE = "web/src/components/teach/thread-map.template.svg";
 const THREAD_MAP = "web/src/components/teach/thread-map.svg";
 const CAPS_DATA = "scripts/docs/capabilities-data.ts";
-const LLMS_DATA = "scripts/docs/llms-data.ts";
+const PUBLICATION_DATA = "scripts/docs/publication-data.ts";
 const ZERO = "0".repeat(40);
 const GIT_ENV = {
 	...process.env,
@@ -49,14 +49,14 @@ describe("change scope policy", () => {
 	};
 
 	test("docs-data: either data module, alone or with docs and generated files", () => {
-		assert.deepEqual([...DOCS_DATA.keys()], [CAPS_DATA, LLMS_DATA]);
-		for (const path of [CAPS_DATA, LLMS_DATA]) assert.equal(classifyChanges([data(path)]).mode, "docs-data", path);
-		const both = classifyChanges([data(CAPS_DATA), data(LLMS_DATA), edit("docs/Log.md"), edit("docs/index.html"), edit("docs/llms.txt"), edit("README.md")]);
+		assert.deepEqual([...DOCS_DATA.keys()], [CAPS_DATA, PUBLICATION_DATA]);
+		for (const path of [CAPS_DATA, PUBLICATION_DATA]) assert.equal(classifyChanges([data(path)]).mode, "docs-data", path);
+		const both = classifyChanges([data(CAPS_DATA), data(PUBLICATION_DATA), edit("docs/Log.md"), edit("docs/index.html"), edit("docs/llms.txt"), edit("README.md")]);
 		assert.deepEqual([both.mode, both.reason], ["docs-data", "only public docs and docs data"]);
 		// A new row, comments, trailing commas, quoted keys and vocabulary names all stay data.
 		const row = '\n\t{ "id": "x", name: names.plex + " " + modules.runtime.title, status: "proposed", mode: "design", sources: ["log.ts",], inputs: "a", outputs: "b", invariants: "c", }, // a row\n];';
 		assert.equal(classifyChanges([data(CAPS_DATA, swap(CAPS_DATA, "\n];", row))]).mode, "docs-data");
-		assert.equal(classifyChanges([data(LLMS_DATA, swap(LLMS_DATA, 'title: "Overview",', '// first\n\t\ttitle: "Overview", // still data')) ]).mode, "docs-data");
+		assert.equal(classifyChanges([data(PUBLICATION_DATA, swap(PUBLICATION_DATA, 'title: "Overview",', '// first\n\t\ttitle: "Overview", // still data')) ]).mode, "docs-data");
 	});
 
 	test("full: docs data with the headline diagram, or without its candidate text", () => {
@@ -66,7 +66,7 @@ describe("change scope policy", () => {
 	});
 
 	test("full: a data module that isn't only data", () => {
-		const header = 'import type { LlmsSection } from "./llms.ts";';
+		const header = 'import type { Publication } from "./publication.ts";';
 		const caps: [string, string][] = [
 			["\n];", '\n];\nprocess.exit(1);'],
 			["\n];", "\n]"],
@@ -109,13 +109,13 @@ describe("change scope policy", () => {
 			[CAPS_DATA, "#!/usr/bin/env bun\n" + dataText(CAPS_DATA)],
 			[CAPS_DATA, dataText(CAPS_DATA) + "export default 1;\n"],
 			[CAPS_DATA, dataText(CAPS_DATA) + "x".repeat(1 << 18)],
-			[LLMS_DATA, swap(LLMS_DATA, header, `${header}\nimport { names } from "../../web/src/lib/vocabulary.ts";`)],
-			[LLMS_DATA, swap(LLMS_DATA, "];\n", "];\nexport const MORE = [];\n")],
+			[PUBLICATION_DATA, swap(PUBLICATION_DATA, header, `${header}\nimport { names } from "../../web/src/lib/vocabulary.ts";`)],
+			[PUBLICATION_DATA, swap(PUBLICATION_DATA, "};\n", "};\nexport const MORE = [];\n")],
 		];
 		for (const [path, text] of cases) {
 			const r = classifyChanges([edit("docs/Log.md"), data(path, text)]);
 			assert.equal(r.mode, "full", text.slice(0, 2000));
-			assert.match(r.reason, /^invalid docs data \([\x20-\x7e]+\): "scripts\/docs\/(?:capabilities|llms)-data\.ts"$/, r.reason);
+			assert.match(r.reason, /^invalid docs data \([\x20-\x7e]+\): "scripts\/docs\/(?:capabilities|publication)-data\.ts"$/, r.reason);
 		}
 	});
 
@@ -125,7 +125,7 @@ describe("change scope policy", () => {
 			[data(CAPS_DATA, undefined, { status: "D", newMode: "000000" }), /^deletion/],
 			[data(CAPS_DATA, undefined, { status: "R100", oldPath: "scripts/docs/capabilities.ts" }), /^rename/],
 			[data("scripts/docs/rows-data.ts", dataText(CAPS_DATA), { status: "R090", oldPath: CAPS_DATA }), /^rename/],
-			[data(CAPS_DATA, undefined, { status: "C90", oldPath: LLMS_DATA }), /^copy/],
+			[data(CAPS_DATA, undefined, { status: "C90", oldPath: PUBLICATION_DATA }), /^copy/],
 			[data(CAPS_DATA, undefined, { status: "T", newMode: "120000" }), /^typechange/],
 			[data(CAPS_DATA, undefined, { newMode: "100755" }), /^file mode/],
 			[data(CAPS_DATA, undefined, { unsafeContent: "binary content" }), /^binary content/],
@@ -137,7 +137,7 @@ describe("change scope policy", () => {
 			assert.match(r.reason, why);
 		}
 		for (const code of ["scripts/docs/capabilities.ts", "scripts/docs/llms.ts", "scripts/build-docs.ts", "scripts/docs/inputs.ts", "scripts/docs/pilot.ts", "scripts/docs/module-reference.ts", "web/src/lib/vocabulary.ts", "server/config.ts"]) {
-			const r = classifyChanges([data(CAPS_DATA), data(LLMS_DATA), edit(code)]);
+			const r = classifyChanges([data(CAPS_DATA), data(PUBLICATION_DATA), edit(code)]);
 			assert.equal(r.mode, "full", code);
 			assert.match(r.reason, /^mixed diff, /);
 		}
@@ -269,19 +269,19 @@ describe("change scope over real git history", () => {
 		assert.deepEqual([prose.mode, prose.files], ["docs-prose", ["docs/observe.md"]]);
 		assert.equal(after(() => append(TEMPLATE, "<!-- note -->\n")).mode, "docs-diagram-asset");
 		// Docs data: the committed text decides, read from head.
-		const rows = after(() => (replaceIn(repo, LLMS_DATA, 'note: "', 'note: "Synthetic fixture. '), append("docs/llms.txt", "\n")));
-		assert.deepEqual([rows.mode, rows.files], ["docs-data", ["docs/llms.txt", LLMS_DATA]]);
+		const rows = after(() => (replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "Synthetic fixture. '), append("docs/llms.txt", "\n")));
+		assert.deepEqual([rows.mode, rows.files], ["docs-data", ["docs/llms.txt", PUBLICATION_DATA]]);
 		assert.equal(after(() => {
 			replaceIn(repo, CAPS_DATA, 'status: "proposed"', 'status: "pro" + "posed"');
 			assert.equal(classifyWorktree(repo, base).mode, "docs-data");
 		}).mode, "docs-data");
 		for (const [name, change, why] of [
 			["a call in a data module", () => append(CAPS_DATA, "process.exit(1);\n"), /^invalid docs data/],
-			["a data module renamed", () => renameSync(join(repo, LLMS_DATA), join(repo, "scripts/docs/llms-rows.ts")), /^deletion|^rename/],
+			["a data module renamed", () => renameSync(join(repo, PUBLICATION_DATA), join(repo, "scripts/docs/llms-rows.ts")), /^deletion|^rename/],
 			["a data module deleted", () => rmSync(join(repo, CAPS_DATA)), /^deletion/],
 			["a new data-shaped file", () => writeFileSync(join(repo, "scripts/docs/more-data.ts"), readFileSync(join(repo, CAPS_DATA))), /generator code/],
-			["data with its checker", () => (replaceIn(repo, LLMS_DATA, 'note: "', 'note: "x '), append("scripts/docs/llms.ts")), /^mixed/],
-			["data with a headline edit", () => (replaceIn(repo, LLMS_DATA, 'note: "', 'note: "x '), append(TEMPLATE, "<!-- note -->")), /headline diagram/],
+			["data with its checker", () => (replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "x '), append("scripts/docs/llms.ts")), /^mixed/],
+			["data with a headline edit", () => (replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "x '), append(TEMPLATE, "<!-- note -->")), /headline diagram/],
 		] as const) {
 			const r = after(change);
 			assert.equal(r.mode, "full", name);
@@ -423,7 +423,7 @@ describe("change scope over real git history", () => {
 			assert.match(diagram.steps, /web: install --frozen-lockfile --ignore-scripts\nweb: run build/);
 			assert.doesNotMatch(diagram.steps, HEAVY);
 		});
-		const dataEdit = (at: string) => replaceIn(at, LLMS_DATA, 'note: "', 'note: "Synthetic fixture. ');
+		const dataEdit = (at: string) => replaceIn(at, PUBLICATION_DATA, 'note: "', 'note: "Synthetic fixture. ');
 		scenario("docs data: the fast path plus the classifier's policy tests", async ({ repo, build, auto }) => {
 			dataEdit(repo);
 			await build();
@@ -556,7 +556,7 @@ describe(".github/workflows/public.yml", () => {
 		for (const bad of ["", ZERO, "1".repeat(40)]) assert.match(run(bad, docs), /^mode=full\nreason=.+\nfiles=.+\n$/);
 		// The docs data modules are the one part of scripts/ the classifier may judge: it reads them as text only.
 		const rows = (() => {
-			replaceIn(repo, LLMS_DATA, 'note: "', 'note: "Synthetic fixture. ');
+			replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "Synthetic fixture. ');
 			return commit(repo);
 		})();
 		assert.equal(run(docs, rows), "mode=docs-data\nreason=only public docs and docs data\nfiles=1\n");

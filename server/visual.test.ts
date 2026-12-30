@@ -436,10 +436,22 @@ describe("root visual identity", () => {
 	test("continuous visual.geometry.* parameters resolve with sentinels, density-derived laneGap, CSS vars, and scheme validation", async () => {
 		// Defaults derive laneGap from density when sentinel -1 or omitted
 		const compact = resolveVisualIdentity({ "visual.density": "compact", "visual.geometry.laneGap": -1, "visual.geometry.minLaneW": 0 });
-		assert.deepEqual(compact.geometry, { minLaneW: 240, laneGap: 8, maxBoardW: 1440, maxChatW: 1600, railW: 76 });
+		assert.deepEqual(compact.geometry, { minLaneW: 240, laneGap: 8, maxBoardW: 1440, maxChatW: 1600, railW: 76, composerPad: 3 });
 
 		const spacious = resolveVisualIdentity({ "visual.density": "spacious" });
 		assert.equal(spacious.geometry.laneGap, 16);
+		assert.equal(spacious.geometry.composerPad, 8);
+		assert.equal(resolveVisualIdentity({ "visual.density": "comfortable", "visual.geometry.composerPad": -1 }).geometry.composerPad, 5);
+		// Explicit composerPad clamps to 2..12 and drives every --visual-composer-* token
+		assert.equal(resolveVisualIdentity({ "visual.geometry.composerPad": 40 }).geometry.composerPad, 12);
+		const square = resolveVisualIdentity({ "visual.radius": 0, "visual.geometry.composerPad": 6, "visual.scale": 1 });
+		const squareHost = renderVisualCss(square, { scope: "host" });
+		assert.ok(squareHost.includes("--visual-composer-pad:6px"));
+		assert.ok(squareHost.includes("--visual-composer-gap:3px"));
+		assert.ok(squareHost.includes("--visual-composer-radius:0px"), "radius 0 squares the composer");
+		const round = renderVisualCss(resolveVisualIdentity({ "visual.radius": 8, "visual.density": "compact" }), { scope: "host" });
+		assert.ok(round.includes("--visual-composer-pad:3px"));
+		assert.ok(round.includes("--visual-composer-bar-h:20px"));
 
 		// Flush laneGap = 0 is honored (not treated as sentinel) and explicit overrides clamp to bounds
 		const custom = resolveVisualIdentity({
@@ -449,7 +461,7 @@ describe("root visual identity", () => {
 			"visual.geometry.maxChatW": 1200,
 			"visual.geometry.railW": 64,
 		});
-		assert.deepEqual(custom.geometry, { minLaneW: 280, laneGap: 0, maxBoardW: 1920, maxChatW: 1200, railW: 64 });
+		assert.deepEqual(custom.geometry, { minLaneW: 280, laneGap: 0, maxBoardW: 1920, maxChatW: 1200, railW: 64, composerPad: 5 });
 
 		for (const scope of ["root", "surface", "host"] as const) {
 			const css = renderVisualCss(custom, { scope });
@@ -458,6 +470,7 @@ describe("root visual identity", () => {
 			assert.ok(css.includes("--visual-max-board-w:1920px"), `${scope} missing max-board-w`);
 			assert.ok(css.includes("--visual-max-chat-w:1200px"), `${scope} missing max-chat-w`);
 			assert.ok(css.includes("--visual-rail-w:64px"), `${scope} missing rail-w`);
+			assert.ok(css.includes("--visual-composer-pad:5px"), `${scope} missing composer-pad`);
 		}
 
 		// Custom schemes support optional geometry and reject bad keys / out-of-range values
@@ -468,6 +481,8 @@ describe("root visual identity", () => {
 		assert.ok(visualSchemesProblem([{ id: "bad-geom-key", geometry: { unknown: 10 } }]));
 		assert.ok(visualSchemesProblem([{ id: "bad-geom-min", geometry: { minLaneW: 20 } }]));
 		assert.ok(visualSchemesProblem([{ id: "bad-geom-max", geometry: { laneGap: 100 } }]));
+		assert.ok(visualSchemesProblem([{ id: "bad-composer-pad", geometry: { composerPad: 20 } }]));
+		assert.equal(visualSchemesProblem([{ id: "tight-composer", geometry: { composerPad: 2 } }]), undefined);
 
 		const parsedSchemes = parseVisualSchemes([{ id: "wide-deck", geometry: { minLaneW: 300, maxBoardW: 1800 } }]);
 		const fromScheme = resolveVisualIdentity({ "visual.preset": "wide-deck" }, parsedSchemes);
@@ -486,14 +501,16 @@ describe("root visual identity", () => {
 					"visual.geometry.maxBoardW": 1680,
 					"visual.geometry.maxChatW": 1440,
 					"visual.geometry.railW": 68,
+					"visual.geometry.composerPad": 4,
 				},
 			});
 			assert.equal(set.status, 200);
 			const j = JSON.parse((await runRoute(route, "GET", "/api/visual/tokens.json")).text);
-			assert.deepEqual(j.identity.geometry, { minLaneW: 272, laneGap: 0, maxBoardW: 1680, maxChatW: 1440, railW: 68 });
+			assert.deepEqual(j.identity.geometry, { minLaneW: 272, laneGap: 0, maxBoardW: 1680, maxChatW: 1440, railW: 68, composerPad: 4 });
 			assert.ok(j.css.includes("--visual-min-lane-w:272px"));
 			assert.ok(j.hostCss.includes("--visual-rail-w:68px"));
 			assert.ok(j.hostCss.includes("--visual-lane-gap:0px"));
+			assert.ok(j.hostCss.includes("--visual-composer-pad:4px"));
 
 			const bad = await runRoute(route, "POST", "/api/config", {
 				set: { "visual.geometry.railW": 999 },

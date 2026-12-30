@@ -1,25 +1,15 @@
 // docs/llms.txt (https://llmstxt.org/, v2.1), served at https://mcembalest.github.io/log/llms.txt: a short map of the
 // public markdown for agents. Pure: strings in, strings out. scripts/build-docs.ts does the reading and writing.
-// The summary is README.md's first sentence. The files are an explicit allowlist (llms-data.ts), so a new file in docs/
+// The summary is README.md's first sentence. The files are an explicit allowlist (publication-data.ts), so a new file in docs/
 // is never published here by accident.
-import { LLMS_SECTIONS } from "./llms-data.ts";
+import { PUBLICATION } from "./publication-data.ts";
+import type { LlmsEntry, LlmsSection } from "./publication.ts";
+export type { LlmsEntry, LlmsSection } from "./publication.ts";
 
 const PAGES = "https://mcembalest.github.io/log/";
 const RAW = "https://raw.githubusercontent.com/mcembalest/log/main/";
 
-export interface LlmsEntry {
-	/** Repo-relative markdown file. */
-	source: string;
-	title: string;
-	note: string;
-}
-
-export interface LlmsSection {
-	title: string;
-	entries: readonly LlmsEntry[];
-}
-
-export { LLMS_SECTIONS };
+export const LLMS_SECTIONS: readonly LlmsSection[] = PUBLICATION.llms;
 export const LLMS_ENTRIES: readonly LlmsEntry[] = LLMS_SECTIONS.flatMap((s) => s.entries);
 
 /** The public markdown URL: Pages serves docs/ as its root, and raw GitHub serves README.md. */
@@ -45,7 +35,7 @@ export function renderLlms(readme: string): string {
 }
 
 // Never public, in the index or in a file it links to. example.* names are placeholders.
-const PRIVATE: readonly [string, RegExp][] = [
+export const PRIVATE: readonly [string, RegExp][] = [
 	["a home folder path", /\/(?:Users|home)\/[\w.-]+/],
 	["an email address", /[\w.+-]+@(?!example\.)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/i],
 	["a tailnet hostname", /(?<![\w.-])(?!(?:[\w-]+\.)*example\.ts\.net\b)(?:[\w-]+\.)+ts\.net\b/i],

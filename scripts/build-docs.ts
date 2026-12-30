@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // Generates `docs/index.html` directly from live code, config schema, and module docstrings.
-// Guide prose is limited to verbatim excerpts in README.md and docs/Log.md.
+// Narrative passages come from README.md and docs/Log.md. Operational guides select reviewed Markdown sections through publication-data.ts.
 // Keep the private history outside the repo. Headings, navigation and reference data are separate.
-// Every reference section is derived directly from live code so the docs never drift:
+// Generated contracts and inventories come from these sources:
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/model-catalog.ts` (MODELS, WORKER_MODELS)
 //   - Module reference:   stable web TypeScript compiler over public production sources
@@ -16,7 +16,7 @@
 //                         scripts through the real web/src/lib/js-dataflow.ts for #introduction, #codemode and
 //                         docs/thread-overview.svg (README and introduction) and docs/codemode-map.svg (Code Mode guide)
 //   - docs/llms.txt:      `scripts/docs/llms.ts` (README.md's first sentence and an allowlist of public markdown, data in
-//                         llms-data.ts)
+//                         publication-data.ts)
 //
 // Usage:
 //   bun run docs:dev                    watch sources and reload the local preview
@@ -63,7 +63,10 @@ const { compileReference, typeErrors } = await import("./docs/module-reference.t
 const { DOCS_DATA, docsDataProblem, GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
 const { icon, iconCss } = await import("./docs/icons.ts");
-const { compileHeadlineSvg, docsThemeCss } = await import("./docs/theme.ts");
+const { PUBLICATION } = await import("./docs/publication-data.ts");
+const { renderGuide, guideLink, composePages } = await import("./docs/guides.ts");
+const { compileHeadlineSvg, diagramRolesCss, docsThemeCss, PROFILE } = await import("./docs/theme.ts");
+const { codemodeMapProblems } = await import("./docs/codemode-map.ts");
 const OUT = join(ROOT, "docs", "index.html");
 const THREAD_OVERVIEW_OUT = join(ROOT, "docs", "thread-overview.svg");
 const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
@@ -108,8 +111,10 @@ const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
 const svg = (source: string) => "data:image/svg+xml;base64," + Buffer.from(source).toString("base64");
 const logo = svg(read("web/public/log.svg"));
 // Both compiled in memory, so a preview shows them without writing the checkout.
-const headlineSvg = () => compileHeadlineSvg(read(HEADLINE_TEMPLATE));
-const docsCss = () => docsThemeCss() + iconCss() + read("scripts/docs/style.css") + syntaxCss(read("web/src/index.css"));
+const profile = { public: PROFILE }[PUBLICATION.profile];
+if (!profile) throw Error("Unknown publication profile");
+const headlineSvg = () => compileHeadlineSvg(read(HEADLINE_TEMPLATE), profile);
+const docsCss = () => docsThemeCss(profile) + diagramRolesCss() + iconCss() + read("scripts/docs/style.css") + syntaxCss(read("web/src/index.css"));
 const inline = (text: string) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 const block = (label: string, code: string, js = false) =>
 	`<div class="snippet"><div>${label}<button type="button" data-copy>Copy</button></div><pre><code>${js ? codeLines(highlightJs(code.trim())) : esc(code.trim())}</code></pre></div>`;
@@ -136,6 +141,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const knownAnchors = new Set<string>([
 		"introduction",
 		"system-map",
+		"mcp",
+		...PUBLICATION.guides.map(g => g.id),
 		"quickstart",
 		"running-your-own",
 		"history-memory-library",
@@ -156,6 +163,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	function page(group: string, id: string, title: string, body: string, file = "scripts/build-docs.ts") {
 		pages.push({ group, id, title, body, file });
 	}
+	const chapter = (group: string, id: string, body: string, file: string) =>
+		page(group, id, [...PUBLICATION.chapters, ...PUBLICATION.sections].find(c => c.id === id)!.title, body, file);
 	const threadModelRows = Object.entries(MODELS)
 		.map(
 			([alias, m]) =>
@@ -175,7 +184,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const start = "Getting started",
 		guides = "Guides",
 		config = "Configuration",
-		modules = "Modules";
+		modules = "Reference";
 	const readme = read("README.md").replace(/\r\n/g, "\n");
 	const design = read("docs/Log.md").replace(/\r\n/g, "\n");
 	// Keep prose in the original documents. Missing excerpts should fail the build,
@@ -207,10 +216,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	};
 	const prose = (text: string, lead = false) =>
 		`<p class="${lead ? "lead prose" : "prose"}">${authorParts(required(text, "author prose")).map(passageSpan).join(" ")}</p>`;
-	const passage = (name: string) =>
-		paragraphs(design, name)
-			.map((text) => prose(text))
-			.join("\n");
+	const [configLead, pluginsLead] = paragraphs(design, "Configuration and extensions");
 	const openingAndDiagram = readme
 		.split(/^## /m)[0]
 		.replace(/^# Log\s+/, "")
@@ -227,10 +233,10 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"README thread map",
 	);
 	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg(threadMapSvg)}"></figure>`;
-	const codemodeAlt = "A thread uses successive code and circuit blocks to develop a file.";
-	const mapVb = mapSvg.match(/viewBox="[-\d.]+ [-\d.]+ (\d+) (\d+)"/);
-	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
-	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
+	// Drawn inline in the page's diagram roles (theme.ts diagramRolesCss), so it takes the page's light or dark scheme and the
+	// same frame, surfaces, control order and code colors as the circuit figures under it. docs/codemode-map.svg is the
+	// same drawing in literal colors, for use outside the page.
+	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map" data-roles="diagram">${mapInline}</figure>`;
 	const overviewAlt = required(readme.match(/^!\[(.+)\]\(docs\/thread-overview\.svg\)$/m)?.[1], "README thread overview");
 	const overview = `<figure class="hero-figure" data-diagram="thread-overview"><img alt="${esc(overviewAlt)}" src="${svg(overviewSvg)}"></figure>`;
 	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
@@ -249,6 +255,17 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	required(workerLead, "README.md — workers");
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
+	const capabilityOutput = (id: string) => required(CAPABILITIES.find(c => c.id === id)?.outputs, "Capability " + id);
+	const figures = {
+		headline: map, overview, codemode: codemodeMap,
+		todos: teachFigure(teachFig.todos, "todos", repo, capabilityOutput("memory-todos")),
+		usage: heading("usage", "Usage") + teachFigure(teachFig.usage, "usage", repo, capabilityOutput("usage")),
+	};
+	const figure = (id: string, index = 0) => {
+		const name = [...PUBLICATION.chapters, ...PUBLICATION.sections].find(c => c.id === id)?.figures?.[index];
+		return name ? figures[name] : "";
+	};
+
 	const quick = section(readme, "Quickstart");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => inline(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
@@ -268,10 +285,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		.map((row) => {
 			const [, name, value] = row.split("|");
 			const links = inline(noMiddot(value.trim())).replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, path) => {
-				const url = new URL(path, repo + "/blob/main/docs/");
-				if (url.origin !== "https://github.com" && url.origin !== "http://localhost:4747")
-					throw new Error("Unexpected runtime link");
-				return `<a href="${url.href}">${label}</a>`;
+				return `<a href="${esc(guideLink(path))}">${label}</a>`;
 			});
 			return `<tr><th>${esc(name.trim())}</th><td>${links}</td></tr>`;
 		})
@@ -297,33 +311,32 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 			`<p>${esc(tool.description ?? "")}</p><p class="meta">${esc(profiles.join(", "))}${tool.annotations?.readOnlyHint === true ? " — Read-only" : ""}</p><details><summary>Input schema</summary>${block("JSON Schema", JSON.stringify(tool.inputSchema, null, 2))}</details>${tool.outputSchema ? `<details><summary>Result schema</summary>${block("JSON Schema", JSON.stringify(tool.outputSchema, null, 2))}</details>` : ""}`
 		).join("")}</article>`).join("");
 	const count = systems.reduce((sum, s) => sum + s.modules.length, 0);
-	page(
+	chapter(
 		start,
 		"introduction",
-		"Introduction",
 		`
  <p class="lead prose">${esc(required(intro, "README introduction"))}${threads}</p>
- ${map}
+ ${figure("introduction")}
  ${heading("quickstart", "Quickstart")}
  ${steps(quick.split("```sh")[0].trim())}
  <span id="install"></span>
  ${block("Terminal", setup)}
  <p id="open">${linked(quick.split("```").at(-1)!.trim())}</p>
+ ${related('<a href="#prebuilt-setup">Prebuilt setup</a>', '<a href="#instances">Private instances</a>')}
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
  ${prose(workerLead)}
- ${overview}
+ ${figure("introduction", 1)}
  <span id="primitives"></span>`,
 		"README.md",
 	);
-	page(
+	chapter(
 		start,
 		"running-your-own",
-		"Connecting accounts and devices",
 		`
  ${prose(access, true)}
  ${heading("runtime", "Connecting devices")}
- <p>Start Log on the host where its histories are stored. See the <a href="#quickstart">quickstart</a>.</p>
+ <p>Start Log on the host where its histories are stored. A phone, laptop or desktop can open the same instance over a private connection. See the <a href="#quickstart">quickstart</a>.</p>
  ${heading("connect-a-model-account", "Connect a model account")}
  ${steps(section(design, "Connect a model account"))}
  ${heading("set-up-private-access", "Set up private access")}
@@ -335,13 +348,13 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 			teachFigure(teachFig["services-up"], "services-up", repo, "Health checks and an optional watchdog."),
 	)}
  ${heading("connecting-ai-clients", "Connecting AI clients")}
- <p><a href="${repo}/blob/main/docs/scoped-mcp.md">Set up MCP</a>. The MCP endpoint is separate from the web interface. A vendor cloud does not acquire access to a private network merely because one of your devices is on it.</p>
+ <p><a href="#mcp-setup">Set up MCP</a>. The MCP endpoint is separate from the web interface. A vendor cloud does not acquire access to a private network merely because one of your devices is on it.</p>
  ${heading("accounts", "Accounts, models and billing")}
  ${prose(accounts)}
- ${related(`<a href="${repo}/blob/main/docs/account-routing.md">Account routing</a>`, `<a href="#cfg-threads">Thread configuration</a>`, `<a href="#cfg-workers">Worker configuration</a>`)}
+ ${related(`<a href="#account-routing">Account routing</a>`, `<a href="#cfg-threads">Thread configuration</a>`, `<a href="#cfg-workers">Worker configuration</a>`)}
  ${heading("permissions", "Permissions")}
  ${prose(permissions)}
- ${related(`<a href="${repo}/blob/main/docs/scoped-mcp.md">MCP grants</a>`, `<a href="#mcp-reference">MCP tools</a>`)}
+ ${related(`<a href="#mcp-grants">MCP grants</a>`, `<a href="#mcp-reference">MCP tools</a>`)}
  ${heading("thread-models", "Thread models")}
  ${related(`<a href="#threads.model">Thread model settings</a>`, `<a href="#cfg-backup">${esc(GROUPS.backup.label)}</a>`)}
  <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
@@ -349,32 +362,26 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${source("docs/Log.md")}`,
 		"README.md",
 	);
-	page(
+	chapter(
 		guides,
 		"architecture",
-		"Chat, threads and files",
 		`
  ${heading("main-chat", "Main chat")}
  ${prose(roomsOuter)}
- ${heading("rooms", "Threads and folders")}
- ${prose(roomsSingle)}
- <span id="view-room-artifact"></span>
- ${heading("files-artifacts", "Files and their development")}
- ${prose(fileDevelopment)}
- ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file can be developed in its thread and referenced from other folders.")}
  ${heading("thread-map", "Communication between threads")}
  ${prose(roomsMail)}
  <span id="activity"></span>
  ${heading("decisions", "Todos and progress")}
  ${goalProse.map((text) => prose(text)).join("\n")}
+ ${figure("architecture")}
  ${deepFig("Activity settings", `<p>${esc(sanitizeDoc(GROUPS.activity.help))}</p>` + related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>'), "mute")}
- ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
+ ${figure("architecture", 1)}
+ ${related('<a href="#cap-topos-mesh">Topos</a>', '<a href="#cap-usage">Usage</a>', '<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
 		"docs/Log.md",
 	);
-	page(
+	chapter(
 		guides,
 		"history-memory-library",
-		"Context, memory and library",
 		`
  ${heading("history", "Durable history")}
  ${prose(historyLead, true)}
@@ -383,19 +390,20 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <span id="view-pi-vs-durable"></span>
  ${teachFigure(teachFig.message, "message", repo, "Durable turn execution: recall, tools, mail, and streamed reply over log.sqlite.")}
  ${deepFig("What enters a turn from log.sqlite", teachFigure(teachFig.memory, "memory", repo, "Rows of log.sqlite assembled into each turn and updated by the thread."))}
- ${heading("library", vocabulary.library.title)}
- ${prose(library)}
- ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="#mod-${vocabulary.library.id}">${esc(vocabulary.library.title)}</a>`)}`,
+ ${heading("standing-rules", "Standing rules")}
+ <p><a href="#memory/standing.ts">Standing instructions</a> keep the user's words through compaction. Each thread also tracks <a href="#memory/keys.ts">promises, waits and constraints</a> alongside its <a href="#memory/history.ts">history</a> and Todos.</p>
+ ${heading("memory-topics", "Memory topics")}
+ <p>Log keeps each version of a <a href="#memory/memtable.ts">memory topic</a> in SQLite. A <code>.md</code> path identifies a topic. <a href="#memory/pins.ts">Pins</a> bring topics into context in order, up to the pin budget. A pin can apply everywhere or to a folder and its descendants.</p>
+ ${related('<a href="#memory/recall.ts">Recall</a>', '<a href="#mod-memory">Memory &amp; Standing</a>', '<a href="#codemode">Code Mode</a>')}`,
 		"docs/Log.md",
 	);
-	page(
+	chapter(
 		guides,
 		"codemode",
-		"Code Mode",
 		`
  ${prose(codeIntro, true)}
  ${codeBody.map((text) => prose(text)).join("\n")}
- ${codemodeMap}
+ ${figure("codemode")}
  ${heading("codemode-context-boundary", "The context boundary")}
  ${circuitFig("fig-boundary", CIRCUITS.boundary)}
  ${heading("codemode-parallel", "Scatter, gather and reduce")}
@@ -416,57 +424,101 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 			`<h3 id="codemode-recursive">Recursive sub-calls</h3>` +
 			circuitFig("fig-recursive", CIRCUITS.recursive) +
 			`<span id="codemode-live-wiring"></span><h3 id="codemode-pilot">Parsed from a script</h3>` +
-			(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot, scheme: "secondary" }), codemodeFigure(repo, "secondary")),
+			(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot }), codemodeFigure(repo)),
 	)}
  ${source("harness/codemode.ts")}
- ${related(`<a href="#cfg-codemode">${esc(GROUPS.codemode.label)}</a>`, `<a href="${repo}/blob/main/web/src/components/Codemode.tsx">Codemode.tsx</a>`)}`,
+ ${related(`<a href="#cfg-codemode">${esc(GROUPS.codemode.label)}</a>`, `<a href="#web/src/components/Codemode.tsx">Codemode.tsx</a>`)}`,
 		"scripts/docs/pilot.ts",
 	);
-	page(
+	chapter(
+		guides,
+		"files-folders",
+		`
+ ${heading("rooms", "Threads and folders")}
+ ${prose(roomsSingle)}
+ <span id="view-room-artifact"></span>
+ ${heading("files-artifacts", "Files and their development")}
+ ${prose(fileDevelopment)}
+ ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file has one home folder, one thread and a history of versions. Other folders can reference the same file.")}
+ ${heading("file-sharing", "Public sharing")}
+ <p>With <a href="#plugin-sharing">sharing</a> installed, you can publish a file version. Use <strong>Sync live version</strong> to update the same URL. Enabling a link preview makes the title and image public.</p>
+ ${heading("library", vocabulary.library.title)}
+ ${prose(library)}
+ <p>The Library catalogues outside reading material such as books, articles, project documentation and historical scans.</p>
+ ${related(`<a href="#library/reading.ts">Reading</a>`, `<a href="#mod-${vocabulary.library.id}">${esc(vocabulary.library.title)}</a>`)}`,
+		"docs/Log.md",
+	);
+	chapter(
 		guides,
 		"models",
-		"Workers and the multiplexer",
 		`
+ ${heading("rex", "Rex")}
  ${prose(workerLead, true)}
+ ${related('<a href="#workers/runner.ts">Worker runner</a>', '<a href="#worker-jobs">Worker jobs</a>')}
  <span id="view-thread-worker"></span>
  ${heading("worker-start", "Starting and steering workers")}
- ${teachFigure(teachFig.workers, "workers", repo, "Threads delegate work to independent sessions, then receive the results.")}
+ ${teachFigure(teachFig.workers, "workers", repo, "A thread can delegate work to a worker. The job record keeps its result. Landing a branch is a separate step.")}
  ${heading("worker-parallel", "Parallel and dependent work")}
  ${prose(workerParallel)}
  ${heading("worker-results", "Results and verification")}
- ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "A job is started, contained, recorded and reported back."))}
- ${related(`<a href="#mcp-job_submit">Start a worker through MCP</a>`, `<a href="#mcp-job_receipt">Read its receipt</a>`)}
+ ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "A contained Claude job started with rexcel run, with a completion note and an explicit landing step."))}
+ ${related(`<a href="#worker-jobs">Direct worker jobs</a>`, `<a href="#mcp-job_submit">Start a worker through MCP</a>`, `<a href="#mcp-job_receipt">Read its receipt</a>`)}
  ${heading("worker-models", "Choosing worker models")}
  ${related(`<a href="#cfg-workers">${esc(GROUPS.workers.label)}</a>`, `<a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a>`)}
  <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>
  ${source("harness/drivers.ts")}`,
 		"harness/model-catalog.ts",
 	);
-	page(
+	const pluginContracts = refs.find(m => m.path === "server/plugins.ts")!.declarations
+		.filter(d => d.exported && d.members?.length)
+		.map(d => heading("plugin-contract-" + d.name, d.name) + block("TypeScript", d.members!.map(m => m.signature).join("\n")));
+	chapter(
+		guides,
+		"plugins",
+		`
+ ${prose(pluginsLead, true)}
+ ${related('<a href="#private-plugins">Private plugins</a>', '<a href="#mcp-listener">MCP listener</a>', '<a href="#server/plugins.ts">Plugin contracts</a>')}
+ ${heading("plugin-options", "Plugin options")}
+ <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
+ <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
+ <p>These are configuration options. Availability depends on which plugins the instance registers.</p>
+ ${pluginContracts.join("\n")}`,
+		"server/plugins.ts",
+	);
+	chapter(
 		config,
 		"config-reference",
-		"Configuration",
 		`
- ${passage("Configuration and extensions")}
+ ${prose(configLead, true)}
+ ${related('<a href="#plugins">Plugins</a>', '<a href="#config-ir">ConfigIR and live patches</a>', '<a href="#account-routing">Account routing</a>', '<a href="#instance-releases">Releases and rollback</a>')}
  ${heading("manage", "Editing configuration and restoring versions")}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
- ${heading("plugins", "Plugins")}
- <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
- <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
  ${heading("settings", "Settings by group")}
- <p><code>config.json</code> has ${entries.length} settings, grouped by purpose.</p>
+ <p>Log has ${entries.length} settings, grouped by purpose.</p>
  <div class="links">${groups.map((g) => `<a href="#cfg-${g}">${esc(GROUPS[g].label)}<span>${esc(sanitizeDoc(GROUPS[g].help))}</span></a>`).join("")}</div>`,
 		"server/config.ts",
 	);
-	page(
+	chapter(
 		modules,
 		"api-reference",
-		"API Reference",
 		`
- <div class="links"><a href="#mcp-reference">MCP tools</a><a href="#http-reference">HTTP API</a><a href="#codemode-reference">Native thread and Code Mode tools</a><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP setup and events</a><a href="#system-map">System map</a><a href="#log.ts">Server entrypoint</a><a href="#settings">Configuration schema</a><a href="#module-reference">Module reference</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
-		"docs/scoped-mcp.md",
+ <div class="links"><a href="#http-reference">HTTP API<span>${routes.length} indexed routes</span></a><a href="#codemode-reference">Native thread and Code Mode tools<span>${nativeTools.length} definitions</span></a><a href="#module-reference">Module reference<span>${count} modules and their declarations</span></a></div>
+ ${related('<a href="#log.ts">Server entrypoint</a>', '<a href="#mcp">MCP</a>', '<a href="#settings">Configuration schema</a>')}`,
+		"log.ts",
 	);
+	chapter(modules, "mcp", `
+ <div class="links">${PUBLICATION.guides.filter(g => g.source.startsWith("mcp-") || g.source === "scoped-mcp").map(g =>
+		`<a href="#${g.id}">${esc(g.title)}</a>`).join("")}<a href="#mcp-reference">Tool reference<span>${mcpTools.size} tools</span></a></div>
+ ${related('<a href="#mcp-grants">Grants and permissions</a>', '<a href="#mcp-job-events">Worker status polling</a>', '<a href="#worker-admission">Conditional admission</a>')}
+ ${heading("mcp-profiles", "Tools by grant")}
+ <p>These examples come from discovery with synthetic grants. Check <code>tools/list</code> on the connected client for its current tools.</p>
+ ${mcpProfiles.map(({ label, tools }) => deepFig(esc(label) + " (" + tools.length + ")",
+		related(...tools.map(t => `<a href="#mcp-${esc(t.name)}"><code>${esc(t.name)}</code></a>`)))).join("")}`, "docs/scoped-mcp.md");
+	for (const guide of PUBLICATION.guides) {
+		const file = "docs/" + guide.source + ".md";
+		page(guides, guide.id, guide.title, renderGuide(guide, read(file), new Set(mcpTools.keys())), file);
+	}
 	page(
 		modules,
 		"mcp-reference",
@@ -475,7 +527,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <p class="lead">${mcpTools.size} tools from SDK discovery under synthetic grants</p>
  <p>Existing tool and route identifiers retain <code>room</code> for folders and <code>artifact</code> for versioned Log files; these names remain stable for clients.</p>
  <p>Availability depends on the authenticated grant and enabled features. These input schemas are emitted by <code>tools/list</code>; additional authorization and cross-field validation run on the server. Result schemas appear only where declared.</p>
- ${related(`<a href="${repo}/blob/main/docs/scoped-mcp.md">Setup, permissions and events</a>`)}
+ ${related(`<a href="#mcp-setup">Setup, permissions and events</a>`)}
  ${mcpReference}
  ${source("server/scoped-mcp.ts")}`,
 		"server/scoped-mcp.ts",
@@ -538,7 +590,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		`
  <p class="lead">${nativeTools.length} built-in tool definitions</p>
  <p>Defined by Log and Pi Durable; a thread's available tools vary with its harness, policy, and installed plugins. These are native tool schemas, not MCP or HTTP endpoints.</p>
- ${related(`<a href="#codemode">Code Mode</a>`, `<a href="${repo}/blob/main/harness/core-tools.ts">Core tools</a>`)}
+ ${related(`<a href="#codemode">Code Mode</a>`, `<a href="#harness/core-tools.ts">Core tools</a>`)}
  ${nativeTools.map(t => `<article>${heading("native-" + t.name, t.name)}${t.description ? `<p>${inline(noMiddot(t.description))}</p>` : ""}${t.callers ? `<p class="meta">${esc(t.callers.join(", "))}</p>` : ""}<details><summary>Input schema</summary>${block("JSON Schema", JSON.stringify(t.parameters, null, 2))}</details>${t.structuredOutputSchema ? `<details><summary>Result schema</summary>${block("JSON Schema", JSON.stringify(t.structuredOutputSchema, null, 2))}</details>` : ""}</article>`).join("")}`,
 		"harness/core-tools.ts",
 	);
@@ -593,7 +645,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <div class="module-list">${s.modules.map(m => {
 				const exposed = m.declarations.filter(d => d.exported);
 				const examples = [...new Set(exposed.map(d => d.name === "*" ? d.target ?? d.signature : d.name))].slice(0, 4);
-				return `<a id="${m.path}" href="#${m.path}"><code>${m.path}</code><span>${examples.length ? examples.map(esc).join(", ") : "Internal module"}${exposed.length > examples.length ? " …" : ""}</span></a>`;
+				return `<a id="${m.path}" href="#${m.path}" aria-expanded="false"><code>${m.path}</code><span>${examples.length ? examples.map(esc).join(", ") : "Internal module"}${exposed.length > examples.length ? " …" : ""}</span></a>`;
 			}).join("")}</div>`, s.dir);
 	}
 	// Standalone file previews work offline. Each inert record is parsed only on navigation.
@@ -604,17 +656,15 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		const payload = JSON.stringify([entries, m.imports, m.reexports]).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
 		return `<script type="application/json" data-module="${m.path}">${payload}</script>`;
 	}).join("\n");
-	const chapters = new Set(["introduction", "running-your-own", "architecture", "history-memory-library", "codemode", "models", "config-reference", "api-reference"]);
-	const nav = pages.filter((p) => chapters.has(p.id))
-		.map((p) => `<a href="#${p.id}">${esc(p.title)}</a>`)
-		.join("\n");
-	const bodies = pages
+	const roots = composePages(pages);
+	const nav = PUBLICATION.chapters.map(p => `<a href="#${esc(p.id)}">${esc(p.title)}</a>`).join("\n");
+	const bodies = roots
 		.map(
-			(p, i) => `<section id="${p.id}" data-file="${p.file}" data-nav="${chapters.has(p.id) ? p.id : p.id.startsWith("cfg-") ? "config-reference" : "api-reference"}"${i ? " hidden" : ""}>
- <div class="eyebrow">${p.group}</div><h1 tabindex="-1">${esc(p.title)}</h1>
+			(p, i) => `<section id="${p.id}" data-file="${p.file}" data-group="${p.group}"${i ? " hidden" : ""}>
+ <h1 tabindex="-1">${esc(p.title)}</h1>
  ${p.body}
- <footer>${i ? `<a href="#${pages[i - 1].id}">${icon("arrow-left")}${esc(pages[i - 1].title)}</a>` : ""}
- ${pages[i + 1] ? `<a class="next" href="#${pages[i + 1].id}">${esc(pages[i + 1].title)}${icon("arrow-right")}</a>` : ""}</footer></section>`,
+ <footer>${i ? `<a href="#${roots[i - 1].id}">${icon("arrow-left")}${esc(roots[i - 1].title)}</a>` : ""}
+ ${roots[i + 1] ? `<a class="next" href="#${roots[i + 1].id}">${esc(roots[i + 1].title)}${icon("arrow-right")}</a>` : ""}</footer></section>`,
 		)
 		.join("\n");
 	return `<!doctype html>
@@ -812,6 +862,7 @@ function authorParts(text: string): string[] {
 
 const threadMapSvg = headlineSvg();
 const mapSvg = codemodeMapSvg(threadMapSvg, undefined, "detail");
+const mapInline = codemodeMapSvg(threadMapSvg, undefined, "detail", true);
 const overviewSvg = codemodeMapSvg(threadMapSvg, undefined, "overview");
 const html = buildHtml(threadMapSvg, mapSvg, overviewSvg).replace(/[ \t]+$/gm, "");
 const llms = renderLlms(read("README.md"));
@@ -917,7 +968,10 @@ function readmeProblems(): string[] {
 // Every anchor other pages and old links point at stays: the sections, the viewpoints, the Code Mode sections, the
 // pilot figures, every settings group (#cfg-*) and every module subsystem (#mod-*).
 const REQUIRED_ANCHORS = [
+	"plugins", "files-folders", "standing-rules", "library", "plugin-selection",
 	"introduction", "system-map", "quickstart", "architecture", "codemode", "activity", "models",
+	"mcp", "mcp-setup", "mcp-grants", "mcp-events", "mcp-gateway", "mcp-tsnet", "mcp-reference",
+	"worker-jobs", "worker-admission", "worker-receipts", "config-ir", "account-routing", "instances",
 	"http-reference", "http-routes", "http-mesh-snapshot", "http-mesh-stream",
 	"http-config", "http-config-file", "http-config-evidence",
 	"http-file-path", "http-file-versions", "http-file",
@@ -970,6 +1024,7 @@ function privateReads(): string[] {
 	visit(join(ROOT, "scripts/docs/pilot.ts"));
 	if (seen.size < 8) out.push(`scripts/docs/pilot.ts: only ${seen.size} modules followed; expected the teach scene and the js-dataflow pipeline`);
 	visit(join(ROOT, "scripts/docs/llms.ts"));
+	visit(join(ROOT, "scripts/docs/guides.ts"));
 	visit(join(ROOT, "scripts/docs/theme.ts"));
 	visit(join(ROOT, "scripts/docs/icons.ts"));
 	if (!seen.has(join(ROOT, "web/src/lib/visual-tokens.ts"))) out.push("scripts/docs/theme.ts: no longer compiles through web/src/lib/visual-tokens.ts");
@@ -1009,7 +1064,9 @@ if (check || preview) {
 		...(html.includes(svg(overviewSvg)) ? [] : ["docs/index.html: must embed the generated overview"]),
 		...((html.match(/<figure class="hero-figure" data-diagram="thread-overview"/g) ?? []).length === 1 ? [] : ["Thread overview must appear once"]),
 		...(againThreadMap === threadMapSvg ? [] : [`${HEADLINE}: two builds differ`]),
-		...(html.includes(svg(mapSvg)) ? [] : ["docs/index.html: must embed the generated docs/codemode-map.svg"]),
+		...(html.includes(mapInline) ? [] : ["docs/index.html: must draw the Code Mode detail inline"]),
+		...codemodeMapProblems(mapInline, threadMapSvg).map((e) => `inline ${e}`),
+		...(/var\(--d-[\w-]+\)/.test(mapInline) && !/#[0-9a-f]{3,8}\b/i.test(mapInline) ? [] : ["docs/index.html: the inline Code Mode detail must draw in the page's diagram roles, not literal colors"]),
 		...((html.match(/<figure class="hero-figure" data-diagram="codemode-map"/g) ?? []).length === 1 ? [] : ["Code Mode diagram must appear once"]),
 		...(outputs.map((o) => relative(ROOT, o.path)).sort().join() === [...GENERATED_DOCS].sort().join() ? [] : ["scripts/docs/inputs.ts: GENERATED_DOCS must list every file this build writes"]),
 		...llmsProblems(llms, (file) => (existsSync(join(ROOT, file)) ? read(file) : undefined)),

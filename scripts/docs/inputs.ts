@@ -53,9 +53,9 @@ export const DOCS_DATA: ReadonlyMap<string, readonly string[]> = new Map([
 		'import { modules, names } from "../../web/src/lib/vocabulary.ts";',
 		"export const CAPABILITIES: readonly CapabilitySpec[] = ",
 	]],
-	["scripts/docs/llms-data.ts", [
-		'import type { LlmsSection } from "./llms.ts";',
-		"export const LLMS_SECTIONS: readonly LlmsSection[] = ",
+	["scripts/docs/publication-data.ts", [
+		'import type { Publication } from "./publication.ts";',
+		"export const PUBLICATION: Publication = ",
 	]],
 ]);
 // Plain string properties of web/src/lib/vocabulary.ts, named one by one so no chain reaches a prototype or a function.

@@ -23,6 +23,32 @@ const kindOf = (text: string) => DEVICE_KINDS.find((k) => k.re.test(text));
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 
 type Source = Omit<ToposSource, "total" | "lastAt" | "hours">;
+type Route = NonNullable<ToposSource["routes"]>[number];
+
+/** The built-in Log web gateway every browser and the host itself reach Log through, as Organigram draws it. */
+const WEB_ROUTE: Route = { to: "web:log", kind: "web" };
+
+/** Where a configured device's messages go before they reach a thread: Log web, or the accounts it signs in to. */
+export const routesOf = (
+	links: ReadonlyArray<{ to: string; kind: string }>,
+	accounts: ReadonlyArray<{ id: string; clientId?: string }>,
+): Route[] => {
+	const out: Route[] = [];
+	const seen = new Set<string>();
+	const add = (r: Route) => {
+		if (seen.has(r.to)) return;
+		seen.add(r.to);
+		out.push(r);
+	};
+	for (const lk of links) {
+		if (lk.kind === "direct" || lk.kind === "pwa" || lk.to === "log-web") add({ ...WEB_ROUTE });
+		else if (lk.kind === "device") {
+			const a = accounts.find((x) => x.id === lk.to || x.clientId === lk.to);
+			if (a) add({ to: `app:${a.clientId ?? a.id}`, kind: "account" });
+		}
+	}
+	return out;
+};
 
 export type SourceBook = {
 	sources: Source[];
@@ -37,7 +63,15 @@ export const sourceBook = (home?: string): SourceBook => {
 	const mesh = home ? readInstanceMesh(home) : {};
 	const grants = home ? readMcpClients(home) : [];
 	const devices = (mesh.devices ?? []).map((d) => ({
-		source: { key: `device:${d.id}`, kind: "device", label: d.label, ...(d.sub ? { sub: d.sub } : {}), status: "active", configId: d.id } satisfies Source,
+		source: {
+			key: `device:${d.id}`,
+			kind: "device",
+			label: d.label,
+			...(d.sub ? { sub: d.sub } : {}),
+			status: "active",
+			configId: d.id,
+			routes: routesOf(d.links ?? [], mesh.accounts ?? []),
+		} satisfies Source,
 		name: d.label.toLowerCase(),
 		// Its own name decides; the longer texts only when the name says nothing.
 		kind: [d.label, d.id, d.sub, d.role].map((t) => kindOf(t ?? "")?.id).find(Boolean),
@@ -65,7 +99,7 @@ export const sourceBook = (home?: string): SourceBook => {
 		const like = kind && devices.find((d) => d.kind === kind.id);
 		if (like) return like.source;
 		const as = kind ?? (!name || ADDRESS.test(name) ? UNNAMED : { id: slug(name) || UNNAMED.id, label: name });
-		return { key: `device:${as.id}`, kind: "device", label: as.label, status: "active" };
+		return { key: `device:${as.id}`, kind: "device", label: as.label, status: "active", routes: [{ ...WEB_ROUTE }] };
 	};
 	const seen = new Map<string, Source | undefined>();
 	const once = (ref: string) => {
