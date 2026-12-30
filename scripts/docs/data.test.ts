@@ -5,7 +5,8 @@ import { describe, test } from "node:test";
 import { CAPABILITIES as CAPABILITY_ROWS } from "./capabilities-data.ts";
 import { CAPABILITIES, renderSystemMapTable, verifyCapabilities } from "./capabilities.ts";
 import { DOCS_DATA, docsDataProblem } from "./inputs.ts";
-import { LLMS_SECTIONS as LLMS_ROWS } from "./llms-data.ts";
+import { guideLink, renderGuide, renderMarkdown } from "./guides.ts";
+import { PUBLICATION } from "./publication-data.ts";
 import { LLMS_SECTIONS, renderLlms } from "./llms.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -22,13 +23,13 @@ function importClosure(file: string, seen = new Set<string>()): Set<string> {
 
 describe("docs data modules", () => {
 	test("the checked-in modules are data only, in the classifier's grammar", () => {
-		assert.deepEqual([...DOCS_DATA.keys()], ["scripts/docs/capabilities-data.ts", "scripts/docs/llms-data.ts"]);
+		assert.deepEqual([...DOCS_DATA.keys()], ["scripts/docs/capabilities-data.ts", "scripts/docs/publication-data.ts"]);
 		for (const file of DOCS_DATA.keys()) assert.equal(docsDataProblem(file, read(file)), undefined, file);
 	});
 
 	test("the checkers render and verify exactly the rows in the data modules", () => {
 		assert.equal(CAPABILITIES, CAPABILITY_ROWS);
-		assert.equal(LLMS_SECTIONS, LLMS_ROWS);
+		assert.equal(LLMS_SECTIONS, PUBLICATION.llms);
 		assert.deepEqual(verifyCapabilities(ROOT), []);
 	});
 
@@ -39,6 +40,62 @@ describe("docs data modules", () => {
 		const table = renderSystemMapTable(anchors);
 		assert.equal(html.split(table).length, 2, "the rendered table appears exactly once in docs/index.html");
 		assert.equal(renderLlms(read("README.md")), read("docs/llms.txt"));
+	});
+
+	test("only reviewed guides appear, under one parent, with real tool and section targets", () => {
+		const html = read("docs/index.html");
+		const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1]));
+		const nav = html.split('<nav aria-label="Docs">')[1].split("</nav>")[0];
+		assert.deepEqual([...nav.replaceAll("&amp;", "&").matchAll(/<a href="#([^"]+)">([^<]+)<\/a>/g)].map(m => m.slice(1)),
+			[["introduction", "Introduction"], ["running-your-own", "Devices & accounts"], ["architecture", "Chat & threads"],
+				["files-folders", "Files & folders"], ["models", "Multiplexer"], ["plugins", "Plugins"],
+				["mcp", "MCP"], ["config-reference", "Configuration"], ["api-reference", "Reference"]]);
+		assert.doesNotMatch(html, /<details[^>]*data-doc-part/);
+		for (const [, id] of html.matchAll(/data-doc-part="([^"]+)"/g)) {
+			assert.ok(html.includes(`<section id="${id}" data-doc-part="${id}"`), id);
+			assert.ok(html.includes(`<h2 class="part-title"><a href="#${id}">`), id);
+		}
+		for (const guide of PUBLICATION.guides) {
+			assert.ok(html.includes(`data-doc-part="${guide.id}"`));
+			for (const { id } of guide.sections) assert.ok(ids.has(id), id);
+			assert.ok(!html.includes(`/blob/main/docs/${guide.source}.md`), guide.source);
+		}
+		for (const [root, children] of Object.entries({
+			mcp: ["mcp-setup", "mcp-grants", "mcp-job_events_poll", "mcp-job_receipt", "mcp-events", "mcp-gateway", "mcp-tsnet"],
+			"api-reference": ["http-reference", "codemode-reference", "module-reference", "mod-server"],
+			"config-reference": ["config-ir", "cfg-threads", "system.plugins"],
+			introduction: ["quickstart", "system-map"],
+			"running-your-own": ["account-routing", "set-up-private-access"],
+			architecture: ["history", "standing-rules", "codemode"],
+			"files-folders": ["library", "file-sharing", "files-artifacts"],
+			models: ["rex", "worker-models"],
+			plugins: ["plugin-selection", "plugin-contract-LogPlugin", "plugin-contract-PluginSetupContext"],
+		})) {
+			const page = html.split(`<section id="${root}"`)[1].split("<footer>")[0];
+			assert.ok(page.includes(`data-find="${root}"`));
+			for (const id of children) assert.ok(page.includes(`id="${id}"`), id);
+		}
+		for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.has(id), id);
+		assert.ok(html.includes('href="#mcp-job_events_poll"><code>job_events_poll</code>'));
+		assert.ok(!html.includes("ui-modernization-plan.md"));
+	});
+
+	test("guide inputs fail closed on arbitrary links, private text or stale heading references", () => {
+		assert.equal(guideLink("scoped-mcp.md#usage-by-thread"), "#mcp-usage");
+		for (const bad of ["javascript:bad", "https://example.org", "../secret", "scoped-mcp.md#removed"]) assert.throws(() => guideLink(bad));
+		const guide = PUBLICATION.guides[0];
+		assert.throws(() => renderGuide(guide, "# Title", new Set()), /Missing guide/);
+		assert.throws(() => renderGuide(guide, "# Title\n\n/Users/someone/secret", new Set()), /Private content/);
+	});
+
+	if ("Bun" in globalThis) test("the guide renderer escapes code, rejects active content and links known tools only", () => {
+		const tools = new Set(["job_receipt"]);
+		const html = renderMarkdown("`job_receipt` `unknown`\n\n    <script>alert(1)</script>", tools);
+		assert.ok(html.includes('href="#mcp-job_receipt"'));
+		assert.ok(!html.includes("#mcp-unknown"));
+		assert.ok(html.includes("&lt;script&gt;") && !html.includes("<script>"));
+		for (const bad of ["<script>x</script>", "![image](https://example.org)", "[click](javascript:alert)"])
+			assert.throws(() => renderMarkdown(bad, tools));
 	});
 
 	test("the change-scope classifier never loads a data module", () => {

@@ -208,8 +208,8 @@ the affected domains before selecting a signed-in candidate. A fleet switch incl
 and both sets of overrides. A single-thread switch resolves thread and room policy and holds on conflicts.
 A failed switch never continues the turn.
 
-The controller accepts trusted payer observations through `entitlements`. Production supplies none today.
-Consequently automatic recovery can only choose a configured IP-loopback Local endpoint. If none is available,
+The controller accepts trusted payer observations through `entitlements`. Without them,
+automatic recovery can only choose a configured IP-loopback Local endpoint. If none is available,
 the controller reports a hold. Explicit model choices remain available. The Usage shadow setting controls
 reporting independently of this safety check.
 

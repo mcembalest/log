@@ -73,6 +73,12 @@ nix eval --json .#logConfig > ~/.log-server/config.json
 
 When `<instance>/plugins/personal.ts` (or `<instance>/index.ts`) exports `createInstance(core)`, `server/optional.ts` passes the running release's own core modules (`places`, `integrations`, `state`, `secrets`, `safegit`, `night`, `reading`, `feedback`) into it. External plugins need no relative paths back into the core repo, avoid split-singleton imports across releases, and remain fault-isolated through `server/plugins.ts`.
 
+### Plugin selection
+
+`LOG_PLUGINS` overrides `system.plugins` at startup. Use a comma-separated list of names, `all` for every registered plugin or `off` to disable them. An empty environment value selects all. Without the override, selecting the full settings list also admits additional registered names. A narrower list filters by name. The `scoped-mcp` listener also requires `LOG_MCP_PORT`.
+
+Only load trusted code. Setup receives the host context, including its token. A required plugin that fails setup stops startup. Other setup failures appear in plugin status. For requests, the first handler that returns true takes responsibility for the response.
+
 ## Releases and rollback
 
 `bun scripts/deploy.ts` builds each release into an isolated `<LOG_HOME>/releases/<releaseId>` directory:
@@ -81,7 +87,7 @@ When `<instance>/plugins/personal.ts` (or `<instance>/index.ts`) exports `create
 2. Reuses content-addressed dependency caches under `<LOG_HOME>/deps/<hash>` and builds isolated `web/dist` + `web/dist-runtime` assets.
 3. Validates database schema compatibility and active settings generation.
 4. Boots an isolated canary on ephemeral ports and verifies `/api/health` (`sha`, `instanceSha`, assets, observational `/api/config/file`, and any affected-behavior check).
-5. Drains active conversations and worker jobs, swaps `<LOG_HOME>/live` atomically, restarts the service, and rolls back automatically if verification fails.
+5. Gives active conversation turns a grace period without waiting for worker jobs, swaps `<LOG_HOME>/live` atomically, restarts the service, and rolls back automatically if verification fails.
 
 If Log itself is down, `sh scripts/recover.sh` restores `<LOG_HOME>/live-prev` (core + web + snapshotted instance together) using only POSIX shell and `curl`.
 

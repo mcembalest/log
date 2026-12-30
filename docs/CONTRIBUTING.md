@@ -21,7 +21,7 @@ Once a change is committed, `bash scripts/check-public.sh auto` runs only what i
 | Scope | Diff | Checks |
 | --- | --- | --- |
 | `docs-prose` | README.md, markdown in `docs/`, and the generated files there | Docs, test inventory, docs tests |
-| `docs-data` | The same plus edits to [capabilities-data.ts](../scripts/docs/capabilities-data.ts) or [llms-data.ts](../scripts/docs/llms-data.ts), which must stay data only: string literals, arrays, objects, `+` and vocabulary names | Those, a type check of the data inside the docs check, and the change-scope policy tests |
+| `docs-data` | The same plus edits to [capabilities-data.ts](../scripts/docs/capabilities-data.ts) or [publication-data.ts](../scripts/docs/publication-data.ts), which must stay data only: string literals, arrays, objects, `+` and vocabulary names | Those, a type check of the data inside the docs check, and the change-scope policy tests |
 | `docs-diagram-asset` | `docs-prose` plus `thread-map.template.svg` or `thread-map.svg` | Those and the web build |
 | `full` | Anything else, including the docs generator and checkers (`capabilities.ts`, `llms.ts`), docs data with the headline diagram, renames, deletions and any diff it can’t read | Everything |
 
@@ -44,7 +44,7 @@ For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1
 | Code Mode circuits and the docs’ figures | [pilot.ts](../scripts/docs/pilot.ts) (synthetic scripts, drawn by the app’s parser; the teach graphs come from [graphs.ts](../web/src/components/teach/graphs.ts)) |
 | The introduction’s compact thread overview and the Code Mode guide’s detail | [codemode-map.ts](../scripts/docs/codemode-map.ts) (its scripts, versions and wires; the small diagram in its corner is the headline itself) |
 | Page order, headings, captions and links | [build-docs.ts](../scripts/build-docs.ts) |
-| [llms.txt](llms.txt) file list and descriptions | [llms-data.ts](../scripts/docs/llms-data.ts) (an explicit allowlist of public markdown; its rules are in [llms.ts](../scripts/docs/llms.ts)) |
+| Chapter order, figures, guide sections, links and [llms.txt](llms.txt) resources | [publication-data.ts](../scripts/docs/publication-data.ts) (an explicit allowlist of public markdown; its rules are in [llms.ts](../scripts/docs/llms.ts)) |
 | The system map's capability rows | [capabilities-data.ts](../scripts/docs/capabilities-data.ts) (each row's sources and grounding tokens; [capabilities.ts](../scripts/docs/capabilities.ts) checks and renders them) |
 | Search, navigation and styling | [client.js](../scripts/docs/client.js) and [style.css](../scripts/docs/style.css) |
 | Colors and fonts, for the page and its pictures | [LOG_PUBLIC_SCHEME](../web/src/lib/visual-tokens.ts) via [theme.ts](../scripts/docs/theme.ts). |
