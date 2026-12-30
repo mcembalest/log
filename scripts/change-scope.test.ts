@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { describe, test } from "node:test";
+import { after as afterAll, describe, test } from "node:test";
 import { DOCS_DATA, OVERVIEW_LAYOUT } from "./docs/inputs.ts";
 import { classifyChanges, classifyRange, classifyWorktree, parseRawDiff, type ChangeEntry } from "./change-scope.ts";
 
@@ -217,6 +217,8 @@ describe("change scope policy", () => {
 	});
 });
 
+/** Lets pending child-process output and exits be handled between synchronous stretches. */
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 type Ran = { status: number | null; stdout: string; stderr: string };
 const run = (cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) =>
 	new Promise<Ran>((resolve, reject) => {
@@ -229,9 +231,12 @@ const run = (cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) =
 		child.on("close", (status) => resolve({ status, stdout, stderr }));
 	});
 
-/** A repo holding this checkout's tracked and new files, committed on main, with full history. */
-function repoCopy(): { dir: string; repo: string; base: string } {
-	const dir = mkdtempSync(join(tmpdir(), "change-scope-"));
+/** This checkout's tracked and new files, committed on main, with full history. Copying and hashing the checkout is the
+ * slow part, so it happens once per run; the pack makes each clone of it a hardlink and a checkout. Nothing writes to it. */
+let template: { dir: string; repo: string; base: string } | undefined;
+function fixture(): { repo: string; base: string } {
+	if (template) return template;
+	const dir = mkdtempSync(join(tmpdir(), "change-scope-template-"));
 	const repo = join(dir, "repo");
 	const listed = execFileSync("git", ["-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 1 << 26 });
 	for (const f of new Set(listed.split("\0").filter(Boolean))) {
@@ -239,7 +244,24 @@ function repoCopy(): { dir: string; repo: string; base: string } {
 		cpSync(join(ROOT, f), join(repo, f), { verbatimSymlinks: true });
 	}
 	git(repo, "init", "-q", "-b", "main");
-	return { dir, repo, base: commit(repo) };
+	// Light compression: these objects live for one run.
+	git(repo, "config", "core.looseCompression", "0");
+	git(repo, "config", "pack.compression", "1");
+	const base = commit(repo);
+	git(repo, "repack", "-a", "-d", "-q", "--window=0");
+	template = { dir, repo, base };
+	return template;
+}
+afterAll(() => template && rmSync(template.dir, { recursive: true, force: true }));
+
+/** A repo of its own holding the fixture: main at base, full history, no remote. */
+const cloneArgs = (repo: string) => ["clone", "-q", "--local", "--origin", "fixture", fixture().repo, repo];
+function repoCopy(): { dir: string; repo: string; base: string } {
+	const dir = mkdtempSync(join(tmpdir(), "change-scope-"));
+	const repo = join(dir, "repo");
+	execFileSync("git", cloneArgs(repo), { env: GIT_ENV, stdio: "ignore" });
+	git(repo, "remote", "remove", "fixture");
+	return { dir, repo, base: fixture().base };
 }
 function commit(repo: string): string {
 	git(repo, "add", "-A");
@@ -252,12 +274,16 @@ const replaceIn = (repo: string, file: string, from: string, to: string) => {
 	writeFileSync(join(repo, file), text.replace(from, to));
 };
 
-describe("change scope over real git history", () => {
-	test("statuses, content, bases and history", (t) => {
+// Each test has its own clone of the fixture, so they run at the same time: the check-public cases spend theirs in
+// child processes, and the history test yields between its synchronous cases to let them be heard.
+describe("change scope over real git history", { concurrency: true }, () => {
+	test("statuses, content, bases and history", async (t) => {
 		const { dir, repo, base } = repoCopy();
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
-		// Each case is one commit on base.
-		const after = (change: () => void) => {
+		// Each case is one commit on base. Git runs synchronously here, so each case first lets the check-public cases'
+		// child processes be heard.
+		const after = async (change: () => void) => {
+			await tick();
 			git(repo, "checkout", "-q", "--detach", base);
 			change();
 			const head = commit(repo);
@@ -268,30 +294,30 @@ describe("change scope over real git history", () => {
 		const layout = (source: string) => writeFileSync(join(repo, OVERVIEW_LAYOUT), source);
 		const valid = () => layout('{"turnGap":48,"scalePercent":42}\n');
 		assert.equal(scopeOf(OVERVIEW_LAYOUT), "full", "no candidate bytes");
-		assert.equal(after(() => {
+		assert.equal((await after(() => {
 			valid();
 			assert.equal(classifyWorktree(repo, base).mode, "docs-prose");
 			append("docs/thread-overview.svg", "\n");
-		}).mode, "docs-prose");
-		assert.equal(after(() => { valid(); append(TEMPLATE, "<!-- note -->"); }).mode, "docs-diagram-asset");
+		})).mode, "docs-prose");
+		assert.equal((await after(() => { valid(); append(TEMPLATE, "<!-- note -->"); })).mode, "docs-diagram-asset");
 		for (const path of ["scripts/docs/codemode-map.ts", ".github/workflows/public.yml", "server/config.ts"])
-			assert.equal(after(() => { valid(); append(path); }).mode, "full");
+			assert.equal((await after(() => { valid(); append(path); })).mode, "full");
 		for (const text of ["{", '{"scalePercent":42,"turnGap":48,"markup":"<script/>"}']) {
-			assert.equal(after(() => {
+			assert.equal((await after(() => {
 				layout(text);
 				assert.equal(classifyWorktree(repo, base).mode, "full");
-			}).mode, "full");
+			})).mode, "full");
 		}
-		const prose = after(() => append("docs/observe.md"));
+		const prose = await after(() => append("docs/observe.md"));
 		assert.deepEqual([prose.mode, prose.files], ["docs-prose", ["docs/observe.md"]]);
-		assert.equal(after(() => append(TEMPLATE, "<!-- note -->\n")).mode, "docs-diagram-asset");
+		assert.equal((await after(() => append(TEMPLATE, "<!-- note -->\n"))).mode, "docs-diagram-asset");
 		// Docs data: the committed text decides, read from head.
-		const rows = after(() => (replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "Synthetic fixture. '), append("docs/llms.txt", "\n")));
+		const rows = await after(() => (replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "Synthetic fixture. '), append("docs/llms.txt", "\n")));
 		assert.deepEqual([rows.mode, rows.files], ["docs-data", ["docs/llms.txt", PUBLICATION_DATA]]);
-		assert.equal(after(() => {
+		assert.equal((await after(() => {
 			replaceIn(repo, CAPS_DATA, 'status: "proposed"', 'status: "pro" + "posed"');
 			assert.equal(classifyWorktree(repo, base).mode, "docs-data");
-		}).mode, "docs-data");
+		})).mode, "docs-data");
 		for (const [name, change, why] of [
 			["a call in a data module", () => append(CAPS_DATA, "process.exit(1);\n"), /^invalid docs data/],
 			["a data module renamed", () => renameSync(join(repo, PUBLICATION_DATA), join(repo, "scripts/docs/llms-rows.ts")), /^deletion|^rename/],
@@ -300,7 +326,7 @@ describe("change scope over real git history", () => {
 			["data with its checker", () => (replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "x '), append("scripts/docs/llms.ts")), /^mixed/],
 			["data with a headline edit", () => (replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "x '), append(TEMPLATE, "<!-- note -->")), /headline diagram/],
 		] as const) {
-			const r = after(change);
+			const r = await after(change);
 			assert.equal(r.mode, "full", name);
 			assert.match(r.reason, why, name);
 		}
@@ -320,17 +346,19 @@ describe("change scope over real git history", () => {
 			["newline in a name", () => writeFileSync(join(repo, "docs/a\nmode=docs-prose.md"), "x\n"), /^control character/],
 		];
 		for (const [name, change, why] of cases) {
-			const r = after(change);
+			const r = await after(change);
 			assert.equal(r.mode, "full", name);
 			assert.match(r.reason, why, name);
 		}
 		// A gitlink has no directory for `git add -A` to keep, so commit the index as it is.
+		await tick();
 		git(repo, "checkout", "-q", "--detach", base);
 		git(repo, "update-index", "--add", "--cacheinfo", `160000,${base},docs/sub.md`);
 		git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "submodule");
 		assert.match(classifyRange(repo, base, git(repo, "rev-parse", "HEAD")).reason, /^submodule/);
 		git(repo, "checkout", "-q", "--force", "--detach", base);
 
+		await tick();
 		for (const [b, h, why] of [
 			[ZERO, prose.head, /zero/],
 			[prose.head, ZERO, /zero/],
@@ -347,6 +375,7 @@ describe("change scope over real git history", () => {
 		assert.match(classifyRange(dir, base, prose.head).reason, /git error/);
 
 		// A PR behind main shows only its own files. A push that isn't a fast-forward drops commits, so it is full.
+		await tick();
 		git(repo, "checkout", "-q", "main");
 		append("log.ts");
 		const moved = commit(repo);
@@ -355,6 +384,7 @@ describe("change scope over real git history", () => {
 		assert.equal(classifyRange(repo, base, prose.head, { linear: true }).mode, "docs-prose");
 
 		// `clean`: the files on disk must be the commit that was classified.
+		await tick();
 		assert.match(classifyRange(repo, base, prose.head, { clean: true }).reason, /not the commit checked out/);
 		git(repo, "checkout", "-q", "--detach", prose.head);
 		symlinkSync(dir, join(repo, "node_modules"));
@@ -365,16 +395,17 @@ describe("change scope over real git history", () => {
 		const orphan = git(repo, "commit-tree", "-m", "orphan", `${prose.head}^{tree}`);
 		assert.match(classifyRange(repo, base, orphan).reason, /git error|merge base/);
 		const shallow = join(dir, "shallow");
-		execFileSync("git", ["clone", "-q", "--depth", "1", "--branch", "main", `file://${repo}`, shallow], { env: GIT_ENV, stdio: "ignore" });
+		const cloned = await run("git", ["clone", "-q", "--depth", "1", "--branch", "main", `file://${repo}`, shallow], dir, GIT_ENV);
+		assert.equal(cloned.status, 0, cloned.stderr);
 		assert.match(classifyRange(shallow, base, moved).reason, /shallow/);
 	});
 
-	// Every case runs the real script in its own copy of the repo, so the cases run at the same time.
-	test("check-public.sh auto lands real docs edits on the fast path and everything else on the full one", { concurrency: Math.min(4, availableParallelism()) }, async (t) => {
-		const { dir, repo, base } = repoCopy();
+	// Every case runs the real script in its own clone of the fixture, so the cases run at the same time: as many at once
+	// as there are cores, up to every case, since each case runs one Bun process at a time.
+	test("check-public.sh auto lands real docs edits on the fast path and everything else on the full one", { concurrency: Math.max(2, Math.min(12, availableParallelism())) }, async (t) => {
+		const { base } = fixture();
+		const dir = mkdtempSync(join(tmpdir(), "change-scope-"));
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
-		// Reuse the locked compiler in this throwaway checkout. Installs and web builds here are stubs.
-		symlinkSync(join(ROOT, "web/node_modules"), join(repo, "web/node_modules"), "dir");
 		const bin = join(dir, "bin");
 		mkdirSync(bin);
 		const realBun = execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
@@ -393,7 +424,12 @@ describe("change scope over real git history", () => {
 					const own = mkdtempSync(join(dir, "case-"));
 					const copy = join(own, "repo");
 					const log = join(own, "steps.log");
-					cpSync(repo, copy, { recursive: true, verbatimSymlinks: true });
+					// Cloned without blocking, so the other cases' Bun processes keep their output flowing meanwhile.
+					const cloned = await run("git", cloneArgs(copy), own, GIT_ENV);
+					assert.equal(cloned.status, 0, cloned.stderr);
+					git(copy, "remote", "remove", "fixture");
+					// Reuse the locked compiler in this throwaway checkout. Installs and web builds here are stubs.
+					symlinkSync(join(ROOT, "web/node_modules"), join(copy, "web/node_modules"), "dir");
 					// node:test marks its children; the nested suite must run as its own.
 					const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, STEPS_LOG: log, NODE_TEST_CONTEXT: undefined };
 					await body({
@@ -556,35 +592,39 @@ describe(".github/workflows/public.yml", () => {
 		for (const job of ["CLASSIFY", "DOCS_WEB", "NODE_TESTS", "BUN_TESTS"]) for (const result of ["skipped", "cancelled", "failure", ""]) assert.ok(!passes({ ...ok, [job]: result }), `${job}=${result}`);
 	});
 
-	test("the classify step is full without a usable base, and when CI or tooling changed", (t) => {
+	test("the classify step is full without a usable base, and when CI or tooling changed", async (t) => {
 		const { dir, repo, base } = repoCopy();
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		const step = script(steps("classify").at(-1)!);
-		const run = (BASE_SHA: string, HEAD_SHA: string, LINEAR = "") => {
-			const out = join(dir, "out");
-			writeFileSync(out, "");
-			const r = spawnSync("bash", ["-c", step], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE_SHA, HEAD_SHA, LINEAR, GITHUB_OUTPUT: out } });
+		// Each run has its own output file, so runs against the same checkout can go at once; the step only reads.
+		const classify = async (BASE_SHA: string, HEAD_SHA: string, LINEAR = "") => {
+			const out = mkdtempSync(join(dir, "out-"));
+			const output = join(out, "github-output");
+			writeFileSync(output, "");
+			const r = await run("bash", ["-c", step], repo, { ...process.env, BASE_SHA, HEAD_SHA, LINEAR, GITHUB_OUTPUT: output });
 			assert.equal(r.status, 0, r.stderr);
-			return readFileSync(out, "utf8");
+			return readFileSync(output, "utf8");
 		};
 		writeFileSync(join(repo, "docs/observe.md"), "# Observe\n");
 		const docs = commit(repo);
-		for (const linear of ["", "--linear"]) assert.equal(run(base, docs, linear), "mode=docs-prose\nreason=only public docs\nfiles=1\n");
-		for (const bad of ["", ZERO, "1".repeat(40)]) assert.match(run(bad, docs), /^mode=full\nreason=.+\nfiles=.+\n$/);
+		await Promise.all([
+			...["", "--linear"].map(async (linear) => assert.equal(await classify(base, docs, linear), "mode=docs-prose\nreason=only public docs\nfiles=1\n")),
+			...["", ZERO, "1".repeat(40)].map(async (bad) => assert.match(await classify(bad, docs), /^mode=full\nreason=.+\nfiles=.+\n$/)),
+		]);
 		// The docs data modules are the one part of scripts/ the classifier may judge: it reads them as text only.
 		const rows = (() => {
 			replaceIn(repo, PUBLICATION_DATA, 'note: "', 'note: "Synthetic fixture. ');
 			return commit(repo);
 		})();
-		assert.equal(run(docs, rows), "mode=docs-data\nreason=only public docs and docs data\nfiles=1\n");
+		assert.equal(await classify(docs, rows), "mode=docs-data\nreason=only public docs and docs data\nfiles=1\n");
 		// Anything Bun loads to run the classifier is as good as the classifier.
 		for (const [file, text] of [["bunfig.toml", '\npreload = ["./x.ts"]\n'], ["web/src/lib/vocabulary.ts", "\n"], ["scripts/docs/inputs.ts", "\n"]]) {
 			git(repo, "checkout", "-q", "--detach", rows);
 			writeFileSync(join(repo, file), readFileSync(join(repo, file), "utf8") + text);
-			assert.match(run(rows, commit(repo)), /^mode=full\nreason=CI or tooling changed/, file);
+			assert.match(await classify(rows, commit(repo)), /^mode=full\nreason=CI or tooling changed/, file);
 		}
 		// A classifier that approves everything doesn't get to approve itself.
 		writeFileSync(join(repo, "scripts/change-scope.ts"), 'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.GITHUB_OUTPUT!, "mode=docs-prose\\n");\n');
-		assert.match(run(base, commit(repo)), /^mode=full\n/);
+		assert.match(await classify(base, commit(repo)), /^mode=full\n/);
 	});
 });
