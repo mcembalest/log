@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 920" width="1300" height="920" role="img" aria-labelledby="t d">
 <title id="t">Log threads across devices and evolving files</title>
-<desc id="d">A person connects to Log through the private web interface or an authorized MCP client. Main chat branches into nested groups of threads. Time runs down each conversation alongside successive versions of its file. Red and green lines connect requests and results to worker terminals below.</desc>
+<desc id="d">A person connects to Log through the private web interface or an authorized MCP client. Main chat branches into nested groups of threads. Time runs down each conversation alongside successive versions of its file. Lines connect requests and results to worker terminals below.</desc>
 <defs>
     <g id="terminal-prompt" fill="none" stroke="{{color.surface}}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
       <path d="M0 -4L4 0L0 4M6 4H11"/>

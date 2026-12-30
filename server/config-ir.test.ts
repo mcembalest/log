@@ -18,13 +18,13 @@ const tempHome = (t: { after: (fn: () => void) => void }, db = true): string => 
 };
 const tsSource = (body: string): string => `import { defineLog } from ${JSON.stringify(DEFINE_LOG_MODULE)};\nexport default defineLog(${body});\n`;
 
-const NESTED = { visual: { preset: "ap-green", scale: 0.9 }, threads: { model: "NeonApi", compactAt: 300_000 } } as const;
-const FLAT = { "visual.preset": "ap-green", "visual.scale": 0.9, "threads.model": "NeonApi", "threads.compactAt": 300_000 } as const;
+const NESTED = { visual: { preset: "studio", scale: 0.9 }, threads: { model: "NeonApi", compactAt: 300_000 } } as const;
+const FLAT = { "visual.preset": "studio", "visual.scale": 0.9, "threads.model": "NeonApi", "threads.compactAt": 300_000 } as const;
 
 test("defineLog: nested groups and flat dot paths compile to the same validated minimal overrides", () => {
 	const nested = compileConfigIR(defineLog(NESTED));
 	const flat = compileConfigIR(defineLog(FLAT));
-	const mixed = compileConfigIR({ visual: { preset: "ap-green" }, "visual.scale": 0.9, threads: { model: "NeonApi", compactAt: 300_000 } });
+	const mixed = compileConfigIR({ visual: { preset: "studio" }, "visual.scale": 0.9, threads: { model: "NeonApi", compactAt: 300_000 } });
 	assert.equal(nested.ok, true, nested.errors.join("; "));
 	assert.equal(nested.sourceKind, "ts");
 	assert.equal(nested.version, 1);

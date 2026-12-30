@@ -2,7 +2,7 @@
 //
 //   import { defineLog } from "./live/server/define-log.ts"; // or <log checkout>/server/define-log.ts
 //   export default defineLog({
-//     visual: { preset: "ap-green", scale: 0.9 },
+//     visual: { preset: "studio", scale: 0.9 },
 //     threads: { model: "NeonApi", compactAt: 300_000 },
 //     constraints: [{ name: "lean-threads", assert: [{ path: "threads.lean", op: "eq", value: true }] }],
 //   });
