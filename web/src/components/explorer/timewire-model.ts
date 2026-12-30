@@ -659,9 +659,9 @@ export function axisTickDays(days: string[], cutE: number, win: number): number[
   return ticks
 }
 
-/** Format a server-derived moment cleanly as "Nov 14: thickest shield". */
+/** Format a server-derived moment cleanly as "Nov 14: most AI workers". */
 export function formatMomentLabel(m: TimewireMoment): string {
-  return `${formatIsoDay(m.date)}: ${m.label.toLowerCase()}`
+  return `${formatIsoDay(m.date)}: ${m.label.charAt(0).toLowerCase()}${m.label.slice(1)}`
 }
 
 /** Undirected daily base-pair bond between two rendered fibers, preserving directional counts. */

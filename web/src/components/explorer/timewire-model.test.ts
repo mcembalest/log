@@ -142,9 +142,9 @@ const sampleData = (): TimewireData => ({
     { from: "app:gpt", fromKind: "source", to: 1, day: 11, count: 2 },
   ],
   moments: [
-    { id: "first_wire", day: 3, date: "2026-11-01", label: "First wire joins", value: 1 },
-    { id: "peak_shield", day: 5, date: "2026-11-03", label: "Thickest shield", value: 19 },
-    { id: "peak_crosstalk", day: 10, date: "2026-11-08", label: "Most cross-talk", value: 10 },
+    { id: "first_wire", day: 3, date: "2026-11-01", label: "First thread joins", value: 1 },
+    { id: "peak_shield", day: 5, date: "2026-11-03", label: "Most AI workers", value: 19 },
+    { id: "peak_crosstalk", day: 10, date: "2026-11-08", label: "Most thread messages", value: 10 },
   ],
 })
 
@@ -337,7 +337,7 @@ describe("timewire-model", () => {
     expect(activityAt(data.threads[0], 0, 100)).toBeCloseTo(1, 5)
     expect(activityAt(data.threads[1], 3, 100)).toBeCloseTo(0.5, 5)
     expect(activityAt(data.threads[1], 2, 100)).toBe(0)
-    expect(formatMomentLabel(data.moments[1])).toBe("Nov 3: thickest shield")
+    expect(formatMomentLabel(data.moments[1])).toBe("Nov 3: most AI workers")
   })
 
   it("computes theme shades and dynamic axis ticks across phone widths", () => {

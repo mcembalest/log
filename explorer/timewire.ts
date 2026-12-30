@@ -638,13 +638,13 @@ export const timewire = async ({
 			id: "first_wire",
 			day: firstWireDay,
 			date: days[firstWireDay],
-			label: "First wire joins",
+			label: "First thread joins",
 			value: firstWireCount,
 		});
 	}
-	pushPeak("peak_shield", "Thickest shield", daily.runsAgent);
-	pushPeak("peak_crosstalk", "Most cross-talk", crosstalkByDay);
-	pushPeak("peak_user", "Most messages", daily.user);
+	pushPeak("peak_shield", "Most AI workers", daily.runsAgent);
+	pushPeak("peak_crosstalk", "Most thread messages", crosstalkByDay);
+	pushPeak("peak_user", "Most messages from you", daily.user);
 	pushPeak("peak_active", "Most active threads", daily.activeThreads);
 	moments.sort((a, b) => a.day - b.day);
 
