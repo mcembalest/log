@@ -43,7 +43,7 @@ const forbidden = (): never => { throw Error("Unexpected HTML, image or nested h
 
 // Text nodes (including code) are escaped exactly once. Only renderer-owned markup is emitted.
 export function renderMarkdown(body: string, tools: ReadonlySet<string>) {
-	return Bun.markdown.render(body, {
+	const html = Bun.markdown.render(body, {
 		text: esc, html: forbidden, image: forbidden, heading: forbidden,
 		paragraph: tag("p"), emphasis: tag("em"), strong: tag("strong"), listItem: tag("li"),
 		list: (s, { ordered }) => tag(ordered ? "ol" : "ul")(s),
@@ -53,6 +53,11 @@ export function renderMarkdown(body: string, tools: ReadonlySet<string>) {
 		codespan: s => tools.has(s) ? `<a href="#mcp-${esc(s)}"><code>${s}</code></a>` : `<code>${s}</code>`,
 		link: (s, { href }) => `<a href="${esc(guideLink(href))}">${s}</a>`,
 	}, { tables: true });
+	// Serialized names (artifact.version_created, etc.) and source paths stay verbatim.
+	const prose = html.replace(/<code>[\s\S]*?<\/code>|<[^>]+>/g, "");
+	const stale = /\b(?:Explorer(?:[’']s| view)|artifact threads?|other rooms)\b/.exec(prose);
+	if (stale) throw Error("Retired guide wording: " + stale[0]);
+	return html;
 }
 
 export function renderGuide(guide: Guide, markdown: string, tools: ReadonlySet<string>) {

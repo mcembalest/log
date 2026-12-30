@@ -249,11 +249,9 @@ main {
 	min-width: 0;
 	padding: calc(36px * var(--scale)) 0 60px;
 }
-section,
-.module-view,
-.fig,
-h2,
-tr {
+/* Deep links inside expanded guides need the same sticky-header clearance as section titles. */
+main [id],
+.module-view {
 	scroll-margin-top: 66px;
 }
 h1,

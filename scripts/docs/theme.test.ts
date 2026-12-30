@@ -8,7 +8,7 @@ import { codeLines, highlightJs, syntaxCss } from "./highlight.ts";
 import { iconCss } from "./icons.ts";
 import { matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
 import { codemodeMapProblems, headlineInset } from "./codemode-map.ts";
-import { CIRCUITS, circuitGraph, codemodeMapSvg } from "./pilot.ts";
+import { CIRCUITS, circuitGraph, circuitWireProblems, codemodeMapSvg, visualProblems } from "./pilot.ts";
 import { compileHeadlineSvg, docsThemeCss, headlineTokens, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -157,6 +157,7 @@ describe("docs CSS variables", () => {
 		assert.equal(css.get("--scale"), "1.1");
 		const style = read("scripts/docs/style.css");
 		assert.doesNotMatch(style, /1px solid var\(--(?:line|frame)\)|border-radius: 4px/);
+		assert.match(style, /main \[id\],[^{]*\{\s*scroll-margin-top: 66px;/);
 		assert.ok(style.includes("--font-sans: var(--font-text)"));
 		assert.ok(style.includes("--font-mono: var(--font-code)"));
 		const guide = read("docs/index.html");
@@ -252,6 +253,44 @@ test("only bounded inert overview dimensions are valid", () => {
 	}
 	for (const text of ["{", '{"scalePercent":43,"scalePercent":42,"turnGap":47}', '{"scalePercent":43,"turnGap":47,"__proto__":{}}', " ".repeat(257) + read(OVERVIEW_LAYOUT)])
 		assert.equal(overviewLayout(text), undefined);
+});
+
+test("offline figures reject broken assets, unresolved labels and missing ink", () => {
+	assert.deepEqual(visualProblems('<img src="missing.svg"><svg aria-labelledby="lost" fill="var(--d-typo)"></svg>', ""), [
+		"missing accessible target #lost", "missing or invalid embedded SVG", "undefined diagram role --d-typo",
+	]);
+});
+
+test("both circuit layouts keep the parsed wire endpoints and kinds", () => {
+	const { g } = circuitGraph(CIRCUITS.branch);
+	const fig = read("docs/index.html").split('id="fig-branch"')[1].split("</figure>")[0];
+	assert.deepEqual(circuitWireProblems(fig, g), []);
+	for (const broken of [
+		fig.replace(/data-wire="e_1" data-from="[^"]+"/, 'data-wire="e_1" data-from="wrong"'),
+		fig.replace(/data-wire="e_1~1" data-from="[^"]+"/, 'data-wire="e_1~1" data-from="wrong"'),
+		fig.replace(/data-edge="[^"]+" data-role="control"/, 'data-edge="wrong" data-role="data"'),
+	]) assert.ok(circuitWireProblems(broken, g).length);
+});
+
+test("triage and ranking use typed answers and retain the original inputs", async () => {
+	const prompts: string[] = [];
+	const run = (script: string) => runInNewContext(`(async () => {${script}})()`, {
+		m: {},
+		models: { classify: async (_: unknown, { state: { item } }: { state: { item: string } }) => ({
+			answers: { urgent: { probability: Number(item) / 10 }, topic: { choice: "bug", confidence: Number(item) < 3 ? 0.5 : 0.8 } },
+		}) },
+		tools: {
+			read: async ({ path }: { path: string }) => path === "inbox.json" ? '["2","1","4","3"]'
+				: ({ "notes/a.md": "1\n\n2", "notes/b.md": "3\n\n4", "notes/c.md": "5\n\n6" } as Record<string, string>)[path],
+			write: async () => {},
+			llm_query: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return "done"; },
+		},
+	});
+	const { ranked } = await run(CIRCUITS.sys1.script);
+	assert.deepEqual(Array.from(ranked, (row: { item: string }) => row.item), ["4", "3", "2", "1"]);
+	await run(CIRCUITS.pilot.script);
+	assert.equal(prompts[0], "refine: " + Array(6).fill("bug").join("\n"));
+	assert.deepEqual(prompts.slice(3), ["1", "2"]);
 });
 
 test("the escalation circuit sends only low-confidence inputs to the second model", async () => {
