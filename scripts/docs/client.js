@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const pages = [...document.querySelectorAll("section")];
+const pages = [...document.querySelectorAll("main > section")];
 const nav = $("nav"),
 	aside = $("aside"),
 	menu = $("#menu");
@@ -33,11 +33,10 @@ function link(label, id) {
 // Each module is an inert JSON record in the standalone document. Keep just one
 // rendered page, even after following a long chain of imports and re-exports.
 const records = new Map([...document.querySelectorAll("script[data-module]")].map(n => [n.dataset.module, n]));
-const view = document.createElement("section");
-view.dataset.nav = "api-reference";
+const view = document.createElement("div");
+const api = $("#api-reference");
 view.hidden = true;
-$("main").append(view);
-pages.push(view);
+api.querySelector("footer").before(view);
 const element = (tag, text, css) => {
 	const node = document.createElement(tag);
 	if (text) node.textContent = text;
@@ -50,11 +49,10 @@ function renderModule(path) {
 	const [entries, imports, reexports] = JSON.parse(records.get(path).textContent);
 	const system = document.getElementById(path).closest("section");
 	const crumbs = element("div", "", "module-trail");
-	crumbs.append(link("Modules", "module-reference"), " / ", link(system.querySelector("h1").textContent, system.id));
-	view.replaceChildren(crumbs, element("h1", path.slice(path.lastIndexOf("/") + 1)), element("code", path, "module-path"));
+	crumbs.append(link("Modules", "module-reference"), " / ", link(system.previousElementSibling.textContent, system.id));
+	view.replaceChildren(crumbs, element("h2", path.slice(path.lastIndexOf("/") + 1)), element("code", path, "module-path"));
 	view.dataset.file = path;
 	view.className = "module-view";
-	visiblePage = undefined;
 	const seen = new Set();
 	function heading(text, suffix) {
 		const h = element("h2", text);
@@ -141,15 +139,18 @@ function indexModules(add) {
 let index;
 function buildIndex() {
 	const entries = [];
+	let parent = "api-reference";
 	function add(id, title, group, text) {
 		const key = title.toLowerCase();
-		entries.push({ id, title, group, key, haystack: [key, group, text].join(" ").toLowerCase() });
+		entries.push({ id, title, group, key, root: parent, haystack: [key, group, text].join(" ").toLowerCase() });
 	}
 	for (const page of pages) {
-		if (page === view) continue;
+		parent = page.id;
 		const title = page.querySelector("h1").textContent;
 		add(page.id, title, page.querySelector(".eyebrow").textContent, page.querySelector(".lead")?.textContent);
+		for (const part of page.querySelectorAll(":scope > [data-doc-part]")) add(part.dataset.docPart, part.querySelector("summary").textContent, title, "");
 		for (const h of page.querySelectorAll("h2")) {
+			if (view.contains(h)) continue;
 			let text = "";
 			for (let n = h.nextElementSibling; n && n.tagName !== "H2"; n = n.nextElementSibling) {
 				if (!["TABLE", "FOOTER"].includes(n.tagName)) text += " " + n.textContent;
@@ -160,6 +161,7 @@ function buildIndex() {
 			add(row.id, (row.cells[0].querySelector("a, code") ?? row.cells[0]).textContent, title, [...row.cells].map((c) => c.textContent).join(" "));
 		}
 	}
+	parent = "api-reference";
 	return { entries, add };
 }
 let visiblePage, outline = [], activeLink, frame;
@@ -193,8 +195,8 @@ function showPage(page) {
 		} else a.removeAttribute("aria-current");
 	}
 	aside.replaceChildren();
-	const headings = page.querySelectorAll("h2");
-	outline = [...headings].map((heading) => ({ heading, link: link(heading.textContent, heading.id) }));
+	const headings = page.querySelectorAll(page.querySelector("[data-doc-part]") ? ":scope > h2, :scope > [data-doc-part] > summary" : "h2");
+	outline = [...headings].map((heading) => ({ heading, link: link(heading.textContent, heading.id || heading.parentElement.dataset.docPart) }));
 	if (headings.length) {
 		const label = document.createElement("strong");
 		label.textContent = "On this page";
@@ -218,16 +220,17 @@ function route() {
 	const requested = id.split(":")[0];
 	const path = aliases.get(requested) ?? requested;
 	id = path + id.slice(requested.length);
-	if (records.has(path)) renderModule(path);
+	view.hidden = !records.has(path);
+	if (!view.hidden) renderModule(path);
 	const target = records.has(path) ? (id === path ? view : document.getElementById(id) || view) : document.getElementById(id);
 	for (let n = target; n; n = n.parentElement) if (n.tagName === "DETAILS") n.open = true;
-	const page = target?.closest("section") || pages[0];
+	const page = target?.closest("main > section") || pages[0];
 	// A lazy declaration may not exist when the browser computes :target.
 	moduleFocus?.classList.remove("module-focus");
-	moduleFocus = page === view && target !== view ? target : undefined;
+	moduleFocus = view.contains(target) && target !== view ? target : undefined;
 	moduleFocus?.classList.add("module-focus");
 	showPage(page);
-	if (target && target !== page && page.contains(target)) target.scrollIntoView();
+	if (target && target !== page && page.contains(target)) (target.matches("[data-doc-part] > section") ? target.previousElementSibling : target).scrollIntoView();
 	else window.scrollTo(0, 0);
 	updateOutline();
 }
@@ -237,6 +240,7 @@ window.addEventListener("scroll", () => {
 }, { passive: true });
 window.addEventListener("resize", updateOutline);
 route();
+let searchRoot;
 function search() {
 	const q = input.value.trim().toLowerCase();
 	const terms = q.split(/\s+/);
@@ -246,7 +250,8 @@ function search() {
 		indexModules(index.add);
 		index.modules = true;
 	}
-	const matches = q ? index.entries.filter((item) => terms.every((term) => item.haystack.includes(term))) : index.entries;
+	const matches = index.entries.filter(item => (!searchRoot || item.root === searchRoot) &&
+		(!q || terms.every(term => item.haystack.includes(term))));
 	const score = (item) => item.key === q ? 0 : item.key.startsWith(q) ? 1 : item.key.includes(q) ? 2 : 3;
 	if (q) matches.sort((a, b) => score(a) - score(b));
 	for (const item of matches.slice(0, q ? 60 : 8)) {
@@ -257,7 +262,6 @@ function search() {
 		a.onclick = () => {
 			const exportsList = document.getElementById(item.id)?.closest("article")?.querySelector("details");
 			if (exportsList && q && exportsList.textContent.toLowerCase().includes(q)) exportsList.open = true;
-			if (a.hash === location.hash) route();
 			modal.close();
 		};
 		results.append(a);
@@ -265,12 +269,22 @@ function search() {
 	if (!matches.length) results.textContent = "No matches. Try a setting name, model or filename.";
 	results.scrollTop = 0;
 }
-$("#search").onclick = () => {
+const placeholder = input.placeholder;
+function openSearch(scope) {
+	searchRoot = scope;
+	input.placeholder = scope ? "Search " + document.getElementById(scope).querySelector("h1").textContent : placeholder;
 	input.value = "";
 	search();
 	modal.showModal();
 	input.focus();
-};
+}
+$("#search").onclick = () => openSearch();
+for (const button of document.querySelectorAll("[data-find]")) button.onclick = () => openSearch(button.dataset.find);
+// Re-open a collapsed section even when its URL has not changed.
+document.addEventListener("click", e => {
+	const a = e.target.closest("a[href^='#']");
+	if (a && a.hash === location.hash) route();
+});
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) $("kbd").textContent = "Ctrl K";
 input.oninput = search;
 modal.onclick = (e) => {

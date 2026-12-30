@@ -38,7 +38,7 @@ jobs:
           # A diff that touches the classifier, its callers or anything Bun loads to run it (bunfig.toml, the vocabulary
           # inputs.ts imports) doesn't get to classify itself. A git error lands here too. The docs data modules are
           # exempt: the classifier never imports them and reads them only as text (docsDataProblem).
-          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- .github scripts bunfig.toml web/src/lib/vocabulary.ts ':(exclude)scripts/docs/capabilities-data.ts' ':(exclude)scripts/docs/llms-data.ts'; then
+          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- .github scripts bunfig.toml web/src/lib/vocabulary.ts ':(exclude)scripts/docs/capabilities-data.ts' ':(exclude)scripts/docs/publication-data.ts'; then
             bun scripts/change-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA" $LINEAR --github-output
           else
             echo "change-scope: full (CI or tooling changed, or no usable base)"

@@ -1,18 +1,26 @@
 # Scoped local MCP
 
-Loopback MCP endpoint (`127.0.0.1:4749/mcp`), separate from the web UI (`:4747`) and isolated embed (`:4748`). Reaching the web UI from a tailnet browser does not grant vendor clouds tailnet access.
+Log can serve MCP on loopback, separately from the web interface and embedded files. Use a local client for the first test. A device on a tailnet can reach private services that a vendor cloud cannot.
 
-Disabled by default. Use an isolated Log home for testing. Set LOG_MCP_PORT to an unused port above 1023 and include scoped-mcp if LOG_PLUGINS is a named allowlist. Restart Log. Only POST to http://127.0.0.1:PORT/mcp is served (other methods return 405 with Allow: POST; unauthorized calls return 401 with WWW-Authenticate: Bearer). Keep this endpoint local. Never proxy Log's UI or ACP port.
+The listener is off by default. In an isolated Log home, set `LOG_MCP_PORT` to an unused port from 1024 through 65535. If `LOG_PLUGINS` lists plugins by name, include `scoped-mcp`. Restart Log. For example, port 4749 serves `POST http://127.0.0.1:4749/mcp`. An unauthorized request gets HTTP 401. Keep the listener local. Never proxy the web or ACP port.
 
-Create mcp-grants.json in the Log home with mode 0600. Store an array of objects with app (unique lowercase letters, digits, hyphens or underscores), sha256 (lowercase hex digest of a separate random 32-byte token encoded as hex, hashing the encoded string), threads (up to 200 explicit conversation IDs, or wildcard `"*"`), optional send/usage/attach (arrays of IDs or `"*"`), optional observe/control booleans, and optional archived (default false). Send the encoded token as a Bearer credential. Rotate by replacing the digest. Remove the grant to revoke. Changes apply on each call and reads recheck before returning. For per-ID arrays there are no automatic descendant grants; wildcard `"*"` dynamically covers all live rooms, artifacts, and threads (including newly created ones). Only grant access to clients trusted with all visible message text, which can include sensitive content.
+Create `mcp-grants.json` in the Log home with mode `0600`. Start with one synthetic thread. Replace the example ID and placeholder digest before connecting.
 
-Use thread_tree to find granted IDs, thread_activity for local counts, job_status for recent worker state, artifact_versions for revision metadata, artifact_read for bounded artifact source, and threads_search for authorize-before-SQL search across granted threads. Set archived on supported tools to include unlisted conversations if granted. Use history_search with query and optionally role (user, assistant, or third_person), then pass before back until absent. entry_read returns up to 8000 characters. Third-person entries (source log.third, including thread mail and attributed MCP follow-ups) carry role third_person, thirdPerson: true, and optional by provenance; they are never reported as role user. Entry roles describe storage provenance and do not authenticate a human author.
+```json
+[
+  { "app": "reader", "tier": "scoped", "threads": [2], "sha256": "<lowercase SHA-256 of encoded token>" }
+]
+```
 
-## Two-tier model: principal-admin vs scoped grants
+Generate a separate random 32-byte token per app. Encode it as hex and hash that encoded string for the grant. Give the client only its own encoded token as a Bearer credential. Keep credentials out of chat, logs and source control. An app ID uses 1–64 lowercase letters, digits, hyphens or underscores. Keep it unique and stable. Replace the digest to rotate a credential or remove the grant to revoke access. Log checks authorization on each call and rechecks reads before returning.
 
-- **`tier: "principal-admin"`** is for the owner's own local/tailnet clients: dynamically grants wildcard `"*"` across all live threads, rooms, artifacts, and ungated full Log spend (`usage_overview` + `usage_summary`), plus full observability (`observe`, `artifact_read`, `threads_search`, `todos_list`, `memory_*`, `standing_list`, `config_read`, `library_*`, `jobs_list`) and attributed reversible controls (`message_submit` with optional `steer`, `todo_update` with soft-archive, pre-side-effect base-CAS `artifact_update`, `artifact_create`, `room_create`, versioned `memory_write`/`memory_archive`, generation-backed `config_set`/`room_mute`, `job_control`, and non-secret `grants_list`/`grants_set`).
-- **Locked hygiene boundaries:** raw Keychain secrets and token digests are never exposed over MCP; mutations default to soft-delete/archive and versioned reversibility; public OAuth/Funnel ingress (`server/mcp-gateway.ts`) stays decoupled and never exposes `principal-admin` control tools.
-- **`tier: "scoped"` (default)** keeps the per-ID grant engine intact for non-owner principals and narrowed probes. Clients with `"threads": "*"` or `"observe": true` receive read-only observability without admin control tools.
+Call `thread_tree` first and verify the granted IDs. Check that a different thread is denied. Use `thread_activity` for counts, `history_search` and `entry_read` for messages, and `artifact_versions` and `artifact_read` for versioned files. Stored roles describe provenance. Third-person entries include thread mail and attributed MCP follow-ups. They do not authenticate a human author.
+
+## Grants and permissions
+
+- **Scoped** is the default. `threads` accepts up to 200 explicit IDs or `"*"` for every live thread, including future ones. Explicit grants do not include descendants. Treat message text as sensitive. Archived reads require `archived` on both grant and request.
+- **Observability** comes with wildcard thread access or `observe: true`. Scoped clients see granted threads. They need separate `usage`, `send` and `attach` permissions for those operations. Setting `control: true` does not confer owner privileges.
+- **Owner** access uses `tier: "principal-admin"` on the private listener. It includes all threads, archives, spending, configuration, memory, Library, direct workers and controls. This tier can send messages and launch paid work even when scoped follow-ups are off. Never use it for a read-only integration. The OAuth gateway excludes owner controls.
 
 ## Read current thread state
 
@@ -46,9 +54,9 @@ Compare user and MCP message counts separately. Attribution follows stored roles
 
 ## Optional follow-ups
 
-Leave LOG_MCP_FOLLOW_UP unset for read-only use. A host operator may explicitly enable normal model turns (which can incur costs) with LOG_MCP_FOLLOW_UP=1 and an additional send array of conversation IDs on the app grant. Both threads and send must include the target, which must be currently listed. App IDs must be unique and stable across token rotations. Never reuse an app ID for another principal.
+For a read-only client use a scoped grant with an empty `send` list. Scoped follow-ups require `LOG_MCP_FOLLOW_UP=1` and a currently listed target in both `threads` and `send`. Owner clients can also request `steer`. Sending may start a paid turn.
 
-message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscores), kind (send, request or reply), text and, only for replies, replyTo (entry ID). Retry lost acknowledgements with identical arguments. message_status takes thread and nonce. The returned submissionId is native to Log. The delivery field reflects Pi Durable input state. Review and work completion remain unknown. Messages are third-person follow-ups and subject to normal host policy. A message to a busy thread waits for its turn to end, but at most threads.promoteAfterSec (default 120 seconds; 0 turns it off): then it is placed at the next tool call, without interrupting anything, and message_status follows it under the same nonce. No additional permissions are conferred. To prevent cross-app ping-pong loops, consecutive MCP-app turns and MCP-app replyTo chains are bounded to 6 hops (reset by any human or visible assistant entry) and new submissions are capped at 10 per app per thread per minute (idempotent nonce retries remain unaffected).
+`message_submit` takes thread, nonce (1–64 letters, digits, hyphens or underscores), kind (send, request or reply), text and, only for replies, replyTo (entry ID). Retry lost acknowledgements with identical arguments. `message_status` takes thread and nonce. The returned submissionId is native to Log. The delivery field reflects Pi Durable input state. Review and work completion remain unknown. Messages are third-person follow-ups and subject to normal host policy. A message to a busy thread waits for its turn to end, but at most threads.promoteAfterSec (default 120 seconds; 0 turns it off): then it is placed at the next tool call, without interrupting anything, and message_status follows it under the same nonce. No additional permissions are conferred. To prevent cross-app ping-pong loops, consecutive MCP-app turns and MCP-app replyTo chains are bounded to 6 hops (reset by any human or visible assistant entry) and new submissions are capped at 10 per app per thread per minute (idempotent nonce retries remain unaffected).
 
 ### Message attachments
 
@@ -67,15 +75,21 @@ A principal-admin app can start a worker without asking a thread to do it. Direc
 
 A workspace is the top of a git repository, and callers only see its name. `accounts` is the payer allowlist for an explicit override. A change to `workers.account` does not change it. Add `maxActive` only to cap the app's jobs in flight.
 
+### Submit work
+
 `job_submit` takes nonce, workspace, task, model and account. Optional: thread, todo, base (the revision `todos_list` returned), ifLatestJob, parallel, host, after (existing job IDs to wait for) and notify. A job needs no thread or todo. A named todo needs its thread and base, and must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them, which `job_land` does without a thread turn.
 
 The usual worker rules decide when it starts: upstream jobs, memory, disk, model quota and the signed-in account. The model and account are always the ones named, never a fallback. A job registers before the call returns, so a restart doesn't lose it.
 
-Retry a lost reply with the same nonce and arguments to get the same job. The same nonce with other arguments is a conflict, and so is a second job for a todo that already has one in flight, unless it waits for that job or sets `parallel`. Refusals read `denied: reason` or `conflict: reason`.
+Retry a lost reply with the same nonce and arguments to get the same job. Changing the work under the same nonce is a conflict, and so is a second job for a todo that already has one in flight, unless it waits for that job or sets `parallel`. Refusals read `denied: reason` or `conflict: reason`.
+
+### Conditional admission
 
 For conditional admission, pass `ifLatestJob` with a Todo. Use the latest registered run ID you observed for that thread and Todo, or explicit `null` if you saw none. Log checks the ID inside the transaction that registers the new job. If two callers observed no job, the second gets a conflict even if the first job already finished. MCP returns `{ "error": "latest_job_changed", "latestJob": "run-…" }` in structured error content, with `null` for no run. The native thread tool reports the ID in its conflict message. Inspect a direct job with `job_receipt` by ID before deciding whether to follow up.
 
 The comparison uses registration order across structured runs in that thread and Todo, including failed and finished runs. A later status change on the same ID, a PR merge, or deployment leaves the comparison unchanged. The Todo revision and in-flight checks still apply. Explicit `parallel` or `after` can relax the in-flight check while preserving a supplied comparison. A matching nonce replay returns its original receipt before comparing. Omit `ifLatestJob` for ordinary admission. No global deduplication or post-completion lock applies.
+
+### Notifications
 
 `notify` says whether the job's end starts a turn in its thread, so `wake`, `waiter` and `fail` need a thread. It is part of what the nonce names, so changing it is a conflict.
 
@@ -88,6 +102,8 @@ A thread whose own parked script took the result isn't woken as well. If the thr
 
 A settled job always leaves its record. Unless it woke the thread, it also leaves one receipt on the blackboard, marked if it needs attention. A passive job that names a pull request still updates its todo, without waking anyone. The pull request's later news and its overdue reminder still go out as usual.
 
+### Exact receipts
+
 `job_receipt` reads direct MCP jobs and contained native thread jobs by exact job ID. A nonce is specific to the submitting app. Unknown IDs and shell jobs read as `denied: unknown_job`. Use it for a snapshot of a passive job. With worker status polling enabled, owners can also follow transitions across jobs using a single cursor. It returns:
 
 - the state (admitted, queued, running, asking or completed), outcome and times
@@ -96,9 +112,13 @@ A settled job always leaves its record. Unless it woke the thread, it also leave
 - `reported`: the agent's own last words, unverified, with anything that looks like a credential or a host path removed
 - `reportedUsd`: the cost its program reported, if any
 
-Use `job_control` to reply or stop.
+An exact receipt can show a published result before the SQLite mirror catches up, even after a writer crash. Lists, aggregate views and status events can lag. Read the exact ID again before acting on an apparent mismatch. A completed worker has finished its attempt. Review, landing and deployment need separate evidence.
 
-`job_land` takes a job ID and a mode. A direct MCP agent job from any owner app supports all three modes after DONE. A contained native thread job supports only `check` after DONE. Requests to publish or land it return `denied: native_check_only`. Any other job reads as `denied: unknown_job` or `denied: job_not_done`. Every mode goes through the same `rexcel land` code (landJob in `workers/jobs-worktree.ts`): the same lock, the same clean repo, the same rebase and the same repo check. `check` and `pr` stop before anything is written.
+Use `job_control` to reply or stop. Preserve the job ID and inspect its worktree before cleanup. The seven-day cleanup keeps a contained worktree with uncommitted changes and its Git directory. A clean, unlanded worktree can be removed while its unmerged branch is retained in the repository.
+
+### Review and land changes
+
+`job_land` takes a job ID and a mode. A direct MCP agent job from any owner app supports all three modes after DONE. A contained native thread job supports only `check` after DONE. Requests to publish or land it return `denied: native_check_only`. Any other job reads as `denied: unknown_job` or `denied: job_not_done`. Every mode goes through the same `rexcel land` code (landJob in `workers/jobs-worktree.ts`): the same lock, the same clean repo, the same rebase and the same repo check. Only `land` advances local main.
 
 - `check` reports the branch, the commits and files it would land, the repo's own check (`land-check` in package.json or land-check.sh, as on main) and any conflict with main, as `canLand`. It changes nothing. It is the default.
 - `pr` publishes, so it must be asked for by name. It pushes the branch, rebased onto main, from the clean repo to `job/<id>` on the GitHub `origin` and opens a pull request. The repo may be public: the title and body hold only the commits' own subjects, whether the repo check passed and the job ID, never the job's name, thread, todo, app or payer. It returns the URL, records the pull request on the job and passes it to the PR reconciler, so the todo tracks it without waking anyone. A conflict with main is `denied: conflicts_with_main`. A repo check that didn't pass is `denied: repo_check_failed` unless `unverified` is true. A remote branch or pull request of that name at another commit is `denied: remote_branch_differs` or `denied: remote_pr_differs`, never overwritten. It never merges and never deploys.
@@ -110,7 +130,7 @@ The OAuth gateway doesn't expose any of these tools.
 
 ## Local event polling
 
-LOG_MCP_EVENTS=1 enables SDK Events polling for modern clients declaring the io.modelcontextprotocol/events extension. Use events/list and events/poll with a granted, listed thread. message.created covers visible user, third-person (log.third) and textual assistant entries matching entry_read and history_search, excluding the polling app's own attributed log.third entries so scheduled pollers never self-trigger. artifact.version_created reports version changes. Payloads contain IDs, commit sequence and version only, with stored ISO timestamps for maxAgeMs filtering when available. A message uses its entry ID and version zero. An artifact uses its document ID.
+`LOG_MCP_EVENTS=1` enables SDK Events polling for modern clients declaring the io.modelcontextprotocol/events extension. Use events/list and events/poll with a granted, listed thread. message.created covers visible user, third-person (log.third) and textual assistant entries matching entry_read and history_search, excluding the polling app's own attributed log.third entries so scheduled pollers never self-trigger. artifact.version_created reports version changes. Payloads contain IDs, commit sequence and version only, with stored ISO timestamps for maxAgeMs filtering when available. A message uses its entry ID and version zero. An artifact uses its document ID.
 
 ### Worker status polling
 
@@ -121,7 +141,7 @@ Set `LOG_MCP_EVENTS=1` and `LOG_MCP_JOB_EVENTS=1` before starting the listener. 
 
 Capture a cursor first, then take the snapshot and poll from that cursor to cover changes during the read. Each receipt carries `thread`, `changeSeq`, `jobId` and `status`. Each filter has its own cursor, event IDs and sequence, independent of Pi Durable commit numbers. Use one global poll for cross-thread ordering. Upgrading preserves existing thread cursors. Global order starts with the first new change because previous thread histories have no shared order. A status such as `DONE` reports a worker outcome and says nothing about review or landing.
 
-Legacy clients using `initialize`, including Claude Desktop stdio bridges, can call the read-only `job_events_poll` tool with the same flags and thread permissions. Pass `{"thread":2,"maxEvents":25}` to start or `{}` for the owner feed. On subsequent calls include the returned `cursor` and keep the same thread filter. The page is returned as JSON text and structured content. Cursors work interchangeably with modern `events/poll` for the same filter. The OpenAI webhook profile is excluded. Clients must initiate each poll.
+On the private listener, legacy clients using `initialize`, including Claude Desktop stdio bridges, can call the read-only `job_events_poll` tool with the same flags and thread permissions. Pass `{"thread":2,"maxEvents":25}` to start or `{}` for the owner feed. On subsequent calls include the returned `cursor` and keep the same thread filter. The page is returned as JSON text and structured content. Cursors work interchangeably with modern `events/poll` for the same filter. The OpenAI webhook profile is excluded. The OAuth gateway does not forward this legacy tool. Clients must initiate each poll.
 
 The first opt-in installs persistent SQLite triggers on `runs`. They record the initial status and subsequent changes in `run_status_changes` in the same transaction, including changes from other processes. Recording begins at opt-in. Unchanged progress, result edits and delivery acknowledgments produce no receipt. History accumulates across restarts and listener downtime. Removing the flag hides polling and leaves local recording and history in place. This feed never sends a message, wakes a thread or supports webhook delivery.
 

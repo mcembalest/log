@@ -81,7 +81,7 @@ When `<instance>/plugins/personal.ts` (or `<instance>/index.ts`) exports `create
 2. Reuses content-addressed dependency caches under `<LOG_HOME>/deps/<hash>` and builds isolated `web/dist` + `web/dist-runtime` assets.
 3. Validates database schema compatibility and active settings generation.
 4. Boots an isolated canary on ephemeral ports and verifies `/api/health` (`sha`, `instanceSha`, assets, observational `/api/config/file`, and any affected-behavior check).
-5. Drains active conversations and worker jobs, swaps `<LOG_HOME>/live` atomically, restarts the service, and rolls back automatically if verification fails.
+5. Gives active conversation turns a grace period without waiting for worker jobs, swaps `<LOG_HOME>/live` atomically, restarts the service, and rolls back automatically if verification fails.
 
 If Log itself is down, `sh scripts/recover.sh` restores `<LOG_HOME>/live-prev` (core + web + snapshotted instance together) using only POSIX shell and `curl`.
 

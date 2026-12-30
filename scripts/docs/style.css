@@ -249,6 +249,8 @@ main {
 	padding: calc(36px * var(--scale)) 0 60px;
 }
 section,
+[data-doc-part] > summary,
+.module-view,
 h2,
 tr {
 	scroll-margin-top: 66px;
@@ -645,6 +647,22 @@ h2:target a {
 	display: flex;
 	align-items: center;
 	gap: 6px;
+}
+[data-doc-part] {
+	font: inherit;
+	color: inherit;
+}
+[data-doc-part] > summary {
+	font: 600 17px/1.35 var(--font-label);
+	color: var(--ink);
+	min-height: 44px;
+}
+[data-find] {
+	color: var(--accent);
+	padding: 0;
+	min-height: 44px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
 }
 summary::-webkit-details-marker {
 	display: none;

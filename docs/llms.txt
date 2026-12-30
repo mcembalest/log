@@ -11,7 +11,7 @@
 
 ## MCP
 
-- [Scoped MCP](https://mcembalest.github.io/log/scoped-mcp.md): The local listener, disabled by default: grants, tools, usage by thread, follow-ups, event polling and webhooks
+- [Scoped MCP](https://mcembalest.github.io/log/scoped-mcp.md): Private listener, permissions, thread controls, direct workers, exact receipts, event polling and webhooks
 - [OAuth gateway](https://mcembalest.github.io/log/mcp-gateway.md): Optional loopback process that verifies OAuth access tokens and maps each client to a local grant
 - [tsnet edge](https://mcembalest.github.io/log/mcp-tsnet-edge.md): Optional, isolated Go private network transport with a deny-all allowlist
 - [Synthetic canary](https://mcembalest.github.io/log/mcp-synthetic-canary.md): Fail-closed edge proxy and a local canary harness that uses only synthetic data
