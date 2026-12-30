@@ -107,6 +107,15 @@ test("native job_submit binds caller, contains work and recovers one receipt per
 	assert.equal(r.kicks(), 2);
 });
 
+test("native admission accepts an explicit empty observation and returns the intervening ID", async t => {
+	const r = rig(t);
+	const a = await r.submit({ ifLatestJob: null });
+	await assert.rejects(r.submit({ nonce: "second", ifLatestJob: null }), { message: `conflict: latest job changed (latestJob=${a.id})` });
+	await assert.rejects(r.submit({ nonce: "second", ifLatestJob: a.id }), /already has job/);
+	assert.equal((await r.submit({ ifLatestJob: null })).id, a.id);
+	assert.equal(r.kicks(), 1);
+});
+
 test("native job_submit refuses escalation, stale ownership and revocation without admission", async t => {
 	const r = rig(t);
 	for (const arg of [{ thread: 1 }, { workspace: "other" }, { host: "elsewhere" }, { cmd: "x" }, { parallel: true },

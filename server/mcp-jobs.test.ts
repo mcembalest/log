@@ -119,7 +119,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"'"$(cat "$
 		return r.result && !r.result.isError ? { ok: true as const, ...r.result.structuredContent } : { ok: false as const, error: String(text) };
 	};
 	const tools = async (tok: string) => (await rpc(tok, "tools/list", {})).result.tools.map((x: { name: string }) => x.name) as string[];
-	return { home, repo, url, admin, plain, scoped, call, tools, grant, full, todos, started, turns: () => turns, setOnTodos: (f: () => void) => { onTodos = f; }, file };
+	return { home, repo, url, admin, plain, scoped, rpc, call, tools, grant, full, todos, started, turns: () => turns, setOnTodos: (f: () => void) => { onTodos = f; }, file };
 }
 const ask = (more: object = {}) => ({ nonce: "n1", thread: 2, todo: "ship", base: 5, workspace: "log", task: "Fix the flaky test in server/foo.test.ts", model: "opus", account: "ap", ...more });
 /** What the server does with settled jobs: the sweep, the real signal broker and noticeJob. Only the harness is fake. */
@@ -273,14 +273,80 @@ test("a retry never starts a second job, at once or later, and other arguments c
 	assert.equal(listRuns(r.home).length, 1);
 });
 
+test("job_submit compares the observed Todo run atomically, even if it settles during the second caller's read", async t => {
+	const r = await rig(t, {}, { kick: false });
+	const store = openStore(r.home);
+	const a = await r.call("job_submit", ask({ ifLatestJob: null }));
+	assert.equal(a.ok, true, a.error);
+	const start = Date.now();
+	const running = { ...store.read(a.id), outcome: "running", start, runs: [{ start }] };
+	store.write(running);
+	// Both apps saw no prior job. A finishes before B registers. No PR or landing yet.
+	r.setOnTodos(() => {
+		r.setOnTodos(() => {});
+		const end = Date.now();
+		store.write({ ...running, end, closed: end, outcome: "DONE", result: "unlanded", commits: ["a".repeat(40)] });
+	});
+	const stale = ask({ nonce: "b", ifLatestJob: null });
+	const conflict = await r.rpc(r.plain, "tools/call", { name: "job_submit", arguments: stale });
+	assert.equal(conflict.result.isError, true);
+	assert.deepEqual(conflict.result.structuredContent, { error: "latest_job_changed", latestJob: a.id });
+	assert.equal(conflict.result.content[0].text, `conflict: latest job changed (latestJob=${a.id})`);
+	assert.equal((await r.call("job_receipt", { id: a.id }, r.plain)).outcome, "DONE");
+	assert.equal(listRuns(r.home).length, 1);
+	assert.equal((await r.call("job_submit", ask({ ifLatestJob: null }))).id, a.id);
+	assert.equal((await r.call("job_submit", ask({ ifLatestJob: a.id }))).id, a.id);
+	// Explicitly acknowledge A for follow-up. A failed comparison reserved no nonce.
+	const b = await r.call("job_submit", { ...stale, ifLatestJob: a.id }, r.plain);
+	assert.equal(b.ok, true, b.error);
+	assert.notEqual(b.id, a.id);
+	assert.equal((await r.call("job_submit", stale, r.plain)).id, b.id);
+	assert.equal(r.turns(), 0);
+	assert.equal(starts(r.home), 0);
+});
+
+test("observed runs use registration order and thread scope, independently of concurrency and dependencies", async t => {
+	const r = await rig(t, {}, { kick: false });
+	const submit = (nonce: string, more: object) => r.call("job_submit", ask({ nonce, ...more }));
+	const a = await submit("a", { ifLatestJob: null });
+	assert.match((await submit("b", { ifLatestJob: a.id })).error, /already has job/);
+	assert.match((await submit("b", { parallel: true, ifLatestJob: null })).error, /latest job changed/);
+	const b = await submit("b", { parallel: true, ifLatestJob: a.id });
+	assert.equal(b.ok, true, b.error);
+	const store = openStore(r.home);
+	const end = Date.now();
+	store.write({ ...store.read(b.id), outcome: "FAILED", end, closed: end });
+	// A late update to A must not mask B.
+	store.write({ ...store.read(a.id), outcome: "DONE", end, closed: end });
+	const stale = await submit("c", { after: [a.id], ifLatestJob: a.id });
+	assert.equal(stale.error, `conflict: latest job changed (latestJob=${b.id})`);
+	r.todos.items[0].status = "done";
+	assert.match((await submit("c", { ifLatestJob: b.id })).error, /todo_done/);
+	r.todos.items[0].status = "active";
+	r.todos.items[0].text = "Revised";
+	r.todos.rev = 6;
+	r.todos.revs!.ship = 6;
+	assert.match((await submit("c", { ifLatestJob: b.id })).error, /stale base/);
+	const c = await submit("c", { ifLatestJob: b.id, base: 6 });
+	assert.equal(c.ok, true, c.error);
+	const d = await submit("d", { ifLatestJob: c.id, base: 6, after: [c.id] });
+	assert.deepEqual(d.after, [c.id]);
+	assert.equal((await submit("e", { todo: "two", ifLatestJob: a.id })).error, "conflict: latest job changed (latestJob=null)");
+	store.write({ ...store.read(a.id), id: "run-20250101-000000-123456", todo: "two", from: "3", requestKey: undefined });
+	assert.equal((await submit("e", { todo: "two", ifLatestJob: null })).ok, true);
+	assert.equal((await submit("free", { todo: undefined, base: undefined, ifLatestJob: null })).ok, false);
+	assert.equal((await submit("invalid", { todo: "three", ifLatestJob: "" })).ok, false);
+	assert.equal(starts(r.home), 0);
+});
+
 test("separate processes with one key register one job", async (t) => {
 	const r = await rig(t);
 	const script = `import { startRun } from ${JSON.stringify(join(import.meta.dirname, "../workers/runner.ts"))};
-const [home, cwd, key, todo] = process.argv.slice(1);
-try { console.log(startRun({ home, cwd, kind: "agent", prompt: "x", model: "opus", account: "ap", uncontained: true, from: "2", todo, requestKey: key, requestDigest: "d", via: "mcp:direct", admit: { todo, except: [], via: "mcp:direct", maxActive: 8 }, defer: true }).id); } catch (e) { console.log(e.message); }`;
+const [home, cwd, key, todo, conditional] = process.argv.slice(1);
+try { console.log(startRun({ home, cwd, kind: "agent", prompt: "x", model: "opus", account: "ap", uncontained: true, from: "2", todo, requestKey: key, requestDigest: "d", via: "mcp:direct", admit: { ...(conditional ? { observed: { thread: "2", todo, id: null } } : { todo }), except: [], via: "mcp:direct", maxActive: 8 }, defer: true }).id); } catch (e) { console.log(e.message); }`;
 	const { execFile } = await import("node:child_process");
 	const { promisify } = await import("node:util");
-	const run = async (key: string, todo: string) => (await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, r.home, r.repo, key, todo])).stdout.trim().split("\n").at(-1)!;
+	const run = async (key: string, todo: string, conditional = false) => (await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, r.home, r.repo, key, todo, conditional ? 'yes' : ''])).stdout.trim().split("\n").at(-1)!;
 	const [a, b, c] = await Promise.all([run("k1", "ship"), run("k1", "ship"), run("k1", "ship")]);
 	assert.match(a, /^run-/);
 	assert.deepEqual([b, c], [a, a]);
@@ -288,6 +354,11 @@ try { console.log(startRun({ home, cwd, kind: "agent", prompt: "x", model: "opus
 	const race = await Promise.all([run("k2", "two"), run("k3", "two")]);
 	const won = race.find((x) => x.startsWith("run-"))!;
 	assert.deepEqual(race.filter((x) => x !== won), [`conflict: todo two already has job ${won}`]);
+	// Parallel disables the busy check. Only the transaction's comparison can stop the second process.
+	const pair = await Promise.all([run("k4", "three", true), run("k5", "three", true)]);
+	const first = pair.find((x) => x.startsWith("run-"))!;
+	assert.match(first, /^run-/);
+	assert.deepEqual(pair.filter((x) => x !== first), [`conflict: latest job changed (latestJob=${first})`]);
 });
 
 test("one job per todo and a host-set cap per app, with a follow-on job allowed to wait", async (t) => {

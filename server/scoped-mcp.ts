@@ -11,7 +11,7 @@ import { transport } from "./mcp-callback.ts";
 import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
-import { enableJobHistory } from "./runs.ts";
+import { enableJobHistory, LatestJobConflict } from "./runs.ts";
 import { polling, replayJobs } from "./mcp-events.ts";
 import { threadState as projectThreadState, treeInput, treeOutput } from "./mcp-thread-state.ts";
 import { threadControl, threadControlInput, threadState, threadStateInput } from "./mcp-thread-control.ts";
@@ -300,7 +300,8 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 				} catch (err) {
 					const msg = err instanceof Error && /^(?:conflict|denied):/i.test(err.message) ? err.message : "Unavailable";
 					console.warn("mcp", "admin", name, msg === "Unavailable" ? "unavailable" : msg.split(":")[0]);
-					return { isError: true, content: [{ type: "text" as const, text: msg }] };
+					return { isError: true, content: [{ type: "text" as const, text: msg }],
+						...(err instanceof LatestJobConflict && { structuredContent: { error: "latest_job_changed", latestJob: err.latestJob } }) };
 				}
 			});
 		}
