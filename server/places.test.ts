@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { repos } from "./places.ts";
 
-function fixture() {
+function fixture(t: TestContext) {
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "log-inventory-")));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
 	const code = join(home, "Code");
 	mkdirSync(code);
 	const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], {
@@ -26,8 +27,8 @@ function fixture() {
 	return { home, code, git, init };
 }
 
-test("one named backup retains linked branch and detached commits in a full bundle", () => {
-	const { home, code, git, init } = fixture();
+test("one named backup retains linked branch and detached commits in a full bundle", (t) => {
+	const { home, code, git, init } = fixture(t);
 	const main = init(join(code, "log"));
 	const linked = join(code, "Log task"), detached = join(code, "log-review");
 	git(main, "worktree", "add", "-q", "-b", "topic", linked);
@@ -47,8 +48,8 @@ test("one named backup retains linked branch and detached commits in a full bund
 	}
 });
 
-test("primary wins over earlier aliases and linked checkouts, distinct clones keep their own keys", () => {
-	const { home, code, git, init } = fixture();
+test("primary wins over earlier aliases and linked checkouts, distinct clones keep their own keys", (t) => {
+	const { home, code, git, init } = fixture(t);
 	const primary = init(join(code, "project"));
 	symlinkSync(primary, join(code, "alias"));
 	git(primary, "worktree", "add", "-q", "-b", "ahead", join(code, "ahead"));
@@ -63,8 +64,8 @@ test("primary wins over earlier aliases and linked checkouts, distinct clones ke
 	assert.deepEqual(repos(home), paths);
 });
 
-test("one relative link survives an outside primary, stale and malformed markers are never folded", () => {
-	const { home, code, git, init } = fixture();
+test("one relative link survives an outside primary, stale and malformed markers are never folded", (t) => {
+	const { home, code, git, init } = fixture(t);
 	const outside = init(join(home, "outside"));
 	const a = join(code, "alpha"), b = join(code, "beta"), stale = join(code, "stale"), broken = join(code, "broken");
 	git(outside, "worktree", "add", "-q", "-b", "alpha", a);
@@ -79,8 +80,8 @@ test("one relative link survives an outside primary, stale and malformed markers
 	assert.deepEqual(repos(home), { artifacts: join(home, "Artifacts"), rexcel: join(code, "log"), alpha: a, stale, broken });
 });
 
-test("a separate gitdir stays independent of a same-named configured bundle", () => {
-	const { home, code, git } = fixture();
+test("a separate gitdir stays independent of a same-named configured bundle", (t) => {
+	const { home, code, git } = fixture(t);
 	const path = join(code, "rexcel");
 	git(home, "init", "-q", "-b", "main", "--separate-git-dir", join(home, "metadata"), path);
 	symlinkSync(path, join(code, "alias"));
