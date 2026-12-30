@@ -3,10 +3,23 @@ import ts from "../../web/node_modules/typescript/lib/typescript.js";
 import { fileHttp } from "../../files/file-http.ts";
 import { configHttp } from "../../server/config-http.ts";
 import { meshHttp } from "../../server/mesh-http.ts";
+import { HTTP_INDEX } from "./http-data.ts";
 import type { ModuleRef } from "./module-reference.ts";
+export { renderRouteIndex } from "./http-render.ts";
 
 type Match = { path?: string; method?: string };
 export type Route = { path: string; method: string; conventional: boolean; query: string[]; source: string };
+/** The static tables in http-data.ts: placeholder names, reviewed prefixes and the index's labels. */
+export type HttpIndexData = {
+	captures: readonly (readonly [capture: string, placeholder: string])[];
+	prefixes: Readonly<Record<string, string>>;
+	anchor: string;
+	group: string;
+	columns: readonly [string, string, string];
+	coverage: { contract: string; query: string; route: string };
+	conventional: string;
+	summary: readonly string[];
+};
 
 // Shared constants are also the source for the detailed response references.
 const constants = new Map<string, string>();
@@ -29,9 +42,8 @@ function literal(e: ts.Expression): string | undefined {
 
 // Expand only the anchored captures used by the core router. Unknown patterns need review.
 function paths(pattern: string): string[] {
-	const body = pattern.slice(2, -2).replaceAll("\\/", "/")
-		.replace("([^/]+)", "{id}").replace("(block:[0-9a-f-]{36})", "{block}")
-		.replace("([A-Za-z0-9_.-]+)/([0-9a-fA-F]{4,40})", "{repo}/{commit}");
+	const body = HTTP_INDEX.captures.reduce((text, [capture, placeholder]) => text.replace(capture, placeholder),
+		pattern.slice(2, -2).replaceAll("\\/", "/"));
 	if (!pattern.startsWith("/^") || !pattern.endsWith("$/")) throw new Error("Unreviewed HTTP matcher");
 	const choices = /\(([a-z-]+(?:\|[a-z-]+)+)\)/.exec(body);
 	return choices ? choices[1].split("|").map(c => body.replace(choices[0], c)) : [body];
@@ -58,10 +70,7 @@ function queryKeys(nodes: readonly ts.Node[]) {
 	return [...keys].sort();
 }
 
-const suffixes = new Map([
-	["/api/tool/", "{id}"], ["/api/tool-image/", "{entry}/{index}"],
-	["/api/q/", "{name}"], ["/api/secrets/", "{name}"],
-]);
+const suffixes = new Map(Object.entries(HTTP_INDEX.prefixes));
 
 function handler(block: ts.Block, source: string, add: (r: Route) => void) {
 	const matches = new Map<string, string[]>();
@@ -197,22 +206,4 @@ export function httpRoutes(files: ReadonlyMap<string, string>, refs: readonly Mo
 		visit(sf);
 	}
 	return [...routes.values()].sort((a, b) => a.path === b.path ? a.method < b.method ? -1 : 1 : a.path < b.path ? -1 : 1);
-}
-
-// Detailed sections register their own heading IDs. Missing or stale coverage is a build error.
-export function renderRouteIndex(routes: Route[], contracts: ReadonlyMap<string, string>) {
-	const unmatched = new Set(contracts.keys());
-	const rows = routes.map(r => {
-		const pair = r.method + " " + r.path;
-		const target = contracts.get(pair);
-		unmatched.delete(pair);
-		const id = "http-" + r.method.toLowerCase() + "-" + r.path.slice(5).replaceAll("/", "-").replace(/[{}]/g, "");
-		const coverage = target ? `<a href="#${target}">Contract</a>` : r.query.length ? "Query keys" : "Route only";
-		const keys = r.query.map(k => `<code>${k}</code>`).join(", ");
-		return `<tr id="${id}"><td><a href="#${id}"><code>${pair}</code></a>${r.conventional ? "*" : ""}</td><td>${coverage}</td><td>${keys}</td></tr>`;
-	});
-	if (unmatched.size) throw new Error("No handler for " + [...unmatched].join(", "));
-	return `<p>${routes.length} method and path pairs across ${new Set(routes.map(r => r.path)).size} paths in the core web server. Optional plugins can add routes.</p>
- <p>The ${contracts.size} linked contracts describe response types. Other rows show only the route and any query keys read directly in its branch. Keys can be incomplete. A blank cell leaves inputs unspecified. An asterisk marks a conventional GET where the route does not explicitly require it.</p>
- <div class="table-scroll"><table data-group="http"><thead><tr><th>Method and path</th><th>Coverage</th><th>Query keys</th></tr></thead><tbody>${rows.join("\n")}</tbody></table></div>`;
 }
