@@ -8,7 +8,9 @@
 //
 //   bun scripts/fast-edit.ts start <slug> [--owner WORK-ID] [--trace-id ID] [--request-ts MS]
 //   Reuse needs the same --owner WORK-ID. Without it, start only creates new checkouts.
-//   After finishing, release the claim with git worktree unlock <worktree-dir>.
+//   After a crash, see the work ID in git worktree list --porcelain. Resume with the same ID.
+//   Release with git worktree unlock <dir> only after confirming the owner is finished.
+//   To claim a reviewed, unlocked checkout: git worktree lock --reason fast-edit:WORK-ID <dir>.
 //   bun scripts/fast-edit.ts preview <worktree-dir> [--trace-id ID] [--first-edit-ts MS]
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
@@ -288,7 +290,7 @@ export function verifyIsolatedWorktree(
 			};
 		}
 		if (opts.resumeOwner !== undefined && (!opts.resumeOwner || match.lockReason !== `fast-edit:${opts.resumeOwner}`)) {
-			return { ok: false, error: "reuse requires the original --owner and its Git lock; choose another slug for new work" };
+			return { ok: false, error: "reuse requires the original --owner and its Git lock; inspect git worktree list --porcelain before any handoff" };
 		}
 	}
 
@@ -341,7 +343,7 @@ export function startFastWorktree(
 		execFileSync("git", ["-C", repoRoot, "worktree", "add", ...claim, "--no-track", "-b", branch, wt, opts?.baseRef ?? defaultBase(repoRoot)], {
 			stdio: "pipe",
 		});
-		const verified = verifyIsolatedWorktree(wt, { repoRoot, expectedBranch: expectedRef });
+		const verified = verifyIsolatedWorktree(wt, { repoRoot, expectedBranch: expectedRef, resumeOwner: owner });
 		if (!verified.ok) {
 			throw new Error(`newly created worktree failed verification: ${verified.error}`);
 		}

@@ -192,7 +192,7 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		assert.match(resTo.error ?? "", /protected path/i);
 	});
 
-	test("only the recorded owner can resume, even after a restart or with a dirty worktree", (t) => {
+	test("only the recorded owner can resume a dirty worktree", (t) => {
 		const { dir, repo, wt } = makeTempRepoWithWorktree("owned");
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		writeFileSync(join(wt, "draft"), "unfinished");
@@ -204,6 +204,36 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		assert.throws(() => resume("job-a"), /owner/);
 		git(repo, "worktree", "lock", "--reason", "manual hold", wt);
 		assert.throws(() => resume("job-a"), /owner/);
+		assert.equal(readFileSync(join(wt, "draft"), "utf8"), "unfinished");
+	});
+
+	test("a killed owner can resume, then explicitly hand off without losing drafts or commits", (t) => {
+		const { dir, repo } = makeTempRepoWithWorktree("crash-seed");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const script = new URL("./fast-edit.ts", import.meta.url).href;
+		const child = spawnSync("bun", ["-e", `
+			import { startFastWorktree } from ${JSON.stringify(script)};
+			import { writeFileSync } from "node:fs";
+			import { execFileSync } from "node:child_process";
+			const { worktree } = startFastWorktree(process.cwd(), "crash", { baseDir: "..", owner: "first" });
+			execFileSync("git", ["-C", worktree, "commit", "--allow-empty", "-m", "checkpoint"]);
+			writeFileSync(worktree + "/draft", "unfinished");
+			process.kill(process.pid, "SIGKILL");
+		`], { cwd: repo, encoding: "utf8" });
+		assert.equal(child.signal, "SIGKILL", child.stderr);
+		const wt = join(dir, "wt-fast-crash");
+		const tip = git(wt, "rev-parse", "HEAD");
+		const lock = join(git(wt, "rev-parse", "--absolute-git-dir"), "locked");
+		utimesSync(lock, 1, 1);
+		const resume = (owner: string) => startFastWorktree(repo, "crash", { baseDir: dir, owner });
+		assert.throws(() => resume("next"), /owner/);
+		assert.equal(resume("first").reused, true);
+		git(repo, "worktree", "unlock", wt);
+		assert.throws(() => resume("next"), /owner/);
+		git(repo, "worktree", "lock", "--reason", "fast-edit:next", wt);
+		assert.throws(() => resume("first"), /owner/);
+		assert.equal(resume("next").reused, true);
+		assert.equal(git(repo, "rev-parse", "refs/heads/fast/crash"), tip);
 		assert.equal(readFileSync(join(wt, "draft"), "utf8"), "unfinished");
 	});
 
