@@ -1,6 +1,6 @@
 # UI Modernization Plan: Design Kit & Per-Thread Mount Layer
 
-This note specifies the follow-up architecture after consolidating the sidebar into four top-level surfaces (**Todos**, **Library**, **System**, **Usage**).
+Historical rollout plan. The default sidebar now has six surfaces (**Todos**, **Files**, **Plex**, **Library**, **System**, **Usage**); the original milestones below record the earlier four-surface design.
 
 ## 1. Coherent Evolving Design Component Library
 
