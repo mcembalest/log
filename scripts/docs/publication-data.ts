@@ -5,15 +5,15 @@ import type { Publication } from "./publication.ts";
 export const PUBLICATION: Publication = {
 	profile: "public",
 	chapters: [
-		{ id: "introduction", title: "Introduction", figures: ["headline", "overview"], parts: ["system-map"] },
+		{ id: "introduction", title: "Introduction", figures: ["versions"] },
 		{ id: "running-your-own", title: "Devices & accounts", parts: ["account-routing"] },
 		{ id: "architecture", title: "Chat & threads", figures: ["todos", "usage"], parts: ["history-memory-library", "codemode"] },
-		{ id: "files-folders", title: "Files & folders" },
+		{ id: "files-folders", title: "Files & folders", figures: ["overview"] },
 		{ id: "models", title: "Multiplexer" },
 		{ id: "plugins", title: "Plugins", parts: ["private-plugins"] },
 		{ id: "mcp", title: "MCP", parts: ["mcp-setup", "worker-jobs", "mcp-events", "mcp-gateway", "mcp-tsnet", "mcp-reference"] },
 		{ id: "config-reference", title: "Configuration", parts: ["instances", "cfg-*"] },
-		{ id: "api-reference", title: "Reference", parts: ["http-reference", "codemode-reference", "module-reference", "mod-*"] },
+		{ id: "api-reference", title: "Reference", figures: ["headline"], parts: ["system-map", "http-reference", "codemode-reference", "module-reference", "mod-*"] },
 	],
 	sections: [
 		{ id: "history-memory-library", title: "Context and memory" },

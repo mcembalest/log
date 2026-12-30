@@ -2,6 +2,10 @@
 
 <img alt="One person, multiple devices and AI clients reaching Log through the web and MCP. Main chat branches into nested folders and file threads, with shared worker sessions underneath and results returning to their threads." src="../web/src/components/teach/thread-map.svg">
 
+## Introduction
+
+Work on long-term goals in a consistent multi-threaded system with clients across devices and accounts.
+
 ## Connecting accounts and devices
 
 The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host.

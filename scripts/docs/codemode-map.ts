@@ -636,6 +636,19 @@ function versionCard(n: number, x: number, y: number, w: number, h: number, comp
 	return o.join("");
 }
 
+/** The same four file versions, without the surrounding architecture or circuits. */
+export function fileVersionsSvg(): string {
+	const palette = T;
+	T = ROLE_VARS;
+	try {
+		return FORMS.map((_, i) =>
+			`<svg viewBox="0 0 208 200" aria-hidden="true">${versionCard(i + 1, 2, 2, 204, 196, true)}</svg>`
+		).join("");
+	} finally {
+		T = palette;
+	}
+}
+
 // ---- The picture ----
 
 const { EDGE, TURN } = LAYOUT;

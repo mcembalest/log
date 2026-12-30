@@ -7,7 +7,7 @@ export type Guide = {
 	links: readonly { target: string; label: string }[];
 };
 
-type Chapter = { id: string; title: string; figures?: readonly ("headline" | "overview" | "codemode" | "todos" | "usage")[] };
+type Chapter = { id: string; title: string; figures?: readonly ("headline" | "versions" | "overview" | "codemode" | "todos" | "usage")[] };
 
 export interface Publication {
 	profile: "public";

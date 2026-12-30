@@ -66,7 +66,7 @@ const { icon, iconCss } = await import("./docs/icons.ts");
 const { PUBLICATION } = await import("./docs/publication-data.ts");
 const { renderGuide, guideLink, composePages } = await import("./docs/guides.ts");
 const { compileHeadlineSvg, diagramRolesCss, docsThemeCss, PROFILE } = await import("./docs/theme.ts");
-const { codemodeMapProblems } = await import("./docs/codemode-map.ts");
+const { codemodeMapProblems, fileVersionsSvg } = await import("./docs/codemode-map.ts");
 const OUT = join(ROOT, "docs", "index.html");
 const THREAD_OVERVIEW_OUT = join(ROOT, "docs", "thread-overview.svg");
 const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
@@ -225,7 +225,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const diagram = openingAndDiagram.pop();
 	const intro = readmeSummary(readme);
 	if (/\b(?:I|my|me|myself)\b/.test(intro)) throw new Error("README introduction must not use first-person conversation");
-	const opening = openingAndDiagram.join("\n\n").slice(intro.length).trim();
+	const [goal] = paragraphs(design, "Introduction");
 	const alt = required(
 		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1]
 			?? diagram?.match(/<img\s+[^>]*alt="([^"]+)"[^>]*src="web\/src\/components\/teach\/thread-map\.svg"/)?.[1]
@@ -239,7 +239,6 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map" data-roles="diagram">${mapInline}</figure>`;
 	const overviewAlt = required(readme.match(/^!\[(.+)\]\(docs\/thread-overview\.svg\)$/m)?.[1], "README thread overview");
 	const overview = `<figure class="hero-figure" data-diagram="thread-overview"><img alt="${esc(overviewAlt)}" src="${svg(overviewSvg)}"></figure>`;
-	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
 	const [rooms, workerLead] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
@@ -258,6 +257,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const capabilityOutput = (id: string) => required(CAPABILITIES.find(c => c.id === id)?.outputs, "Capability " + id);
 	const figures = {
 		headline: map, overview, codemode: codemodeMap,
+		versions: `<a class="file-versions" data-roles="diagram" href="#files-artifacts" aria-label="${esc(overviewAlt.split(",")[0])}">${fileVersionsSvg()}</a>`,
 		todos: teachFigure(teachFig.todos, "todos", repo, capabilityOutput("memory-todos")),
 		usage: heading("usage", "Usage") + teachFigure(teachFig.usage, "usage", repo, capabilityOutput("usage")),
 	};
@@ -315,18 +315,17 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		start,
 		"introduction",
 		`
- <p class="lead prose">${esc(required(intro, "README introduction"))}${threads}</p>
+ ${prose(goal, true)}
+ <div id="workspace">
+ ${prose(rooms)}
  ${figure("introduction")}
+ </div>
  ${heading("quickstart", "Quickstart")}
  ${steps(quick.split("```sh")[0].trim())}
  <span id="install"></span>
  ${block("Terminal", setup)}
  <p id="open">${linked(quick.split("```").at(-1)!.trim())}</p>
  ${related('<a href="#prebuilt-setup">Prebuilt setup</a>', '<a href="#instances">Private instances</a>')}
- ${heading("workspace", "How it works")}
- ${prose(rooms)}
- ${prose(workerLead)}
- ${figure("introduction", 1)}
  <span id="primitives"></span>`,
 		"README.md",
 	);
@@ -439,6 +438,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <span id="view-room-artifact"></span>
  ${heading("files-artifacts", "Files and their development")}
  ${prose(fileDevelopment)}
+ ${figure("files-folders")}
  ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file has one home folder, one thread and a history of versions. Other folders can reference the same file.")}
  ${heading("file-sharing", "Public sharing")}
  <p>With <a href="#plugin-sharing">sharing</a> installed, you can publish a file version. Use <strong>Sync live version</strong> to update the same URL. Enabling a link preview makes the title and image public.</p>
@@ -504,7 +504,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"api-reference",
 		`
  <div class="links"><a href="#http-reference">HTTP API<span>${routes.length} indexed routes</span></a><a href="#codemode-reference">Native thread and Code Mode tools<span>${nativeTools.length} definitions</span></a><a href="#module-reference">Module reference<span>${count} modules and their declarations</span></a></div>
- ${related('<a href="#log.ts">Server entrypoint</a>', '<a href="#mcp">MCP</a>', '<a href="#settings">Configuration schema</a>')}`,
+ ${related('<a href="#system-map">System map</a>', '<a href="#log.ts">Server entrypoint</a>', '<a href="#mcp">MCP</a>', '<a href="#settings">Configuration schema</a>')}`,
 		"log.ts",
 	);
 	chapter(modules, "mcp", `
@@ -599,6 +599,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"system-map",
 		"System map",
 		`
+ ${figure("api-reference")}
  ${wholeFigure(repo)}
  ${renderSystemMapTable(knownAnchors)}
  ${source("scripts/docs/capabilities.ts")}`,
@@ -710,6 +711,7 @@ interface CanonicalPassage {
 const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
+	{ id: "long-term-goals", original: "Work on long-term goals in a consistent multi-threaded system with clients across devices and accounts." },
 	{ id: "file-development", editorial: true, original: "A file’s location and its thread are independent. Log can store a file’s contents in its database or link the file to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread." },
 	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point." },
 	{ id: "worker-model-harness-plan", original: "Workers are different from threads though, and both are driven by a model + harness (eg claude code va agy vs pi) + plan (eg pro vs api key), these selections need to be done intelligently and cleanly and compactly", edited: "Workers are different from threads, and both are driven by a model + harness + plan.", requiredQualifiers: ["different from threads", "model + harness + plan"] },
@@ -907,7 +909,7 @@ function quoteProblems(): string[] {
 	};
 	const items = [
 		...extractAuthorProse("README.md", ["How it works", "Primitives"]),
-		...extractAuthorProse("docs/Log.md", ["Connecting accounts and devices", "Folders and threads", "History and memory", "Code Mode", "Work and decisions", "Workers and the multiplexer", "Configuration and extensions"]),
+		...extractAuthorProse("docs/Log.md", ["Introduction", "Connecting accounts and devices", "Folders and threads", "History and memory", "Code Mode", "Work and decisions", "Workers and the multiplexer", "Configuration and extensions"]),
 	];
 	const aiBoilerplate =
 		/\b(?:not competing networks|gives private network access|gives authorized programmatic access|owns the experience of working across threads|interfaces and substrate)\b/i;
