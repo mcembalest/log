@@ -607,7 +607,9 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		console.log(text);
 	};
 
-	return new Promise((done) => {
+	// Rejects when the record can't be settled (its home was deleted, the store failed), so the process always exits
+	// and the sweep can close the job. A throw left in a callback would keep Bun alive, spinning on the pending await.
+	return new Promise((done, fail) => {
 		let ended = false;
 		let stopping = false;
 		let steering = false;
@@ -621,8 +623,13 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			if (exitReapTimer) clearTimeout(exitReapTimer);
 			for (const sig of signals) process.off(sig, stop);
 			process.off("SIGUSR1", onSteer);
-			say(`${outcome}: ${result}`);
-			const settled = settle(store, job, outcome, result, home);
+			let settled: RunRecord;
+			try {
+				say(`${outcome}: ${result}`);
+				settled = settle(store, job, outcome, result, home);
+			} catch (error) {
+				return fail(error);
+			}
 			if (outcome === "DONE" || outcome === "VERIFIED") emitRexStatus({ state: "done", title: job.name, msg: result });
 			else if (outcome === "FAILED") emitRexStatus({ state: "error", title: job.name, msg: result });
 			else if (outcome === "asking") emitRexStatus({ state: "done", title: job.name, msg: `ASK: ${result}` });
@@ -666,28 +673,34 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				} finally {
 					steering = false;
 				}
-			})();
+			})().catch(fail);
 		};
 		const stop = () => {
 			if (stopping || ended) return;
 			stopping = true;
 			if (exitReapTimer) clearTimeout(exitReapTimer);
-			takeRunSteers(job.id, home);
 			void (async () => {
-				if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
-				if (childPid) await reapGroup(childPid, "stopped");
-				const st = runStaleState(job.id, home);
-				discardStaged(job.publish);
-				if (st.stale && st.outcome === "replaced") {
-					const reason = `superseded by ${st.by ?? "newer job"}`;
-					if (st.by && st.by !== "cancelled") job.replacedBy = { job: st.by, at: Date.now() };
-					job.stale = { ...(st.by && st.by !== "cancelled" ? { by: st.by } : {}), at: Date.now(), reason };
-					event(job, "stale-blocked", reason);
-					end("replaced", reason);
-				} else {
-					end("stopped", "stopped before it finished");
+				try {
+					// The program goes first: nothing below may leave it running.
+					if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
+					if (childPid) await reapGroup(childPid, "stopped");
+					takeRunSteers(job.id, home);
+					const st = runStaleState(job.id, home);
+					discardStaged(job.publish);
+					if (st.stale && st.outcome === "replaced") {
+						const reason = `superseded by ${st.by ?? "newer job"}`;
+						if (st.by && st.by !== "cancelled") job.replacedBy = { job: st.by, at: Date.now() };
+						job.stale = { ...(st.by && st.by !== "cancelled" ? { by: st.by } : {}), at: Date.now(), reason };
+						event(job, "stale-blocked", reason);
+						end("replaced", reason);
+					} else {
+						end("stopped", "stopped before it finished");
+					}
+				} catch (error) {
+					console.error(`? ${error instanceof Error ? error.message : error}`);
+				} finally {
+					process.exit(1);
 				}
-				process.exit(1);
 			})();
 		};
 		// Install signal handlers BEFORE publishing running + pid so an immediate stopRun or steer can never be missed.
@@ -776,15 +789,23 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				} else return;
 				store.write(job);
 			};
+			// A throw here would break the stream, and "close" would never come. The final record holds the progress anyway.
+			const readLine = (line: string) => {
+				try {
+					onLine(line);
+				} catch (error) {
+					console.error(`? ${error instanceof Error ? error.message : error}`);
+				}
+			};
 			for (const stream of [child.stdout, child.stderr]) {
 				let buf = "";
 				stream.setEncoding("utf8");
 				stream.on("data", (chunk: string) => {
 					const lines = (buf + chunk).split("\n");
 					buf = lines.pop()!;
-					lines.forEach(onLine);
+					lines.forEach(readLine);
 				});
-				stream.on("end", () => buf && onLine(buf));
+				stream.on("end", () => buf && readLine(buf));
 			}
 			child.on("error", (e) => {
 				if (!stopping && !steering) end("FAILED", `it didn't start: ${e.message}`);
@@ -843,7 +864,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 							}
 						}
 						end(v.outcome, v.result);
-					})();
+					})().catch(fail);
 				};
 				const pubDelayMs = Number(process.env.LOG_RUN_BEFORE_PUBLISH_SLEEP_MS) || 0;
 				if (pubDelayMs > 0) setTimeout(finish, pubDelayMs);
