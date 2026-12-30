@@ -13,6 +13,7 @@ import { openStore } from "./jobs-store.ts";
 import { isJobWakeEvent, watchJobEvents, type JobEventsSpawn } from "./rex-events.ts";
 import { AP_KEY_ITEM, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, detachedBlockRequest, execRun, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, startSweep, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 import { detectWorkerOrphans, pgidAlive } from "./process-tree.ts";
+import { endRunners, runnersOf } from "./test-runners.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
 	assert.equal(parseStreamLine("plain stdout line"), undefined);
@@ -159,14 +160,8 @@ test("depState: ready, wait, and fail-closed on upstream failure", () => {
 });
 
 process.env.LOG_RUN_LAUNCH = "direct"; // each job is its own process here too, only without a Rex window
+process.env.LOG_RUN_RECORD_CHECK_MS = "200";
 const running = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
-/** Stops every job a test left going, so none outlives its home. */
-const endRunners = async (home: string) => {
-	const pids = openStore(home).all().filter((j) => !j.end && j.pid && j.pid !== process.pid && running(j.pid)).map((j) => j.pid!);
-	for (const pid of pids) try { process.kill(pid, "SIGTERM"); } catch {}
-	for (let i = 0; i < 100 && pids.some(running); i++) await new Promise((r) => setTimeout(r, 50));
-	for (const pid of pids.filter(running)) try { process.kill(pid, "SIGKILL"); } catch {}
-};
 const inHome = (name: string, body: (home: string) => Promise<void>) =>
 	test(name, async () => {
 		const home = mkdtempSync(join(tmpdir(), "runner-"));
@@ -198,6 +193,57 @@ for (const [how, cmd, stopIt] of [["while its program runs", "sleep 0.5; echo la
 		}
 	});
 }
+
+// A silent program writes nothing, so only looking for the record can notice that it went.
+for (const what of ["home", "record"] as const) {
+	inHome(`a runner whose ${what} is deleted under a silent program stops it and exits`, async (home) => {
+		const store = openStore(home);
+		const job = startRun({ home, cwd: home, name: "silent", cmd: "sleep 60" });
+		await until(() => Boolean(store.read(job.id)?.child));
+		const { pid, child } = store.read(job.id)!;
+		rmSync(what === "home" ? home : join(store.dir, `${job.id}.json`), { recursive: true });
+		try {
+			await until(() => !running(pid!) && !running(child!));
+		} finally {
+			for (const p of [pid!, child!]) if (running(p)) process.kill(p, "SIGKILL");
+		}
+	});
+}
+
+inHome("a runner whose home is deleted just before its program starts leaves nothing running", async (home) => {
+	const cwd = mkdtempSync(join(tmpdir(), "runner-cwd-"));
+	const pidFile = join(cwd, "pid");
+	const prevDelay = process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS;
+	process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS = "500";
+	let pid: number | undefined;
+	const program = () => existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) || 0 : 0;
+	try {
+		const store = openStore(home);
+		const job = startRun({ home, cwd, name: "early", cmd: `echo $$ > "${pidFile}"; exec sleep 60` });
+		await until(() => Boolean(store.read(job.id)?.pid));
+		pid = store.read(job.id)!.pid!;
+		rmSync(home, { recursive: true });
+		await until(() => !running(pid!));
+		assert.equal(program() ? running(program()) : false, false);
+	} finally {
+		if (prevDelay === undefined) delete process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS;
+		else process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS = prevDelay;
+		for (const p of [pid, program()]) if (p && running(p)) process.kill(p, "SIGKILL");
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
+inHome("endRunners stops a job it just launched and one already running", async (home) => {
+	const store = openStore(home);
+	const first = startRun({ home, cwd: home, name: "going", cmd: "sleep 60" });
+	await until(() => Boolean(store.read(first.id)?.child));
+	const { child } = store.read(first.id)!;
+	startRun({ home, cwd: home, name: "just launched", cmd: "sleep 60" }); // no pid on record yet
+	assert.equal(runnersOf(home).length, 2);
+	await endRunners(home);
+	assert.deepEqual(runnersOf(home), []);
+	assert.equal(running(child!), false);
+});
 
 inHome("dependents start when their upstream is done, and fail when it failed", async (home) => {
 	const order = join(home, "order.txt");
@@ -785,6 +831,7 @@ test("launchCommand and shell runs propagate LOG_HOME and REXCEL_HOME into worke
 		else process.env.LOG_HOME = prevHome;
 		if (prevRexcel === undefined) delete process.env.REXCEL_HOME;
 		else process.env.REXCEL_HOME = prevRexcel;
+		await endRunners(home);
 		rmSync(home, { recursive: true, force: true });
 	}
 });
