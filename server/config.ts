@@ -1,8 +1,10 @@
 // Log is a function of one config. Every setting is a line in SCHEMA with its default; code reads it with
 // conf("nightly.time"), and nowhere else decides it. What the user (or a thread) changed is a set of overrides, mirrored as
 // a standalone declarative JSON file (<home>/config.json, or $LOG_CONFIG) and recorded as immutable generations in
-// log.sqlite: the whole set of overrides then, who made it and why. The newest generation is the config; going back to
-// an older one or editing config.json adds a generation too, so nothing is lost. The contact card is a view of this
+// log.sqlite: the whole set of overrides then, who made it and why. An authored source — <home>/log.config.ts (defineLog,
+// define-log.ts) or a JSON ConfigIR envelope (config-ir.ts) — is never mirrored over: live edits stay generations on top
+// of it, and reconciling it applies only what its author changed since it was last adopted. The newest generation is
+// the config; going back to an older one or editing config.json adds a generation too, so nothing is lost. The contact card is a view of this
 // (config-api.ts, web/src/components/settings), and `bun server/config.ts` prints, exports, applies, or rolls it back.
 //
 // State is not config: conversations, memory, todos, artifacts and threads' own watchers (listeners.ts) stay in their
@@ -10,7 +12,7 @@
 import { names } from "../web/src/lib/vocabulary.ts";
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { append, get, getDoc, stateDb } from "./state.ts";
+import { append, get, getDoc, set as setState, stateDb } from "./state.ts";
 import { logHome } from "./home.ts";
 import { isSafeColorList, SAFE_COLOR_RE, SAFE_FONT_RE, SAFE_SCHEME_ID_RE, visualSchemesProblem } from "../web/src/lib/visual-tokens.ts";
 import { sidebarConfigProblem } from "../web/src/lib/sidebar-config.ts";
@@ -265,9 +267,14 @@ const field = (p: string): Field => {
 };
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-// The declarative config file on disk (<home>/config.json, or $LOG_CONFIG when explicitly aimed at another file).
-export const configFile = (home = logHome()): string =>
-	(home === logHome() && process.env.LOG_CONFIG?.trim()) || join(home, "config.json");
+// The declarative config file on disk: $LOG_CONFIG when explicitly aimed at another file, else <home>/log.config.ts when
+// it exists, else <home>/config.json.
+export const configFile = (home = logHome()): string => {
+	const env = home === logHome() && process.env.LOG_CONFIG?.trim();
+	if (env) return env;
+	const ts = join(home, "log.config.ts");
+	return existsSync(ts) ? ts : join(home, "config.json");
+};
 
 // The value as it would be kept, or an error that says what is wrong with it.
 export const checked = (p: string, v: unknown): unknown => {
@@ -314,7 +321,8 @@ const newest = (home: string): Overrides => {
 	if (hasDb(home)) return rows(home, "LIMIT 1")[0]?.set ?? {};
 	// Fresh install with only a declarative config.json (before log.sqlite exists): still a function of config.json.
 	const f = readJsonFile(configFile(home));
-	return f ? (validPatch(f) as Overrides) : {};
+	const flat = f && Object.hasOwn(f, "version") && f.values && typeof f.values === "object" ? (f.values as Record<string, unknown>) : f;
+	return flat ? (validPatch(flat) as Overrides) : {};
 };
 
 // One setting now. A kept value the schema no longer accepts counts as its default.
@@ -342,10 +350,10 @@ export const exportConfig = (home = logHome(), { full = false } = {}): Record<st
 	return out;
 };
 
-// Atomic mirror of the active overrides to <home>/config.json.
+// Atomic mirror of the active overrides to <home>/config.json. An authored source is never rewritten.
 const writeConfigFile = (home: string, set: Overrides): void => {
 	const path = configFile(home);
-	if (!existsSync(dirname(path))) return;
+	if (!existsSync(dirname(path)) || isAuthoredSource(path)) return;
 	const sorted: Record<string, unknown> = {};
 	for (const p of Object.keys(SCHEMA) as Path[]) if (Object.hasOwn(set, p)) sorted[p] = set[p];
 	const tmp = `${path}.${process.pid}.tmp`;
@@ -455,7 +463,60 @@ export type FileStatus =
 	| { path: string; status: "refused"; mtime: number; changes: Change[]; error: string }
 	| { path: string; status: "invalid"; mtime: number; error: string };
 
-// Strictly read-only inspection of <home>/config.json against the active generation. Never mutates state or disk.
+// ── Authored sources (log.config.ts / .mjs / .js, or a JSON ConfigIR envelope) ────────────────────────────────────────
+// Evaluating one is async (define-log.ts imports it), so the compiled overrides are remembered per path + mtime and the
+// sync inspectFile() reads them. `adopted` is the authored overrides last reconciled: the next reconcile applies only the
+// keys the author changed since, so live edits (generations) to other keys survive restarts.
+const SCRIPT_RE = /\.(?:[cm]?ts|[cm]?js)$/;
+const ADOPTED = "config-source";
+type Authored = { mtime: number; values?: Overrides; error?: string };
+const authoredCache = new Map<string, Authored>();
+export const isAuthoredSource = (path: string): boolean => {
+	if (SCRIPT_RE.test(path)) return true;
+	const raw = readJsonFile(path);
+	return !!raw && (["version", "plugins", "constraints"].some((k) => Object.hasOwn(raw, k)) || Object.values(raw).some((v) => !!v && typeof v === "object" && !Array.isArray(v)));
+};
+export const adoptedAuthored = (home: string, path: string): Overrides | undefined =>
+	hasDb(home) ? (get(ADOPTED, path, undefined, home) as { values?: Overrides } | undefined)?.values : undefined;
+export const adoptAuthored = (home: string, path: string, values: Overrides, mtime: number): void => {
+	setState(ADOPTED, path, { values, mtime }, home);
+	authoredCache.set(path, { mtime, values });
+};
+// What reconciling the authored overrides would ask for: everything the first time (or reset), then only the author's delta.
+const authoredAsk = (home: string, path: string, values: Overrides, reset = false): Ask => {
+	const before = reset ? undefined : adoptedAuthored(home, path);
+	if (!before) return { replace: values };
+	const delta: Record<string, unknown> = {};
+	for (const p of new Set([...Object.keys(before), ...Object.keys(values)]) as Set<Path>) {
+		if (!same(before[p], values[p])) delta[p] = Object.hasOwn(values, p) ? values[p] : null;
+	}
+	return { set: delta };
+};
+// Evaluates the authored source (via define-log.ts) and remembers it; undefined when the active file is legacy config.json.
+export const loadAuthored = async (home = logHome()): Promise<(Authored & { path: string }) | undefined> => {
+	const path = configFile(home);
+	if (!existsSync(path) || !isAuthoredSource(path)) return undefined;
+	let a: Authored;
+	try {
+		const { loadConfigSource } = await import("./define-log.ts");
+		const src = await loadConfigSource(home);
+		if (!src) return undefined;
+		a = src.compiled.ok ? { mtime: src.mtime, values: src.compiled.values } : { mtime: src.mtime, error: src.compiled.errors.join("; ") };
+	} catch (e) {
+		a = { mtime: existsSync(path) ? statSync(path).mtimeMs : 0, error: e instanceof Error ? e.message : String(e) };
+	}
+	authoredCache.set(path, a);
+	return { ...a, path };
+};
+const statusOf = (path: string, mtime: number, changes: Change[], refuse?: Refuser): FileStatus => {
+	if (!changes.length) return { path, status: "in-sync", mtime };
+	const refused = refuse?.(Object.fromEntries(changes.map((c) => [c.path, c.to])));
+	if (refused) return { path, status: "refused", mtime, changes, error: refused };
+	return { path, status: "pending", mtime, changes };
+};
+
+// Strictly read-only inspection of the config file against the active generation. Never mutates state or disk.
+// An authored source reads what loadAuthored() last evaluated; inspectFileAsync() evaluates it first.
 export const inspectFile = (home = logHome(), refuse?: Refuser): FileStatus => {
 	const path = configFile(home);
 	if (!existsSync(path)) return { path, status: "missing" };
@@ -464,6 +525,16 @@ export const inspectFile = (home = logHome(), refuse?: Refuser): FileStatus => {
 		mtime = statSync(path).mtimeMs;
 	} catch (e) {
 		return { path, status: "invalid", mtime: 0, error: e instanceof Error ? e.message : String(e) };
+	}
+	if (isAuthoredSource(path)) {
+		const a = authoredCache.get(path);
+		if (!a || a.mtime !== mtime) return { path, status: "pending", mtime, changes: [] }; // not evaluated since it changed
+		if (!a.values) return { path, status: "invalid", mtime, error: a.error ?? "invalid config" };
+		try {
+			return statusOf(path, mtime, plan(authoredAsk(home, path, a.values), home).changes, refuse);
+		} catch (e) {
+			return { path, status: "invalid", mtime, error: e instanceof Error ? e.message : String(e) };
+		}
 	}
 	let raw: Record<string, unknown>;
 	try {
@@ -479,10 +550,11 @@ export const inspectFile = (home = logHome(), refuse?: Refuser): FileStatus => {
 	} catch (e) {
 		return { path, status: "invalid", mtime, error: e instanceof Error ? e.message : String(e) };
 	}
-	if (!changes.length) return { path, status: "in-sync", mtime };
-	const refused = refuse?.(Object.fromEntries(changes.map((c) => [c.path, c.to])));
-	if (refused) return { path, status: "refused", mtime, changes, error: refused };
-	return { path, status: "pending", mtime, changes };
+	return statusOf(path, mtime, changes, refuse);
+};
+export const inspectFileAsync = async (home = logHome(), refuse?: Refuser): Promise<FileStatus> => {
+	await loadAuthored(home);
+	return inspectFile(home, refuse);
 };
 
 export type ReconcileFileOptions = {
@@ -492,9 +564,10 @@ export type ReconcileFileOptions = {
 	refuse?: Refuser;
 	effects?: (paths: Path[], changes: Change[]) => void | Promise<void>;
 	materializeIfMissing?: boolean;
+	reset?: boolean; // authored source: replace with it whole, dropping live edits, instead of applying the author's delta
 };
 
-// Explicit reconciliation of <home>/config.json through the same validation and effects path as HTTP edits.
+// Explicit reconciliation of the config file through the same validation and effects path as HTTP edits.
 export const reconcileFile = async ({
 	home = logHome(),
 	by = "config.json",
@@ -502,6 +575,7 @@ export const reconcileFile = async ({
 	refuse,
 	effects,
 	materializeIfMissing = false,
+	reset = false,
 }: ReconcileFileOptions = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
 	const generation = latestGeneration(home);
 	if (!hasDb(home)) return { ok: true, changes: [], generation: 0, paths: [], file: inspectFile(home, refuse) };
@@ -512,6 +586,13 @@ export const reconcileFile = async ({
 			return { ok: true, changes: [], generation, paths: [], file: inspectFile(home, refuse) };
 		}
 		return { ok: false, stage: "plan", error: `${path}: file not found`, changes: [], generation, file: { path, status: "missing" } };
+	}
+	if (isAuthoredSource(path)) {
+		const a = await loadAuthored(home);
+		if (!a?.values) return { ok: false, stage: "plan", error: `${path}: ${a?.error ?? "invalid config"}`, changes: [], generation, file: inspectFile(home, refuse) };
+		const res = await applyConfig(authoredAsk(home, path, a.values, reset), { home, by, why, refuse, effects });
+		if (res.ok) adoptAuthored(home, path, a.values, a.mtime);
+		return { ...res, file: inspectFile(home, refuse) };
 	}
 	let raw: Record<string, unknown>;
 	try {
