@@ -31,12 +31,10 @@ function link(label, id) {
 	return a;
 }
 // Each module is an inert JSON record in the standalone document. Keep just one
-// rendered page, even after following a long chain of imports and re-exports.
+// expanded module, even after following a long chain of imports and re-exports.
 const records = new Map([...document.querySelectorAll("script[data-module]")].map(n => [n.dataset.module, n]));
 const view = document.createElement("div");
-const api = $("#api-reference");
 view.hidden = true;
-api.querySelector("footer").before(view);
 const element = (tag, text, css) => {
 	const node = document.createElement(tag);
 	if (text) node.textContent = text;
@@ -49,8 +47,9 @@ function renderModule(path) {
 	const [entries, imports, reexports] = JSON.parse(records.get(path).textContent);
 	const system = document.getElementById(path).closest("section");
 	const crumbs = element("div", "", "module-trail");
-	crumbs.append(link("Modules", "module-reference"), " / ", link(system.previousElementSibling.textContent, system.id));
+	crumbs.append(link("Modules", "module-reference"), " / ", link(system.querySelector(".part-title").textContent, system.id));
 	view.replaceChildren(crumbs, element("h2", path.slice(path.lastIndexOf("/") + 1)), element("code", path, "module-path"));
+	document.getElementById(path).after(view);
 	view.dataset.file = path;
 	view.className = "module-view";
 	const seen = new Set();
@@ -147,12 +146,12 @@ function buildIndex() {
 	for (const page of pages) {
 		parent = page.id;
 		const title = page.querySelector("h1").textContent;
-		add(page.id, title, page.querySelector(".eyebrow").textContent, page.querySelector(".lead")?.textContent);
-		for (const part of page.querySelectorAll(":scope > [data-doc-part]")) add(part.dataset.docPart, part.querySelector("summary").textContent, title, "");
-		for (const h of page.querySelectorAll("h2")) {
+		add(page.id, title, page.dataset.group, page.querySelector(".lead")?.textContent);
+		for (const part of page.querySelectorAll(":scope > [data-doc-part]")) add(part.dataset.docPart, part.querySelector(".part-title").textContent, title, "");
+		for (const h of page.querySelectorAll("h2[id]")) {
 			if (view.contains(h)) continue;
 			let text = "";
-			for (let n = h.nextElementSibling; n && n.tagName !== "H2"; n = n.nextElementSibling) {
+			for (let n = h.nextElementSibling; n && !n.matches("h2, [data-doc-part]"); n = n.nextElementSibling) {
 				if (!["TABLE", "FOOTER"].includes(n.tagName)) text += " " + n.textContent;
 			}
 			add(h.id, h.textContent, title, text);
@@ -179,6 +178,8 @@ function updateOutline() {
 	if (current === activeLink) return;
 	activeLink?.classList.remove("active");
 	current?.classList.add("active");
+	if (current && aside.clientWidth && (current.offsetTop < aside.scrollTop || current.offsetTop + current.offsetHeight > aside.scrollTop + aside.clientHeight))
+		aside.scrollTop = current.offsetTop - aside.clientHeight / 3;
 	activeLink = current;
 }
 function showPage(page) {
@@ -188,19 +189,27 @@ function showPage(page) {
 	const title = page.querySelector("h1");
 	document.title = title.textContent + " · Log Docs";
 	for (const a of nav.querySelectorAll("a")) {
-		if (a.hash === "#" + (page.dataset.nav || page.id)) {
+		if (a.hash === "#" + page.id) {
 			a.setAttribute("aria-current", "page");
 			if (a.offsetTop < nav.scrollTop || a.offsetTop + 40 > nav.scrollTop + nav.clientHeight)
 				nav.scrollTop = a.offsetTop - 100;
 		} else a.removeAttribute("aria-current");
 	}
 	aside.replaceChildren();
-	const headings = page.querySelectorAll(page.querySelector("[data-doc-part]") ? ":scope > h2, :scope > [data-doc-part] > summary" : "h2");
-	outline = [...headings].map((heading) => ({ heading, link: link(heading.textContent, heading.id || heading.parentElement.dataset.docPart) }));
-	if (headings.length) {
-		const label = document.createElement("strong");
-		label.textContent = "On this page";
-		aside.append(label, ...outline.map((item) => item.link), document.createElement("hr"));
+	const headings = page.querySelectorAll(":scope > h2[id], :scope > [data-doc-part] > .part-title, :scope > [data-doc-part] > h2[id]");
+	outline = [...headings].map(heading => {
+		const a = link(heading.textContent, heading.id || heading.parentElement.dataset.docPart);
+		if (heading.id && heading.closest("[data-doc-part]")) a.className = "nested";
+		return { heading, link: a };
+	});
+	if (outline.length) {
+		aside.append(element("strong", "On this page"), ...outline.map(item => item.link), element("hr"));
+		if (!page.querySelector(".local-toc")) {
+			const toc = element("details", "", "local-toc");
+			toc.append(element("summary", "On this page"), ...outline.map(item => item.link.cloneNode(true)));
+			toc.onclick = e => { if (e.target.closest("a")) toc.open = false; };
+			title.after(toc);
+		}
 	}
 	const source = link("View source", "");
 	source.className = "ext";
@@ -220,8 +229,12 @@ function route() {
 	const requested = id.split(":")[0];
 	const path = aliases.get(requested) ?? requested;
 	id = path + id.slice(requested.length);
+	if (view.dataset.file) document.getElementById(view.dataset.file).setAttribute("aria-expanded", "false");
 	view.hidden = !records.has(path);
-	if (!view.hidden) renderModule(path);
+	if (!view.hidden) {
+		renderModule(path);
+		document.getElementById(path).setAttribute("aria-expanded", "true");
+	}
 	const target = records.has(path) ? (id === path ? view : document.getElementById(id) || view) : document.getElementById(id);
 	for (let n = target; n; n = n.parentElement) if (n.tagName === "DETAILS") n.open = true;
 	const page = target?.closest("main > section") || pages[0];
@@ -230,7 +243,7 @@ function route() {
 	moduleFocus = view.contains(target) && target !== view ? target : undefined;
 	moduleFocus?.classList.add("module-focus");
 	showPage(page);
-	if (target && target !== page && page.contains(target)) (target.matches("[data-doc-part] > section") ? target.previousElementSibling : target).scrollIntoView();
+	if (target && target !== page && page.contains(target)) target.scrollIntoView();
 	else window.scrollTo(0, 0);
 	updateOutline();
 }

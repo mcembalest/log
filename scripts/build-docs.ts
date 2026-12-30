@@ -164,7 +164,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		pages.push({ group, id, title, body, file });
 	}
 	const chapter = (group: string, id: string, body: string, file: string) =>
-		page(group, id, PUBLICATION.chapters.find(c => c.id === id)!.title, body, file);
+		page(group, id, [...PUBLICATION.chapters, ...PUBLICATION.sections].find(c => c.id === id)!.title, body, file);
 	const threadModelRows = Object.entries(MODELS)
 		.map(
 			([alias, m]) =>
@@ -216,10 +216,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	};
 	const prose = (text: string, lead = false) =>
 		`<p class="${lead ? "lead prose" : "prose"}">${authorParts(required(text, "author prose")).map(passageSpan).join(" ")}</p>`;
-	const passage = (name: string) =>
-		paragraphs(design, name)
-			.map((text) => prose(text))
-			.join("\n");
+	const [configLead, pluginsLead] = paragraphs(design, "Configuration and extensions");
 	const openingAndDiagram = readme
 		.split(/^## /m)[0]
 		.replace(/^# Log\s+/, "")
@@ -244,7 +241,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const overview = `<figure class="hero-figure" data-diagram="thread-overview"><img alt="${esc(overviewAlt)}" src="${svg(overviewSvg)}"></figure>`;
 	const heroes = { headline: map, overview, codemode: codemodeMap };
 	const figure = (id: string, index = 0) => {
-		const name = PUBLICATION.chapters.find(c => c.id === id)?.figures?.[index];
+		const name = [...PUBLICATION.chapters, ...PUBLICATION.sections].find(c => c.id === id)?.figures?.[index];
 		return name ? heroes[name] : "";
 	};
 	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
@@ -333,7 +330,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		`
  ${prose(access, true)}
  ${heading("runtime", "Connecting devices")}
- <p>Start Log on the host where its histories are stored. See the <a href="#quickstart">quickstart</a>.</p>
+ <p>Start Log on the host where its histories are stored. A phone, laptop or desktop can open the same instance over a private connection. See the <a href="#quickstart">quickstart</a>.</p>
  ${heading("connect-a-model-account", "Connect a model account")}
  ${steps(section(design, "Connect a model account"))}
  ${heading("set-up-private-access", "Set up private access")}
@@ -365,12 +362,6 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		`
  ${heading("main-chat", "Main chat")}
  ${prose(roomsOuter)}
- ${heading("rooms", "Threads and folders")}
- ${prose(roomsSingle)}
- <span id="view-room-artifact"></span>
- ${heading("files-artifacts", "Files and their development")}
- ${prose(fileDevelopment)}
- ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file can be developed in its thread and referenced from other folders.")}
  ${heading("thread-map", "Communication between threads")}
  ${prose(roomsMail)}
  <span id="activity"></span>
@@ -391,9 +382,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <span id="view-pi-vs-durable"></span>
  ${teachFigure(teachFig.message, "message", repo, "Durable turn execution: recall, tools, mail, and streamed reply over log.sqlite.")}
  ${deepFig("What enters a turn from log.sqlite", teachFigure(teachFig.memory, "memory", repo, "Rows of log.sqlite assembled into each turn and updated by the thread."))}
- ${heading("library", vocabulary.library.title)}
- ${prose(library)}
- ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="#mod-${vocabulary.library.id}">${esc(vocabulary.library.title)}</a>`)}`,
+ ${heading("standing-rules", "Standing rules")}
+ <p><a href="#memory/standing.ts">Standing instructions</a> keep the user's words through compaction. Each thread also tracks <a href="#memory/keys.ts">promises, waits and constraints</a> alongside its <a href="#memory/history.ts">history</a> and Todos.</p>
+ ${heading("memory-topics", "Memory topics")}
+ <p>Log keeps each version of a <a href="#memory/memtable.ts">memory topic</a> in SQLite. A <code>.md</code> path identifies a topic. <a href="#memory/pins.ts">Pins</a> bring topics into context in order, up to the pin budget. A pin can apply everywhere or to a folder and its descendants.</p>
+ ${related('<a href="#memory/recall.ts">Recall</a>', '<a href="#mod-memory">Memory &amp; Standing</a>', '<a href="#codemode">Code Mode</a>')}`,
 		"docs/Log.md",
 	);
 	chapter(
@@ -431,9 +424,29 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	);
 	chapter(
 		guides,
+		"files-folders",
+		`
+ ${heading("rooms", "Threads and folders")}
+ ${prose(roomsSingle)}
+ <span id="view-room-artifact"></span>
+ ${heading("files-artifacts", "Files and their development")}
+ ${prose(fileDevelopment)}
+ ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file can be developed in its thread and referenced from other folders.")}
+ ${heading("file-sharing", "Public sharing")}
+ <p>With <a href="#plugin-sharing">sharing</a> installed, you can publish a file version. Use <strong>Sync live version</strong> to update the same URL. Enabling a link preview makes the title and image public.</p>
+ ${heading("library", vocabulary.library.title)}
+ ${prose(library)}
+ <p>The Library catalogues outside reading material such as books, articles, project documentation and historical scans.</p>
+ ${related(`<a href="#library/reading.ts">Reading</a>`, `<a href="#mod-${vocabulary.library.id}">${esc(vocabulary.library.title)}</a>`)}`,
+		"docs/Log.md",
+	);
+	chapter(
+		guides,
 		"models",
 		`
+ ${heading("rex", "Rex")}
  ${prose(workerLead, true)}
+ ${related('<a href="#workers/runner.ts">Worker runner</a>', '<a href="#worker-jobs">Worker jobs</a>')}
  <span id="view-thread-worker"></span>
  ${heading("worker-start", "Starting and steering workers")}
  ${teachFigure(teachFig.workers, "workers", repo, "Threads delegate work to independent sessions, then receive the results.")}
@@ -448,18 +461,31 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${source("harness/drivers.ts")}`,
 		"harness/model-catalog.ts",
 	);
+	const pluginContracts = refs.find(m => m.path === "server/plugins.ts")!.declarations
+		.filter(d => d.exported && d.members?.length)
+		.map(d => heading("plugin-contract-" + d.name, d.name) + block("TypeScript", d.members!.map(m => m.signature).join("\n")));
+	chapter(
+		guides,
+		"plugins",
+		`
+ ${prose(pluginsLead, true)}
+ ${related('<a href="#private-plugins">Private plugins</a>', '<a href="#mcp-listener">MCP listener</a>', '<a href="#server/plugins.ts">Plugin contracts</a>')}
+ ${heading("plugin-options", "Plugin options")}
+ <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
+ <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
+ <p>These are configuration options. Availability depends on which plugins the instance registers.</p>
+ ${pluginContracts.join("\n")}`,
+		"server/plugins.ts",
+	);
 	chapter(
 		config,
 		"config-reference",
 		`
- ${passage("Configuration and extensions")}
- ${related('<a href="#config-ir">ConfigIR and live patches</a>', '<a href="#account-routing">Account routing</a>', '<a href="#instance-releases">Releases and rollback</a>')}
+ ${prose(configLead, true)}
+ ${related('<a href="#plugins">Plugins</a>', '<a href="#config-ir">ConfigIR and live patches</a>', '<a href="#account-routing">Account routing</a>', '<a href="#instance-releases">Releases and rollback</a>')}
  ${heading("manage", "Editing configuration and restoring versions")}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
- ${heading("plugins", "Plugins")}
- <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
- <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
  ${heading("settings", "Settings by group")}
  <p>Log has ${entries.length} settings, grouped by purpose.</p>
  <div class="links">${groups.map((g) => `<a href="#cfg-${g}">${esc(GROUPS[g].label)}<span>${esc(sanitizeDoc(GROUPS[g].help))}</span></a>`).join("")}</div>`,
@@ -611,7 +637,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <div class="module-list">${s.modules.map(m => {
 				const exposed = m.declarations.filter(d => d.exported);
 				const examples = [...new Set(exposed.map(d => d.name === "*" ? d.target ?? d.signature : d.name))].slice(0, 4);
-				return `<a id="${m.path}" href="#${m.path}"><code>${m.path}</code><span>${examples.length ? examples.map(esc).join(", ") : "Internal module"}${exposed.length > examples.length ? " …" : ""}</span></a>`;
+				return `<a id="${m.path}" href="#${m.path}" aria-expanded="false"><code>${m.path}</code><span>${examples.length ? examples.map(esc).join(", ") : "Internal module"}${exposed.length > examples.length ? " …" : ""}</span></a>`;
 			}).join("")}</div>`, s.dir);
 	}
 	// Standalone file previews work offline. Each inert record is parsed only on navigation.
@@ -626,8 +652,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const nav = PUBLICATION.chapters.map(p => `<a href="#${esc(p.id)}">${esc(p.title)}</a>`).join("\n");
 	const bodies = roots
 		.map(
-			(p, i) => `<section id="${p.id}" data-file="${p.file}" data-nav="${p.id === "system-map" ? "introduction" : p.id}"${i ? " hidden" : ""}>
- <div class="eyebrow">${p.group}</div><h1 tabindex="-1">${esc(p.title)}</h1>
+			(p, i) => `<section id="${p.id}" data-file="${p.file}" data-group="${p.group}"${i ? " hidden" : ""}>
+ <h1 tabindex="-1">${esc(p.title)}</h1>
  ${p.body}
  <footer>${i ? `<a href="#${roots[i - 1].id}">${icon("arrow-left")}${esc(roots[i - 1].title)}</a>` : ""}
  ${roots[i + 1] ? `<a class="next" href="#${roots[i + 1].id}">${esc(roots[i + 1].title)}${icon("arrow-right")}</a>` : ""}</footer></section>`,
@@ -934,6 +960,7 @@ function readmeProblems(): string[] {
 // Every anchor other pages and old links point at stays: the sections, the viewpoints, the Code Mode sections, the
 // pilot figures, every settings group (#cfg-*) and every module subsystem (#mod-*).
 const REQUIRED_ANCHORS = [
+	"plugins", "files-folders", "standing-rules", "library", "plugin-selection",
 	"introduction", "system-map", "quickstart", "architecture", "codemode", "activity", "models",
 	"mcp", "mcp-setup", "mcp-grants", "mcp-events", "mcp-gateway", "mcp-tsnet", "mcp-reference",
 	"worker-jobs", "worker-admission", "worker-receipts", "config-ir", "account-routing", "instances",

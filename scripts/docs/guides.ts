@@ -93,13 +93,12 @@ export function composePages(pages: Page[]) {
 			if (!matching.length) throw Error("Unmatched reference group: " + part);
 			return matching.map(item => take(item.id));
 		});
-		const toc = children.length ? `<button type="button" class="source" data-find="${id}">Search ${esc(title)}</button>` : "";
+		const toc = `<button type="button" class="source" data-find="${id}">Search ${esc(title)}</button>`;
 		const body = toc + p.body + children.map(child =>
-			`<details class="deep-figure" data-doc-part="${child.id}"><summary>${esc(child.title)}</summary><section id="${child.id}" data-file="${esc(child.file)}">${child.body}</section></details>`
+			`<section id="${child.id}" data-doc-part="${child.id}" data-file="${esc(child.file)}"><h2 class="part-title"><a href="#${child.id}">${esc(child.title)}</a></h2>${child.body}</section>`
 		).join("\n");
 		return { ...p, title, body };
 	});
-	roots.push(take("system-map"));
 	if (remaining.size) throw Error("Unplaced docs pages: " + [...remaining.keys()].join(", "));
 	return roots;
 }

@@ -46,8 +46,15 @@ describe("docs data modules", () => {
 		const html = read("docs/index.html");
 		const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1]));
 		const nav = html.split('<nav aria-label="Docs">')[1].split("</nav>")[0];
-		assert.deepEqual([...nav.matchAll(/<a href="#([^"]+)">([^<]+)<\/a>/g)].slice(-3).map(m => m.slice(1)),
-			[["config-reference", "Configuration"], ["api-reference", "API Reference"], ["mcp", "MCP"]]);
+		assert.deepEqual([...nav.replaceAll("&amp;", "&").matchAll(/<a href="#([^"]+)">([^<]+)<\/a>/g)].map(m => m.slice(1)),
+			[["introduction", "Introduction"], ["running-your-own", "Devices & accounts"], ["architecture", "Chat & threads"],
+				["files-folders", "Files & folders"], ["models", "Multiplexer"], ["plugins", "Plugins"],
+				["mcp", "MCP"], ["config-reference", "Configuration"], ["api-reference", "Reference"]]);
+		assert.doesNotMatch(html, /<details[^>]*data-doc-part/);
+		for (const [, id] of html.matchAll(/data-doc-part="([^"]+)"/g)) {
+			assert.ok(html.includes(`<section id="${id}" data-doc-part="${id}"`), id);
+			assert.ok(html.includes(`<h2 class="part-title"><a href="#${id}">`), id);
+		}
 		for (const guide of PUBLICATION.guides) {
 			assert.ok(html.includes(`data-doc-part="${guide.id}"`));
 			for (const { id } of guide.sections) assert.ok(ids.has(id), id);
@@ -56,7 +63,13 @@ describe("docs data modules", () => {
 		for (const [root, children] of Object.entries({
 			mcp: ["mcp-setup", "mcp-grants", "mcp-job_events_poll", "mcp-job_receipt", "mcp-events", "mcp-gateway", "mcp-tsnet"],
 			"api-reference": ["http-reference", "codemode-reference", "module-reference", "mod-server"],
-			"config-reference": ["config-ir", "plugins", "cfg-threads", "account-routing"],
+			"config-reference": ["config-ir", "cfg-threads", "system.plugins"],
+			introduction: ["quickstart", "system-map"],
+			"running-your-own": ["account-routing", "set-up-private-access"],
+			architecture: ["history", "standing-rules", "codemode"],
+			"files-folders": ["library", "file-sharing", "files-artifacts"],
+			models: ["rex", "worker-models"],
+			plugins: ["plugin-selection", "plugin-contract-LogPlugin", "plugin-contract-PluginSetupContext"],
 		})) {
 			const page = html.split(`<section id="${root}"`)[1].split("<footer>")[0];
 			assert.ok(page.includes(`data-find="${root}"`));

@@ -73,6 +73,12 @@ nix eval --json .#logConfig > ~/.log-server/config.json
 
 When `<instance>/plugins/personal.ts` (or `<instance>/index.ts`) exports `createInstance(core)`, `server/optional.ts` passes the running release's own core modules (`places`, `integrations`, `state`, `secrets`, `safegit`, `night`, `reading`, `feedback`) into it. External plugins need no relative paths back into the core repo, avoid split-singleton imports across releases, and remain fault-isolated through `server/plugins.ts`.
 
+### Plugin selection
+
+`LOG_PLUGINS` overrides `system.plugins` at startup. Use a comma-separated list of names, `all` for every registered plugin or `off` to disable them. An empty environment value selects all. Without the override, selecting the full settings list also admits additional registered names. A narrower list filters by name. The `scoped-mcp` listener also requires `LOG_MCP_PORT`.
+
+Only load trusted code. Setup receives the host context, including its token. A required plugin that fails setup stops startup. Other setup failures appear in plugin status. For requests, the first handler that returns true takes responsibility for the response.
+
 ## Releases and rollback
 
 `bun scripts/deploy.ts` builds each release into an isolated `<LOG_HOME>/releases/<releaseId>` directory:

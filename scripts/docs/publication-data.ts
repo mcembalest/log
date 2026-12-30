@@ -5,15 +5,19 @@ import type { Publication } from "./publication.ts";
 export const PUBLICATION: Publication = {
 	profile: "public",
 	chapters: [
-		{ id: "introduction", title: "Introduction", figures: ["headline", "overview"] },
-		{ id: "running-your-own", title: "Connecting accounts and devices" },
-		{ id: "architecture", title: "Chat, threads and files" },
-		{ id: "history-memory-library", title: "Context, memory and library" },
-		{ id: "codemode", title: "Code Mode", figures: ["codemode"] },
-		{ id: "models", title: "Workers and the multiplexer" },
-		{ id: "config-reference", title: "Configuration", parts: ["instances", "account-routing", "cfg-*"] },
-		{ id: "api-reference", title: "API Reference", parts: ["http-reference", "codemode-reference", "module-reference", "mod-*"] },
+		{ id: "introduction", title: "Introduction", figures: ["headline", "overview"], parts: ["system-map"] },
+		{ id: "running-your-own", title: "Devices & accounts", parts: ["account-routing"] },
+		{ id: "architecture", title: "Chat & threads", parts: ["history-memory-library", "codemode"] },
+		{ id: "files-folders", title: "Files & folders" },
+		{ id: "models", title: "Multiplexer" },
+		{ id: "plugins", title: "Plugins", parts: ["private-plugins"] },
 		{ id: "mcp", title: "MCP", parts: ["mcp-setup", "worker-jobs", "mcp-events", "mcp-gateway", "mcp-tsnet", "mcp-reference"] },
+		{ id: "config-reference", title: "Configuration", parts: ["instances", "cfg-*"] },
+		{ id: "api-reference", title: "Reference", parts: ["http-reference", "codemode-reference", "module-reference", "mod-*"] },
+	],
+	sections: [
+		{ id: "history-memory-library", title: "Context and memory" },
+		{ id: "codemode", title: "Code Mode", figures: ["codemode"] },
 	],
 	guides: [
 		{
@@ -67,12 +71,19 @@ export const PUBLICATION: Publication = {
 				{ heading: "Prebuilt setup", id: "prebuilt-setup" },
 				{ heading: "State and instance directories", id: "instance-directories" },
 				{ heading: "Declarative config: `ConfigIR`, `log.config.ts` and live patches", id: "config-ir", title: "ConfigIR, log.config.ts and live patches" },
-				{ heading: "External plugin seam (`createInstance`)", id: "instance-plugins", title: "Private plugins" },
 				{ heading: "Releases and rollback", id: "instance-releases" },
 				{ heading: "Reverting to a release that predates ConfigIR", id: "config-ir-rollback" },
 				{ heading: "Offline recovery drill", id: "instance-recovery" },
 			],
 			links: [{ target: "quickstart", label: "Quickstart" }, { target: "config-reference", label: "Configuration" }, { target: "http-reference", label: "HTTP API" }],
+		},
+		{
+			id: "private-plugins", title: "Private plugins", source: "instances",
+			sections: [
+				{ heading: "External plugin seam (`createInstance`)", id: "instance-plugins", title: "Instance entry point" },
+				{ heading: "Plugin selection", id: "plugin-selection" },
+			],
+			links: [{ target: "instance-directories", label: "Instance directory" }, { target: "mcp-listener", label: "MCP listener" }],
 		},
 		{
 			id: "account-routing", title: "Account routing", source: "account-routing",
