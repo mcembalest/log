@@ -11,7 +11,7 @@
 // is plain TypeScript run by the same Bun/Node that runs Log. JSON sources (config.json, or `cue export --out json` /
 // `nix eval --json` output) compile through the same compileConfigIR() in config-ir.ts.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { logHome } from "./home.ts";
@@ -176,26 +176,37 @@ export type BakeResult = {
 // otherwise writes atomically and adopts it, so the file and the live config agree with no drift.
 export const bakeLogConfig = async (home = logHome(), { dryRun = false, importFrom }: { dryRun?: boolean; importFrom?: string } = {}): Promise<BakeResult> => {
 	const file = resolveConfigFile(home);
+	const path = file.kind === "ts" && file.exists ? file.path : join(home, "log.config.ts");
+	const blocked = (error: string): BakeResult => ({
+		path, source: "", written: false, ok: false, errors: [error], active: file.path === path, changes: [], dropped: [],
+	});
 	let compiled: CompiledConfig | undefined;
 	try {
+		// Loading a factory can yield. Never replace a file edited during evaluation.
+		const before = file.exists ? readFileSync(file.path) : undefined;
 		compiled = (await loadConfigSource(home))?.compiled;
+		if (configFile(home) !== file.path || (before && !before.equals(readFileSync(file.path))))
+			return blocked("Config changed during bake. Review it and retry.");
+		if (file.exists && !compiled?.ok) return blocked("Repair the invalid config source before baking.");
+		const target = lstatSync(path, { throwIfNoEntry: false });
+		if (target && (file.path !== path || !target.isFile())) return blocked("Refusing to replace a linked or inactive config file.");
 	} catch {
-		compiled = undefined; // an unreadable source is replaced by what is live
+		return blocked("Cannot load the config source. Repair it before baking.");
 	}
 	const live = exportConfig(home) as Overrides;
 	const plugins = compiled?.plugins ?? [];
 	const constraints = compiled?.constraints ?? [];
 	const dropped = [...constraints, ...plugins.flatMap((p) => p.constraints ?? [])].filter((c) => c.check).map((c) => c.name);
 	// Plugin defaults are already part of the live values; keep the declarations (and their JSON-able constraints) only.
-	const path = file.kind === "ts" && file.exists ? file.path : join(home, "log.config.ts");
 	const source = renderLogConfigTs(live, { importFrom: importFrom ?? defineLogImport(home, path), plugins: plugins.map(({ defaults: _, ...p }) => p), constraints });
 	const changes = diffOverrides(compiled?.values ?? {}, live);
 	const kept = constraints.filter((c) => !c.check);
 	const { errors } = compileConfigIR({ values: live, version: CONFIG_IR_VERSION, sourceKind: "ts", constraints: kept, plugins: plugins.map(({ defaults: _, ...p }) => p) });
+	if (dropped.length) errors.push("Bake would drop TypeScript checks: " + dropped.join(", ") + ". Fold edits into the authored file manually.");
 	const ok = errors.length === 0;
 	if (dryRun || !ok) return { path, source, written: false, ok, errors, active: configFile(home) === path, changes, dropped };
 	const tmp = `${path}.${process.pid}.tmp`;
-	writeFileSync(tmp, source, { mode: 0o644 });
+	writeFileSync(tmp, source, { mode: 0o600, flag: "wx" });
 	renameSync(tmp, path);
 	const active = configFile(home) === path;
 	// Adopt what the written file evaluates to, so the next reconcile sees no author delta and the live layer no drift.

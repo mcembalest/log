@@ -641,6 +641,58 @@ describe("release reliability (disposable harness)", () => {
 		assert.notEqual(exitReason, "still-alive");
 	});
 
+	test("legacy release preflight guards manual and automatic rollback plus shell recovery", { timeout: 30_000 }, async () => {
+		const fx = await makeFixture();
+		process.env.LOG_RESTART_CMD = fx.restartCmd;
+		const first = await promoteSync(fx.paths, fx.commitRelease("legacy"));
+		assert.equal(first.ok, true, first.reason ?? "legacy startup failed");
+		const legacy = realpathSync(fx.paths.live);
+		const typed = join(fx.home, "log.config.ts"), json = join(fx.home, "config.json");
+		const before = readFileSync(json, "utf8");
+		for (const mod of ["define-log.ts", "config-ir.ts"]) writeFileSync(join(fx.repo, "server", mod), "export {};");
+
+		// A source can appear after the initial compatibility check, before a failed live verification.
+		const second = await promoteSync(fx.paths, fx.commitRelease("typed"), {
+			canaryBehaviorCheck: async () => ({ ok: true }),
+			behaviorCheck: async () => {
+				writeFileSync(typed, 'throw Error("preflight must not import me");');
+				return { ok: false, reason: "simulated failure" };
+			},
+			timeoutMs: 3000,
+		});
+		assert.equal(second.ok, false);
+		assert.equal(second.rolledBack, false);
+		assert.match(second.reason ?? "", /automatic rollback refused.*config.json/);
+		const current = realpathSync(fx.paths.live);
+		assert.notEqual(current, legacy);
+		const pid = readFileSync(fx.pidFile, "utf8");
+		const manual = await rollbackTo(fx.paths, legacy, { skipDrain: true });
+		assert.equal(manual.ok, false);
+		assert.match(manual.reason ?? "", /config.json/);
+		const shell = spawnSync("/bin/sh", [join(REAL_REPO, "scripts/recover.sh"), "--force", legacy], {
+			encoding: "utf8", env: { PATH: "/usr/bin:/bin", LOG_HOME: fx.home, LOG_RESTART_CMD: fx.restartCmd },
+		});
+		assert.equal(shell.status, 1);
+		assert.match(shell.stderr, /config.json/);
+		assert.equal(realpathSync(fx.paths.live), current);
+		assert.equal(readFileSync(fx.pidFile, "utf8"), pid);
+		assert.equal(readFileSync(json, "utf8"), before);
+		assert.equal(existsSync(fx.paths.lockDir), false);
+		// With no legacy file, old hosts materialize the current generation.
+		rmSync(json);
+		const allowed = await rollbackTo(fx.paths, legacy);
+		assert.equal(allowed.ok, true, allowed.reason ?? "rollback failed");
+		assert.equal(realpathSync(fx.paths.live), legacy);
+		// A known-unsafe fallback must stop the next promotion before either link changes.
+		writeFileSync(json, before);
+		const prior = realpathSync(fx.paths.prev);
+		const refused = await promoteSync(fx.paths, fx.commitRelease("typed-again"));
+		assert.equal(refused.ok, false);
+		assert.match(refused.reason ?? "", /config.json/);
+		assert.equal(realpathSync(fx.paths.live), legacy);
+		assert.equal(realpathSync(fx.paths.prev), prior);
+	});
+
 	test("Log-independent recovery (scripts/recover.sh) restores prior complete release while Log is dead", async () => {
 		const fx = await makeFixture();
 		process.env.LOG_RESTART_CMD = fx.restartCmd;

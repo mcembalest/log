@@ -619,6 +619,17 @@ export const runRestart = (p: DeployPaths): { ok: true } | { ok: false; error: s
 
 // ---- Promotion & rollback execution (called under held deploy.lock) ----
 
+// Pre-ConfigIR hosts reconcile any remaining config.json as a full replacement.
+// Without that file they materialize the current generation instead. Don't execute
+// authored code or rewrite either source here. Keep scripts/recover.sh in sync.
+const configSwitchRisk = (home: string, target: string): string | undefined => {
+	if (existsSync(join(target, "server/define-log.ts")) && existsSync(join(target, "server/config-ir.ts"))) return;
+	const explicit = process.env.LOG_CONFIG?.trim();
+	if (explicit && /\.[cm]?[jt]s$/.test(explicit)) return "Legacy target cannot use the script selected by LOG_CONFIG. Choose a ConfigIR release.";
+	if (!explicit && existsSync(join(home, "log.config.ts")) && existsSync(join(home, "config.json")))
+		return "Legacy target would replay config.json over live settings. Choose a ConfigIR release or back up and set aside the legacy JSON first.";
+};
+
 export interface PromoteOutcome {
 	ok: boolean;
 	releaseId: string;
@@ -848,6 +859,11 @@ export const finishPromotion = async (
 			reportDrain(p, drained, manifest.shortSha);
 		}
 
+		const risk = configSwitchRisk(p.home, targetDir) ?? (priorDir && priorManifest && configSwitchRisk(p.home, priorDir));
+		if (risk) {
+			say(p, `${manifest.shortSha} refused before swap: ${risk}`);
+			return { ok: false, releaseId, sha: manifest.sha, rolledBack: false, reason: risk, timings: buildTimings({ drainMs }) };
+		}
 		const tSwap = performance.now();
 		if (priorDir && priorManifest && prevReleaseId !== releaseId) {
 			atomicSymlink(priorDir, p.prev);
@@ -885,6 +901,13 @@ export const finishPromotion = async (
 
 		// Promotion failed: roll back atomically to the prior complete release and require it to recover.
 		if (priorDir && priorManifest && prevReleaseId !== releaseId) {
+			// The candidate could have adopted a typed file since preflight.
+			const risk = configSwitchRisk(p.home, priorDir);
+			if (risk) {
+				const reason = `${failReason}; automatic rollback refused: ${risk}`;
+				say(p, reason);
+				return { ok: false, releaseId, sha: manifest.sha, rolledBack: false, recovered: false, reason, timings: buildTimings({ drainMs, swapRestartVerifyMs }) };
+			}
 			const tRb = performance.now();
 			atomicSymlink(priorDir, p.live);
 			const rbRestart = runRestart(p);
@@ -1056,6 +1079,8 @@ export const rollbackTo = async (
 		const priorHealth = await probeHealthOnce(port);
 		const priorPid = priorHealth?.status === 200 && typeof priorHealth.body?.pid === "number" ? priorHealth.body.pid : undefined;
 		const priorReleaseId = priorHealth?.body?.release?.id ?? null;
+		const risk = configSwitchRisk(p.home, targetDir);
+		if (risk) return { ok: false, releaseId: manifest.releaseId, reason: risk };
 		atomicSymlink(targetDir, p.live);
 		const restarted = runRestart(p);
 		if (!restarted.ok) {
