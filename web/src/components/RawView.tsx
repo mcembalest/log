@@ -1,13 +1,14 @@
 // The raw durable view: one toggle switches every durable thread (the main chat, rooms, artifact
 // threads) between its nice view and a direct listing of the entries in log.sqlite. One row per entry: time, kind,
 // a one-line preview; a large entry is cut and opens in full. Paged from the end, live at the end, read-only.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Braces, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
 import { ThinkingToggle } from "@/components/Trace"
 import { Item } from "@/components/ui/item"
 import { cn } from "@/lib/utils"
+import { modals, onModals } from "@/lib/modals"
 import { adopt, setView, useView } from "@/lib/view"
 import { ContextButton } from "@/components/ContextView"
 
@@ -95,41 +96,100 @@ export function RawLog({ base }: { base: string }) {
   const [loaded, setLoaded] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const stick = useRef(true) // following the live end
-  const newest = useRef(0)
-
-  const get = useCallback((q: string) => fetch(`${base}?${q}`).then((r) => (r.ok ? r.json() : Promise.reject())), [base])
+  const loadOlder = useRef<((before: number) => void) | null>(null)
 
   useEffect(() => {
-    let dead = false
+    const el = box.current
+    if (!el) return
     setRows([])
+    setMore(false)
+    setError(false)
     setLoaded(false)
     stick.current = true
-    get("limit=60")
-      .then((j: { items: Row[]; more: boolean }) => {
-        if (dead) return
-        newest.current = j.items.at(-1)?.id ?? 0
-        setRows(j.items)
-        setMore(j.more)
-        setLoaded(true)
-      })
-      .catch(() => !dead && (setError(true), setLoaded(true)))
-    // The live end: new entries append as they are written.
-    const t = setInterval(() => {
-      if (document.hidden || !newest.current) return
-      get(`after=${newest.current}`)
-        .then((j: { items: Row[] }) => {
-          if (dead || !j.items.length) return
-          newest.current = j.items.at(-1)!.id
-          setError(false)
-          setRows((r) => [...r, ...j.items.filter((x) => x.id > (r.at(-1)?.id ?? 0))])
-        })
-        .catch(() => !dead && setError(true))
-    }, 1500)
-    return () => {
-      dead = true
-      clearInterval(t)
+    let newest = 0
+    let active = false
+    let inView = false
+    let timer: number | undefined
+    let pending: AbortController | undefined
+    let queuedBefore = 0
+
+    // Serialize both directions. A slow initial page must not race a retry or a different thread.
+    const read = async (before = 0) => {
+      if (!active || pending || document.hidden || !el.getClientRects().length) return
+      window.clearTimeout(timer)
+      const request = new AbortController()
+      pending = request
+      const query = before ? `before=${before}&limit=60` : newest ? `after=${newest}` : "limit=60"
+      try {
+        const res = await fetch(`${base}?${query}`, { signal: request.signal })
+        if (!res.ok) throw Error()
+        const { items, more }: { items: Row[]; more: boolean } = await res.json()
+        if (request.signal.aborted) return
+        if (before) {
+          const height = el.scrollHeight
+          stick.current = false
+          setRows(r => [...items, ...r])
+          setMore(more)
+          requestAnimationFrame(() => { if (active) el.scrollTop += el.scrollHeight - height })
+        } else {
+          if (!newest) setMore(more)
+          const fresh = items.filter(row => row.id > newest)
+          if (fresh.length) {
+            newest = fresh.at(-1)!.id
+            setRows(r => [...r, ...fresh])
+          }
+        }
+        setError(false)
+      } catch {
+        if (!request.signal.aborted) setError(true)
+      } finally {
+        if (!request.signal.aborted) {
+          pending = undefined
+          setLoaded(true)
+          const next = queuedBefore
+          queuedBefore = 0
+          if (next && !before) void read(next)
+          else timer = window.setTimeout(() => void read(), 1500)
+        }
+      }
     }
-  }, [get])
+    loadOlder.current = before => {
+      if (pending) queuedBefore = before
+      else void read(before)
+    }
+
+    // Both Split and ArtifactView keep inactive phone tabs mounted. An open page also
+    // covers the main log without changing its layout, so geometry alone isn't enough.
+    const pause = () => {
+      active = false
+      window.clearTimeout(timer)
+      pending?.abort()
+      pending = undefined
+      queuedBefore = 0
+    }
+    const sync = () => {
+      const visible = inView && !document.hidden && (base !== "/api/raw" || !modals().length)
+      if (active === visible) return
+      if (!visible) return pause()
+      active = true
+      void read()
+    }
+    const observer = new IntersectionObserver(entries => {
+      inView = entries.at(-1)?.isIntersecting ?? false
+      sync()
+    })
+    observer.observe(el)
+    const unsubscribe = onModals(sync)
+    document.addEventListener("visibilitychange", sync)
+    return () => {
+      pause()
+      loadOlder.current = null
+      observer.takeRecords()
+      observer.disconnect()
+      unsubscribe()
+      document.removeEventListener("visibilitychange", sync)
+    }
+  }, [base])
 
   useLayoutEffect(() => {
     const el = box.current
@@ -137,15 +197,7 @@ export function RawLog({ base }: { base: string }) {
   }, [rows])
 
   const older = () => {
-    const el = box.current
-    const before = el?.scrollHeight ?? 0
-    get(`before=${rows[0]?.id ?? 0}&limit=60`).then((j: { items: Row[]; more: boolean }) => {
-      stick.current = false
-      setRows((r) => [...j.items, ...r])
-      setMore(j.more)
-      // keep what was on screen where it was
-      requestAnimationFrame(() => el && (el.scrollTop += el.scrollHeight - before))
-    })
+    if (rows.length) loadOlder.current?.(rows[0].id)
   }
   const onScroll = () => {
     const el = box.current
