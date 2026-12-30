@@ -16,7 +16,7 @@ function Declared({ path, d }: { path: string; d: { label: string; help: string;
   return (
     <div className="flex min-w-0 flex-col gap-0.5 py-2" data-plugin-setting={path} data-declared>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        <span className="text-sm">{d.label}</span>
+        <span className="min-w-0 text-sm break-words">{d.label}</span>
         <span className="text-xs text-muted-foreground">declared, not yet editable</span>
       </span>
       {d.help && <span className="text-xs text-pretty text-muted-foreground">{d.help}</span>}
