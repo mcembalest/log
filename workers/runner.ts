@@ -14,7 +14,7 @@ import { admissionBlockers, computeCommand, hostCapacity, shellEnvironment, work
 import { installation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,6 +40,7 @@ const SELF = fileURLToPath(import.meta.url);
 const REX_SESSION = "jobs";
 const TICK_MS = 3_000;
 const CONNECTED_TICK_MS = 15_000;
+const recordCheckMs = () => Number(process.env.LOG_RUN_RECORD_CHECK_MS) || 2_000; // how often a runner checks that its job's record is still there
 const START_MS = 60_000; // a queued job whose window never ran it is failed after this
 const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on. If you open or update a PR, include its URL, head SHA, CI status, and Todo: <id> in DONE: (done building is not done integrating).";
 const AP_KEY_ITEM = installation.claudeWork; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
@@ -609,7 +610,8 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 
 	// Rejects when the record can't be settled (its home was deleted, the store failed), so the process always exits
 	// and the sweep can close the job. A throw left in a callback would keep Bun alive, spinning on the pending await.
-	return new Promise((done, fail) => {
+	let recordWatch: ReturnType<typeof setInterval> | undefined;
+	return new Promise<RunRecord>((done, fail) => {
 		let ended = false;
 		let stopping = false;
 		let steering = false;
@@ -703,6 +705,24 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				}
 			})();
 		};
+		// Gives up on a job that can't be recorded any more: stops its program, then rejects.
+		const abandon = (error: unknown) => {
+			if (stopping || ended) return;
+			stopping = true;
+			if (exitReapTimer) clearTimeout(exitReapTimer);
+			void (async () => {
+				try {
+					if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
+					if (childPid) await reapGroup(childPid, "abandoned");
+					discardStaged(job.publish);
+				} finally {
+					ended = true;
+					for (const sig of signals) process.off(sig, stop);
+					process.off("SIGUSR1", onSteer);
+					fail(error);
+				}
+			})().catch(() => {});
+		};
 		// Install signal handlers BEFORE publishing running + pid so an immediate stopRun or steer can never be missed.
 		for (const sig of signals) process.on(sig, stop); // SIGHUP: its window was closed
 		process.on("SIGUSR1", onSteer);
@@ -725,6 +745,19 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		store.write(job);
 		const summary = [job.kind === "shell" ? job.cmd : (job.model ?? conf("workers.model")), job.contained && "contained", job.cwd].filter(Boolean).join(", ");
 		say(`${job.name} (${summary})`);
+
+		// A quiet program can run for days without the runner writing anything, so look for the record too. Nothing removes
+		// a live job's record, and a save replaces it in one rename, so two misses in a row mean it was deleted.
+		let misses = 0;
+		recordWatch = setInterval(() => {
+			try {
+				statSync(join(store.dir, `${job.id}.json`));
+				misses = 0;
+			} catch (error) {
+				misses = (error as NodeJS.ErrnoException).code === "ENOENT" ? misses + 1 : 0;
+			}
+			if (misses >= 2) abandon(new Error(`${job.id}'s record is gone`));
+		}, recordCheckMs());
 		emitRexStatus({ state: "working", title: job.name, msg: summary });
 
 		const launch = () => {
@@ -740,7 +773,12 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			childPid = child.pid;
 			job.child = child.pid;
 			job.pgid = child.pid;
-			store.write(job);
+			try {
+				store.write(job);
+			} catch (error) {
+				child.on("error", () => {});
+				return abandon(error);
+			}
 			child.stdin.on("error", () => {});
 			child.stdin.end(input === undefined ? "" : `${input}\n`);
 
@@ -875,7 +913,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		const delayMs = Number(process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS) || 0;
 		if (delayMs > 0) setTimeout(launch, delayMs);
 		else launch();
-	});
+	}).finally(() => clearInterval(recordWatch));
 };
 
 export const hasKey = (item: string) => hasSecretSync(item);

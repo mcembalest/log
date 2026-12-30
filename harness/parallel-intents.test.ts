@@ -18,6 +18,7 @@ import { interrupt } from "../server/steer.ts";
 import { submitOnce } from "../server/nonce.ts";
 import { openStore } from "../workers/jobs-store.ts";
 import { replyRun, startRun, stopRun, sweepRuns, waitRun } from "../workers/runner.ts";
+import { endRunners } from "../workers/test-runners.ts";
 
 process.env.LOG_RUN_LAUNCH = "direct";
 
@@ -32,6 +33,7 @@ const inHome = (name: string, body: (home: string, site: string) => Promise<void
 		try {
 			await body(home, site);
 		} finally {
+			await endRunners(home);
 			rmSync(home, { recursive: true, force: true });
 		}
 	});

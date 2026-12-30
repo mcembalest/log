@@ -12,6 +12,7 @@ import { AP_KEY_ITEM, kickDependents, startRun, stopRun, sweepRuns, waitRun, rep
 import { createSignalBroker } from "../harness/signals.ts";
 import { openStore } from "../workers/jobs-store.ts";
 import { noticeJob } from "../workers/job-notify.ts";
+import { endRunners } from "../workers/test-runners.ts";
 import { query } from "./blackboard.ts";
 import { jobKey, redact } from "./mcp-jobs.ts";
 import { claimWaiting, listRuns, putJobRun, readRun } from "./runs.ts";
@@ -27,7 +28,7 @@ process.env.LOG_MIN_FREE_DISK_MIB = "0";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
-async function rig(t: { after: (fn: () => void) => void }, jobs: Record<string, unknown> | null = {}, opts: { kick?: boolean } = {}) {
+async function rig(t: { after: (fn: () => void | Promise<void>) => void }, jobs: Record<string, unknown> | null = {}, opts: { kick?: boolean } = {}) {
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "mcp-jobs-")));
 	const repo = join(home, "repo");
 	const bin = join(home, "bin");
@@ -95,8 +96,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"'"$(cat "$
 	);
 	srv.listen(0, "127.0.0.1");
 	await once(srv, "listening");
-	t.after(() => {
+	t.after(async () => {
 		for (const r of listRuns(home)) if (!r.ended) try { stopRun(r.id, home); } catch {}
+		await endRunners(home);
 		srv.close();
 		db.close();
 		process.env.PATH = path;
