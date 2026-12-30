@@ -7,7 +7,7 @@
 // strip (offline, update, current step) above the composer.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Message } from "@/lib/chat-types"
-import { currentStep, Offline, StepLine, UpdatePill, useConnected } from "@/components/ChatChrome"
+import { currentStep, Offline, UpdatePill, useConnected } from "@/components/ChatChrome"
 import { RawBar, RawLog, useRaw } from "@/components/RawView"
 import { Composer, draftKey, readDraft, type ComposerHandle } from "@/components/Composer"
 import { InfoHost } from "@/components/InfoModal"
@@ -190,10 +190,9 @@ export function OwnerThread({
           </div>
           <div className={cn("relative px-3 pb-3", mobile && "pb-[max(var(--page-safe-bottom,env(safe-area-inset-bottom)),0.75rem)]")}>
             <NewMessagePill t={t} />
-            {/* What the thread is doing now and whether log is reachable; hidden when idle and connected. */}
+            {/* Whether log is reachable and the page current; what the thread is doing sits on the Composer's busy bar. */}
             <Offline connected={connected} inline />
             <UpdatePill inline />
-            <StepLine busy={live.busy} step={live.busy ? currentStep(messages) : undefined} className="mb-2" />
             <Composer
               input={input}
               composer={composerRef}
@@ -203,6 +202,8 @@ export function OwnerThread({
               onSend={onSend}
               onStop={onStop}
               draft={draft}
+              step={live.busy ? currentStep(messages) : undefined}
+              showStatus
             />
           </div>
         </div>

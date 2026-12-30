@@ -721,12 +721,14 @@ export default function App() {
         >
           <NewMessagePill t={t} />
           {!rawOn && <Region where="bottom" />}
+          {/* No docked status: the transcript's tail and log's card in the header already say what it is doing. */}
           <Composer
             input={input}
             composer={composerRef}
             busy={live.busy}
             replying={replying}
             onCancelReply={cancelReply}
+            showStatus={false}
           />
         </footer>
         </div>

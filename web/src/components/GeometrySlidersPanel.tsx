@@ -4,8 +4,10 @@
 // Optimize for my devices (optimizeProps), and commits atomically to config.json or reverts instantaneously.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { AlertTriangle, Check, RotateCcw, Save, SlidersHorizontal, Wand2 } from "lucide-react"
+import { ComposerSpecimen } from "@/components/ComposerSpecimen"
 import { DesignCalculusStudio } from "@/components/DesignCalculusStudio"
 import { evalLogLayout } from "@/lib/layout-calc"
+import { approxEq, buildGeometrySavePatch } from "@/lib/geometry-save"
 import {
   evalDeviceSnapshots,
   optimizeGeometryForDevices,
@@ -21,13 +23,12 @@ import {
 import {
   DEFAULT_VISUAL_GEOMETRY,
   VISUAL_GEOMETRY_BOUNDS,
+  densityDefaultComposerPad,
   densityDefaultLaneGap,
   type VisualDensity,
-  type VisualGeometry,
   type VisualGeometryKey,
   type VisualIdentity,
   type VisualLayout,
-  type VisualScheme,
 } from "@/lib/visual-tokens"
 import { cn } from "@/lib/utils"
 
@@ -105,61 +106,25 @@ const GEOMETRY_SLIDERS: readonly GeometrySliderSpec[] = [
     unit: "px",
     def: DEFAULT_VISUAL_GEOMETRY.laneGap,
   },
+  {
+    key: "composerPad",
+    label: "Composer padding",
+    hint: "Chat composer padding; its gap, corners and busy bar follow (Auto from density)",
+    min: VISUAL_GEOMETRY_BOUNDS.composerPad[0],
+    max: VISUAL_GEOMETRY_BOUNDS.composerPad[1],
+    step: 1,
+    unit: "px",
+    def: DEFAULT_VISUAL_GEOMETRY.composerPad,
+  },
 ]
 
-const approxEq = (a: number, b: number) => Math.abs(a - b) < 1e-4
-
-export function buildGeometrySavePatch(
-  committed: VisualIdentity,
-  live: VisualIdentity,
-  laneGapAuto: boolean,
-): Record<string, unknown> {
-  const patch: Record<string, unknown> = {}
-  if (live.layout !== committed.layout) patch["visual.layout"] = live.layout
-  if (live.density !== committed.density) patch["visual.density"] = live.density
-  if (!approxEq(live.radius, committed.radius)) patch["visual.radius"] = live.radius
-  if (!approxEq(live.hairline, committed.hairline)) patch["visual.hairline"] = live.hairline
-  if (!approxEq(live.scale, committed.scale)) patch["visual.scale"] = live.scale
-
-  const gKeys: readonly VisualGeometryKey[] = ["minLaneW", "maxBoardW", "maxChatW", "railW"]
-  for (const k of gKeys) {
-    if (!approxEq(live.geometry[k], committed.geometry[k])) {
-      patch[`visual.geometry.${k}`] = live.geometry[k]
-    }
-  }
-  if (laneGapAuto) {
-    if (!approxEq(committed.geometry.laneGap, densityDefaultLaneGap(live.density)) || live.density !== committed.density) {
-      patch["visual.geometry.laneGap"] = -1
-    }
-  } else if (!approxEq(live.geometry.laneGap, committed.geometry.laneGap)) {
-    patch["visual.geometry.laneGap"] = live.geometry.laneGap
-  }
-  return patch
-}
-
-export function applyLiveToScheme(scheme: VisualScheme, live: VisualIdentity, laneGapAuto: boolean): VisualScheme {
-  const nextGeom: Partial<VisualGeometry> = {
-    ...(scheme.geometry ?? {}),
-    minLaneW: live.geometry.minLaneW,
-    maxBoardW: live.geometry.maxBoardW,
-    maxChatW: live.geometry.maxChatW,
-    railW: live.geometry.railW,
-  }
-  if (laneGapAuto) {
-    delete nextGeom.laneGap
-  } else {
-    nextGeom.laneGap = live.geometry.laneGap
-  }
-  return {
-    ...scheme,
-    layout: live.layout,
-    density: live.density,
-    radius: live.radius,
-    hairline: live.hairline,
-    scale: live.scale,
-    geometry: nextGeom,
-  }
-}
+/** Geometry keys whose -1 sentinel in config.json means "derive from density" (an Auto toggle beside the slider). */
+const AUTO_KEYS = {
+  laneGap: densityDefaultLaneGap,
+  composerPad: densityDefaultComposerPad,
+} as const
+type AutoKey = keyof typeof AUTO_KEYS
+const isAutoKey = (k: VisualGeometryKey): k is AutoKey => k in AUTO_KEYS
 
 function useLiveViewport(): [number, number] {
   const [size, setSize] = useState<[number, number]>(() =>
@@ -178,30 +143,41 @@ export function GeometrySlidersPanel({
   visual,
   busy,
   laneGapIsAutoInConfig,
+  composerPadIsAutoInConfig = true,
   onSave,
 }: {
   visual: VisualSnapshot
   busy: boolean
   laneGapIsAutoInConfig: boolean
-  onSave: (patch: Record<string, unknown>, live: VisualIdentity, laneGapAuto: boolean) => Promise<void>
+  composerPadIsAutoInConfig?: boolean
+  onSave: (
+    patch: Record<string, unknown>,
+    live: VisualIdentity,
+    laneGapAuto: boolean,
+    composerPadAuto: boolean,
+  ) => Promise<void>
 }) {
   const id = visual.identity
   const committed = visual.committedIdentity
   const [vpW, vpH] = useLiveViewport()
   const [laneGapAuto, setLaneGapAuto] = useState<boolean>(laneGapIsAutoInConfig)
+  const [composerPadAuto, setComposerPadAuto] = useState<boolean>(composerPadIsAutoInConfig)
   const [optNote, setOptNote] = useState<string | null>(null)
 
   useEffect(() => {
     if (!visual.previewing) {
       setLaneGapAuto(laneGapIsAutoInConfig)
+      setComposerPadAuto(composerPadIsAutoInConfig)
     }
-  }, [visual.previewing, laneGapIsAutoInConfig, committed.preset])
+  }, [visual.previewing, laneGapIsAutoInConfig, composerPadIsAutoInConfig, committed.preset])
 
   const patchLive = useCallback(
     (delta: VisualLiveDraft) => {
       setOptNote(null)
       const nextLaneAuto = delta.laneGapAuto !== undefined ? delta.laneGapAuto : laneGapAuto
       if (delta.laneGapAuto !== undefined) setLaneGapAuto(delta.laneGapAuto)
+      const nextPadAuto = delta.composerPadAuto !== undefined ? delta.composerPadAuto : composerPadAuto
+      if (delta.composerPadAuto !== undefined) setComposerPadAuto(delta.composerPadAuto)
       const merged: VisualLiveDraft = {
         layout: delta.layout ?? id.layout,
         density: delta.density ?? id.density,
@@ -209,6 +185,7 @@ export function GeometrySlidersPanel({
         hairline: delta.hairline ?? id.hairline,
         scale: delta.scale ?? id.scale,
         laneGapAuto: nextLaneAuto,
+        composerPadAuto: nextPadAuto,
         geometry: {
           ...id.geometry,
           ...(delta.geometry ?? {}),
@@ -216,24 +193,27 @@ export function GeometrySlidersPanel({
       }
       setVisualPreview(merged)
     },
-    [id, laneGapAuto],
+    [id, laneGapAuto, composerPadAuto],
   )
 
+  const autoOf = (key: AutoKey) => (key === "laneGap" ? laneGapAuto : composerPadAuto)
+  const autoDelta = (key: AutoKey, on: boolean): VisualLiveDraft =>
+    key === "laneGap" ? { laneGapAuto: on } : { composerPadAuto: on }
+
   const handleGeometrySlider = (key: VisualGeometryKey, value: number) => {
-    if (key === "laneGap") {
-      patchLive({ laneGapAuto: false, geometry: { laneGap: value } })
+    if (isAutoKey(key)) {
+      patchLive({ ...autoDelta(key, false), geometry: { [key]: value } })
     } else {
       patchLive({ geometry: { [key]: value } })
     }
   }
 
-  const handleToggleLaneGapAuto = () => {
-    const next = !laneGapAuto
-    if (next) {
-      patchLive({ laneGapAuto: true, geometry: { laneGap: densityDefaultLaneGap(id.density) } })
-    } else {
-      patchLive({ laneGapAuto: false, geometry: { laneGap: id.geometry.laneGap } })
-    }
+  const handleToggleAuto = (key: AutoKey) => {
+    const next = !autoOf(key)
+    patchLive({
+      ...autoDelta(key, next),
+      geometry: { [key]: next ? AUTO_KEYS[key](id.density) : id.geometry[key] },
+    })
   }
 
   const handleOptimize = () => {
@@ -246,7 +226,8 @@ export function GeometrySlidersPanel({
       hairline: id.hairline,
       scale: id.scale,
       laneGapAuto: false,
-      geometry: res.geometry,
+      composerPadAuto,
+      geometry: { ...res.geometry, composerPad: id.geometry.composerPad },
     })
     const pct =
       res.beforeLoss > 1e-3 ? Math.max(0, Math.round(((res.beforeLoss - res.afterLoss) / res.beforeLoss) * 100)) : 0
@@ -260,12 +241,13 @@ export function GeometrySlidersPanel({
   const handleRevert = () => {
     setOptNote(null)
     setLaneGapAuto(laneGapIsAutoInConfig)
+    setComposerPadAuto(composerPadIsAutoInConfig)
     clearVisualPreview()
   }
 
   const savePatch = useMemo(
-    () => buildGeometrySavePatch(committed, id, laneGapAuto),
-    [committed, id, laneGapAuto],
+    () => buildGeometrySavePatch(committed, id, laneGapAuto, composerPadAuto),
+    [committed, id, laneGapAuto, composerPadAuto],
   )
   const dirtyCount = Object.keys(savePatch).length
 
@@ -274,7 +256,7 @@ export function GeometrySlidersPanel({
       clearVisualPreview()
       return
     }
-    await onSave(savePatch, id, laneGapAuto)
+    await onSave(savePatch, id, laneGapAuto, composerPadAuto)
     setOptNote(null)
     clearVisualPreview()
   }
@@ -497,7 +479,7 @@ export function GeometrySlidersPanel({
       <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 border-t border-border/50 pt-2.5 sm:grid-cols-2">
         {GEOMETRY_SLIDERS.map((s) => {
           const val = id.geometry[s.key]
-          const isGap = s.key === "laneGap"
+          const autoKey = isAutoKey(s.key) ? s.key : undefined
           const changed = !approxEq(val, committed.geometry[s.key])
           return (
             <label key={s.key} className="flex flex-col gap-1" title={s.hint}>
@@ -506,17 +488,18 @@ export function GeometrySlidersPanel({
                   {s.label}
                 </span>
                 <span className="flex items-center gap-1.5 font-mono tabular-nums">
-                  {isGap && (
+                  {autoKey && (
                     <button
                       type="button"
-                      data-lanegap-auto
+                      data-lanegap-auto={autoKey === "laneGap" ? "" : undefined}
+                      data-geometry-auto={autoKey}
                       onClick={(e) => {
                         e.preventDefault()
-                        handleToggleLaneGapAuto()
+                        handleToggleAuto(autoKey)
                       }}
                       className={cn(
                         "cursor-pointer rounded border px-1 py-0 text-[9px] font-sans uppercase transition-colors",
-                        laneGapAuto
+                        autoOf(autoKey)
                           ? "border-foreground/50 bg-foreground text-background"
                           : "border-border text-muted-foreground hover:text-foreground",
                       )}
@@ -544,6 +527,9 @@ export function GeometrySlidersPanel({
           )
         })}
       </div>
+
+      {/* The real busy Composer, condensing live with Density, Composer padding, Radius and Scale */}
+      <ComposerSpecimen />
 
       {/* Live Tufte 3-device proportional layout strip + current viewport telemetry */}
       <div className="flex flex-col gap-2 border-t border-border/50 pt-2.5">

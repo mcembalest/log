@@ -82,6 +82,7 @@ export const SCHEMA = {
 	"visual.geometry.maxBoardW": { group: "visual", type: "number", default: 0, min: 0, max: 3200, step: 40, unit: "px", label: "Max board width", help: "Maximum #todos/#topos board width (640–3200 px; 0 uses default 1440 px)." },
 	"visual.geometry.maxChatW": { group: "visual", type: "number", default: 0, min: 0, max: 3200, step: 40, unit: "px", label: "Max chat width", help: "Maximum chat column width (640–3200 px; 0 uses default 1600 px)." },
 	"visual.geometry.railW": { group: "visual", type: "number", default: 0, min: 0, max: 200, step: 4, unit: "px", label: "Sidebar rail width", help: "Desktop left rail width (48–200 px; 0 uses default 76 px)." },
+	"visual.geometry.composerPad": { group: "visual", type: "number", default: -1, min: -1, max: 12, step: 1, unit: "px", label: "Composer padding", help: "Chat composer inner padding (2–12 px; -1 derives from density: compact 3, comfortable 5, spacious 8). Its gap, corner radius and busy-bar height follow." },
 	"visual.font.display": { group: "visual", type: "text", default: "", match: SAFE_FONT_RE, label: "Display font", help: "Heading / title font stack (empty uses preset)." },
 	"visual.font.body": { group: "visual", type: "text", default: "", match: SAFE_FONT_RE, label: "Body font", help: "Primary prose & UI font stack (empty uses preset)." },
 	"visual.font.mono": { group: "visual", type: "text", default: "", match: SAFE_FONT_RE, label: "Mono / tabular font", help: "Numbers, code, and tables font stack (empty uses preset)." },

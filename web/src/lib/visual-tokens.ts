@@ -52,6 +52,8 @@ export interface VisualGeometry {
 	maxBoardW: number;
 	maxChatW: number;
 	railW: number;
+	/** Chat Composer inner padding (px); its gap, corner radius and busy-bar height derive from it (composerMetrics). */
+	composerPad: number;
 }
 
 export const VISUAL_GEOMETRY_BOUNDS = {
@@ -60,9 +62,10 @@ export const VISUAL_GEOMETRY_BOUNDS = {
 	maxBoardW: [640, 3200] as const,
 	maxChatW: [640, 3200] as const,
 	railW: [48, 200] as const,
+	composerPad: [2, 12] as const,
 } as const;
 
-export const VISUAL_GEOMETRY_KEYS = ["minLaneW", "laneGap", "maxBoardW", "maxChatW", "railW"] as const;
+export const VISUAL_GEOMETRY_KEYS = ["minLaneW", "laneGap", "maxBoardW", "maxChatW", "railW", "composerPad"] as const;
 export type VisualGeometryKey = (typeof VISUAL_GEOMETRY_KEYS)[number];
 
 export const DEFAULT_VISUAL_GEOMETRY: Readonly<VisualGeometry> = Object.freeze({
@@ -71,10 +74,32 @@ export const DEFAULT_VISUAL_GEOMETRY: Readonly<VisualGeometry> = Object.freeze({
 	maxBoardW: 1440,
 	maxChatW: 1600,
 	railW: 76,
+	composerPad: 5,
 });
 
 export const densityDefaultLaneGap = (density: VisualDensity): number =>
 	density === "compact" ? 8 : density === "spacious" ? 16 : 12;
+
+/** Auto Composer padding (`visual.geometry.composerPad` = -1) from density. */
+export const densityDefaultComposerPad = (density: VisualDensity): number =>
+	density === "compact" ? 3 : density === "spacious" ? 8 : 5;
+
+/**
+ * The chat Composer's chrome, compiled from padding, corner radius, density and type scale: inner padding, the gap
+ * between its rows, an outer radius concentric with its round Send button at radius >= 6 (square at radius 0), the
+ * matching inner radius for its controls, and the busy bar's height. Emitted as --visual-composer-* custom properties.
+ */
+export const composerMetrics = (id: { density: VisualDensity; radius: number; scale: number; composerPad: number }) => {
+	const s = Math.min(1.2, Math.max(0.85, id.scale));
+	const r2 = (n: number) => Math.round(n * 2) / 2;
+	const pad = r2(id.composerPad * s);
+	const gap = r2(Math.max(1, id.composerPad / 2) * s);
+	const control = id.density === "compact" ? 28 : id.density === "spacious" ? 36 : 32;
+	const radius = r2(Math.min(1, Math.max(0, id.radius) / 6) * (control / 2 + pad));
+	const innerRadius = r2(Math.max(0, radius - pad));
+	const barH = Math.round((id.density === "compact" ? 20 : id.density === "spacious" ? 26 : 22) * s);
+	return { pad, gap, radius, innerRadius, barH, control: Math.round(control * s) };
+};
 
 export interface VisualIdentity {
 	preset: VisualPresetId;
@@ -378,12 +403,14 @@ const resolveGeometry = (
 	const baseMaxBoardW = schemeGeometry?.maxBoardW ?? DEFAULT_VISUAL_GEOMETRY.maxBoardW;
 	const baseMaxChatW = schemeGeometry?.maxChatW ?? DEFAULT_VISUAL_GEOMETRY.maxChatW;
 	const baseRailW = schemeGeometry?.railW ?? DEFAULT_VISUAL_GEOMETRY.railW;
+	const baseComposerPad = schemeGeometry?.composerPad ?? densityDefaultComposerPad(density);
 	return {
 		minLaneW: clampNum(raw["visual.geometry.minLaneW"], ...VISUAL_GEOMETRY_BOUNDS.minLaneW, baseMinLaneW),
 		laneGap: clampNum(raw["visual.geometry.laneGap"], ...VISUAL_GEOMETRY_BOUNDS.laneGap, baseLaneGap),
 		maxBoardW: clampNum(raw["visual.geometry.maxBoardW"], ...VISUAL_GEOMETRY_BOUNDS.maxBoardW, baseMaxBoardW),
 		maxChatW: clampNum(raw["visual.geometry.maxChatW"], ...VISUAL_GEOMETRY_BOUNDS.maxChatW, baseMaxChatW),
 		railW: clampNum(raw["visual.geometry.railW"], ...VISUAL_GEOMETRY_BOUNDS.railW, baseRailW),
+		composerPad: clampNum(raw["visual.geometry.composerPad"], ...VISUAL_GEOMETRY_BOUNDS.composerPad, baseComposerPad),
 	};
 };
 
@@ -657,9 +684,22 @@ const layoutGeometryVars = (g: VisualGeometry): string[] => [
 	`--visual-rail-w:${g.railW}px`,
 ];
 
+const composerVars = (id: { density: VisualDensity; radius: number; scale: number; composerPad: number }): string[] => {
+	const c = composerMetrics(id);
+	return [
+		`--visual-composer-pad:${c.pad}px`,
+		`--visual-composer-gap:${c.gap}px`,
+		`--visual-composer-radius:${c.radius}px`,
+		`--visual-composer-inner-radius:${c.innerRadius}px`,
+		`--visual-composer-bar-h:${c.barH}px`,
+		`--visual-composer-control:${c.control}px`,
+	];
+};
+
 const hostVisualMetricsVars = (id: VisualIdentity): string[] => {
 	const d = densityMetrics(id.density);
 	return [
+		...composerVars({ ...id, composerPad: id.geometry.composerPad }),
 		`--visual-radius:${id.radius}px`,
 		`--visual-hairline:${id.hairline}px`,
 		`--visual-scale:${id.scale}`,
@@ -731,6 +771,7 @@ const sharedVars = (id: Geometry): string => {
 		`--hairline:${id.hairline}px`,
 		...circuitGeometryVars(id),
 		...layoutGeometryVars(g),
+		...composerVars({ ...id, composerPad: g.composerPad }),
 		`--visual-scale:${id.scale}`,
 		`--visual-pad:${d.pad}`,
 		`--visual-gap:${d.gap}`,

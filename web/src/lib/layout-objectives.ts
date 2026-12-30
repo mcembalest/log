@@ -15,6 +15,7 @@ import {
 import { proveVisualGeometry, type GeometryProofSummary } from "./geometry-proof.ts"
 import {
   VISUAL_GEOMETRY_BOUNDS,
+  densityDefaultComposerPad,
   densityDefaultLaneGap,
   type VisualDensity,
   type VisualGeometry,
@@ -277,6 +278,7 @@ export function applyParamsToIdentity(
       maxBoardW: p.maxBoardW,
       maxChatW: p.maxChatW,
       railW: p.railW,
+      composerPad: base.geometry.composerPad,
     },
   }
 }
@@ -765,6 +767,7 @@ export function evolveVisualConfigs(
       geometry: {
         ...baseIdentity.geometry,
         laneGap: densityDefaultLaneGap(seed.density),
+        composerPad: densityDefaultComposerPad(seed.density),
         ...seed.geomBias,
       },
     }
@@ -803,6 +806,7 @@ export function evolveVisualConfigs(
         maxBoardW: Math.round(((p1.geometry.maxBoardW + p2.geometry.maxBoardW) * 0.5) / 40) * 40,
         maxChatW: Math.round(((p1.geometry.maxChatW + p2.geometry.maxChatW) * 0.5) / 40) * 40,
         railW: Math.round(((p1.geometry.railW + p2.geometry.railW) * 0.5) / 4) * 4,
+        composerPad: p1.geometry.composerPad,
       },
     }
     const childFlow = runGradientFlow(childSeed, spec, { devices, steps: 20, optimizeScale: true })

@@ -12,6 +12,7 @@ import {
 } from "@/lib/layout-calc"
 import {
   VISUAL_GEOMETRY_BOUNDS,
+  densityDefaultComposerPad,
   densityDefaultLaneGap,
   type VisualGeometry,
   type VisualIdentity,
@@ -281,6 +282,8 @@ export function optimizeGeometryForDevices(
     maxBoardW: snapStep(optStudio.env.maxBoardW, 40, VISUAL_GEOMETRY_BOUNDS.maxBoardW),
     maxChatW: snapStep(optStudio.env.maxChatW, 40, VISUAL_GEOMETRY_BOUNDS.maxChatW),
     railW: snapStep(optLaptop.env.railW, 4, VISUAL_GEOMETRY_BOUNDS.railW),
+    // Not a layout-IR input: the composer's padding passes through untouched.
+    composerPad: identity.geometry.composerPad ?? densityDefaultComposerPad(identity.density),
   }
 
   const afterLaptop = evalExact(LOG_LAYOUT_IR, {
