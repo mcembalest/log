@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -121,7 +121,7 @@ test("findScratchSpills finds only expired duckdb_temp_* files and log-sql-* dir
 });
 
 function harness(home: string) {
-	const killed: Array<[number, string | number]> = [], removed: string[] = [];
+	const killed: Array<[number, string | number]> = [];
 	const living = new Set([101, 102]);
 	const rows: PsRow[] = [
 		{ pid: 101, ppid: 1, command: runner("/tmp/log-deleted") },
@@ -138,14 +138,13 @@ function harness(home: string) {
 			killed.push([pid, sig]);
 			if (pid === 101 || sig === "SIGKILL") living.delete(pid); // 102 ignores SIGTERM
 		},
-		rm: (p: string) => { removed.push(p); },
 		sleep: async () => {},
 		now: () => NOW,
 		tempRoots: ROOTS,
 		tmpRoot: "/tmp",
 		scratchFs: fakeFs({ "log-sql-old": { mtimeMs: NOW - 2 * H, type: "dir" }, "notes.txt": { mtimeMs: NOW - 9 * H, type: "file" } }),
 	};
-	return { deps, killed, removed };
+	return { deps, killed };
 }
 
 test("reapCustodian dry run touches nothing; a real run signals only verified orphans and writes a receipt", async () => {
@@ -155,7 +154,6 @@ test("reapCustodian dry run touches nothing; a real run signals only verified or
 		const r1 = await reapCustodian({ home, deps: dry.deps }); // dryRun defaults to true
 		assert.equal(r1.dryRun, true);
 		assert.deepEqual(dry.killed, []);
-		assert.deepEqual(dry.removed, []);
 		assert.deepEqual(r1.reapedPids, []);
 		assert.deepEqual(r1.skippedPids, [101, 102]);
 		assert.deepEqual(r1.removedSpills, []);
@@ -167,8 +165,8 @@ test("reapCustodian dry run touches nothing; a real run signals only verified or
 		assert.deepEqual(real.killed, [[101, "SIGTERM"], [102, "SIGTERM"], [102, "SIGKILL"]]);
 		assert.ok(!real.killed.some(([pid]) => pid >= 300), "the live home's worker and other programs are never signalled");
 		assert.deepEqual(r2.reapedPids, [101, 102]);
-		assert.deepEqual(real.removed, ["/tmp/log-sql-old"]);
-		assert.deepEqual(r2.removedSpills, ["/tmp/log-sql-old"]);
+		assert.deepEqual(r2.removedSpills, []);
+		assert.deepEqual(r2.pendingSpills, r1.pendingSpills);
 		assert.deepEqual(r2.errors, []);
 
 		const receipts = readCustodianReceipts(home);
@@ -176,6 +174,30 @@ test("reapCustodian dry run touches nothing; a real run signals only verified or
 		assert.deepEqual(receipts[0], r2); // newest first
 		assert.equal(receipts[1].dryRun, true);
 	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("scratch candidates survive a real run with an active query or missing process evidence", async (t) => {
+	const tmpRoot = mkdtempSync(join(tmpdir(), "custodian-test-"));
+	t.after(() => rmSync(tmpRoot, { recursive: true, force: true }));
+	const foreign = join(tmpRoot, "duckdb_temp_foreign");
+	const active = join(tmpRoot, "log-sql-active");
+	const stale = join(tmpRoot, "log-sql-stale");
+	mkdirSync(active);
+	mkdirSync(stale);
+	const query = join(active, "query");
+	for (const file of [foreign, query, join(stale, "data")]) writeFileSync(file, "keep");
+	const fd = openSync(query, "r");
+	try {
+		for (const path of [foreign, active, stale]) utimesSync(path, 0, new Date(NOW - 30 * 24 * H));
+		for (const rows of [[{ pid: 42, ppid: 7, command: "duckdb " + query }], []]) {
+			const deps = { tmpRoot, now: () => NOW, listProcesses: () => rows, kill: () => assert.fail("unexpected signal") };
+			const r = await reapCustodian({ dryRun: false, deps });
+			assert.deepEqual(r.pendingSpills?.sort(), [foreign, active, stale]);
+			assert.deepEqual(r.removedSpills, []);
+			assert.deepEqual(r.errors, []);
+			for (const file of [foreign, query, join(stale, "data")]) assert.equal(readFileSync(file, "utf8"), "keep");
+		}
+	} finally { closeSync(fd); }
 });
 
 test("reapCustodian skips an orphan that vanishes before re-verification and records kill errors", async () => {

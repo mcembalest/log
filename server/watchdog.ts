@@ -28,11 +28,11 @@ try {
 	if (url && token) await fetch(`${url}/beat`, { method: "POST", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
 } catch {}
 // The custodian (custodian.ts), after the health check and the beat so it can never delay or break them: sample host
-// vitals and reap only verified Log test orphans and stale scratch spills, leaving a receipt when it does.
+// vitals and reap only verified Log test orphans. Scratch matches alone must not trigger a run every minute.
 let vitals: HostVitals | undefined;
 try {
 	vitals = sampleHostVitals({ home });
-	if (vitals.orphans.length || vitals.scratchSpills.length) await reapCustodian({ dryRun: false, home });
+	if (vitals.orphans.length) await reapCustodian({ dryRun: false, home });
 } catch {}
 const load = vitals && vitals.pressure !== "nominal"
 	? ` Host pressure ${vitals.pressure} (load ${vitals.host.load1.toFixed(1)} on ${vitals.host.cpus} cores, ${Math.round(vitals.host.diskFreeBytes / 2 ** 30)} GB disk free).`

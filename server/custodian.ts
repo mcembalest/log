@@ -1,12 +1,7 @@
-// Device custodian: host vitals, pressure zones, and a narrowly scoped reaper for what Log itself leaves behind.
-// It reaps only two things, both Log-owned and both in the OS temp directory:
-//   - test orphans: PPID-1 `workers/runner.ts exec` processes whose `--home` is strictly inside a temp root and is
-//     gone or older than maxAgeMs (a test's temp home whose runner outlived the test);
-//   - scratch spills: `duckdb_temp_*` files and `log-sql-*` directories at the top level of the temp dir, past a TTL.
-// Nothing else: never the configured home's workers, never another program, never user files, repos, worktrees or the
-// SQLite database. Each real reap leaves a receipt in <home>/custodian-receipts.jsonl (bounded).
+// Device custodian: host vitals, pressure zones, and a reaper for verified Log test-runner orphans.
+// Scratch matches are observations only. A temp name and mtime prove neither ownership nor inactivity.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { cpus, freemem, loadavg, tmpdir, totalmem } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { parsePsOutput } from "../workers/process-tree.ts";
@@ -51,9 +46,10 @@ export interface CustodianReceipt {
 	dryRun: boolean;
 	reapedPids: number[];
 	skippedPids: number[];
+	/** Historical receipts can contain removals. New runs always return an empty array. */
 	removedSpills: string[];
 	errors: string[];
-	/** Dry run only: the spills a real run would remove. */
+	/** Report-only scratch candidates in either mode. No deletion is scheduled. */
 	pendingSpills?: string[];
 }
 
@@ -212,7 +208,6 @@ export interface ReapDeps {
 	exists: (p: string) => boolean;
 	stat: (p: string) => { mtimeMs: number };
 	kill: (pid: number, signal: NodeJS.Signals | 0) => void;
-	rm: (path: string) => void;
 	sleep: (ms: number) => Promise<void>;
 	now: () => number;
 	tempRoots: string[];
@@ -225,7 +220,6 @@ const realDeps = (): ReapDeps => ({
 	exists: existsSync,
 	stat: statSync,
 	kill: (pid, sig) => { process.kill(pid, sig); },
-	rm: (p) => rmSync(p, { recursive: true, force: true }),
 	sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 	now: Date.now,
 	tempRoots: defaultTempRoots(),
@@ -238,7 +232,7 @@ const alive = (kill: ReapDeps["kill"], pid: number): boolean => {
 };
 
 /**
- * Find and (unless dryRun, the default) reap verified orphans and scratch spills. Each orphan is re-verified against a
+ * Report scratch candidates and, unless dryRun (the default), reap verified orphans. Each orphan is checked against a
  * fresh process list right before it's signalled: SIGTERM, then up to graceMs of polling, then SIGKILL. When `home`
  * is given and the receipt records anything, it is appended to <home>/custodian-receipts.jsonl.
  */
@@ -250,9 +244,9 @@ export async function reapCustodian(opts: { dryRun?: boolean; maxAgeMs?: number;
 	const receipt: CustodianReceipt = { at: new Date(d.now()).toISOString(), dryRun, reapedPids: [], skippedPids: [], removedSpills: [], errors: [] };
 	const orphans = find();
 	const spills = findScratchSpills(d.tmpRoot, d.now(), opts.scratchTtlMs, d.scratchFs);
+	if (spills.length) receipt.pendingSpills = spills.map((s) => s.path);
 	if (dryRun) {
 		receipt.skippedPids = orphans.map((o) => o.pid);
-		if (spills.length) receipt.pendingSpills = spills.map((s) => s.path);
 	} else {
 		const still = new Set(orphans.length ? find().map((o) => o.pid) : []);
 		for (const o of orphans) {
@@ -266,12 +260,8 @@ export async function reapCustodian(opts: { dryRun?: boolean; maxAgeMs?: number;
 				receipt.errors.push(`kill ${o.pid}: ${(e as Error).message}`);
 			}
 		}
-		for (const s of spills) {
-			if (!insideTempRoot(s.path, [d.tmpRoot])) continue;
-			try { d.rm(s.path); receipt.removedSpills.push(s.path); } catch (e) { receipt.errors.push(`rm ${s.path}: ${(e as Error).message}`); }
-		}
 	}
-	const eventful = receipt.reapedPids.length + receipt.skippedPids.length + receipt.removedSpills.length + receipt.errors.length + (receipt.pendingSpills?.length ?? 0) > 0;
+	const eventful = receipt.reapedPids.length + receipt.skippedPids.length + receipt.errors.length + (receipt.pendingSpills?.length ?? 0) > 0;
 	if (opts.home && eventful) {
 		try { appendCustodianReceipt(opts.home, receipt); } catch (e) { receipt.errors.push(`receipt: ${(e as Error).message}`); }
 	}
