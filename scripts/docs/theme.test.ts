@@ -156,6 +156,11 @@ describe("docs CSS variables", () => {
 		assert.equal(css.get("--scale"), "1.1");
 		const style = read("scripts/docs/style.css");
 		assert.doesNotMatch(style, /1px solid var\(--(?:line|frame)\)|border-radius: 4px/);
+		assert.ok(style.includes("--font-sans: var(--font-text)"));
+		assert.ok(style.includes("--font-mono: var(--font-code)"));
+		const guide = read("docs/index.html");
+		assert.match(guide, /\.ts-mono\{font-family:var\(--font-mono,/);
+		assert.doesNotMatch(guide, /\.ts-mono\{font-family:ui-monospace/);
 		assert.ok(style.includes("--circuit-font-body: var(--font-text)"));
 		assert.ok(style.includes("--circuit-font-mono: var(--font-code)"));
 		const index = read("web/src/index.css");

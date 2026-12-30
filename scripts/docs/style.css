@@ -740,6 +740,8 @@ summary:hover {
 	container-type: inline-size;
 	background: var(--bg);
 	color: var(--ink);
+	--font-sans: var(--font-text);
+	--font-mono: var(--font-code);
 	--fg: var(--ink);
 	--border: var(--line);
 	--surface: var(--bg);
