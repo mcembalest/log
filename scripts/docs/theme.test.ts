@@ -157,6 +157,7 @@ describe("docs CSS variables", () => {
 		assert.equal(css.get("--scale"), "1.1");
 		const style = read("scripts/docs/style.css");
 		assert.doesNotMatch(style, /1px solid var\(--(?:line|frame)\)|border-radius: 4px/);
+		assert.match(style, /main \[id\],[^{]*\{\s*scroll-margin-top: 66px;/);
 		assert.ok(style.includes("--font-sans: var(--font-text)"));
 		assert.ok(style.includes("--font-mono: var(--font-code)"));
 		const guide = read("docs/index.html");
