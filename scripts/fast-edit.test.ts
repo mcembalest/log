@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
@@ -44,7 +46,7 @@ function makeTempRepoWithWorktree(slug = "sample"): { dir: string; repo: string;
 	git(repo, "add", ".");
 	git(repo, "commit", "-m", "base");
 
-	const started = startFastWorktree(repo, slug, { baseDir: dir });
+	const started = startFastWorktree(repo, slug, { baseDir: dir, owner: "job-a" });
 	return { dir, repo, wt: started.worktree };
 }
 
@@ -190,6 +192,36 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		assert.match(resTo.error ?? "", /protected path/i);
 	});
 
+	test("only the recorded owner can resume, even after a restart or with a dirty worktree", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("owned");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		writeFileSync(join(wt, "draft"), "unfinished");
+		const resume = (owner?: string) => startFastWorktree(repo, "owned", { baseDir: dir, owner });
+		assert.throws(() => resume("job-b"), /owner/);
+		assert.throws(() => resume(), /owner/);
+		assert.equal(resume("job-a").reused, true);
+		git(repo, "worktree", "unlock", wt);
+		assert.throws(() => resume("job-a"), /owner/);
+		git(repo, "worktree", "lock", "--reason", "manual hold", wt);
+		assert.throws(() => resume("job-a"), /owner/);
+		assert.equal(readFileSync(join(wt, "draft"), "utf8"), "unfinished");
+	});
+
+	test("two processes racing for the same slug admit only one owner", async (t) => {
+		const { dir, repo } = makeTempRepoWithWorktree("seed");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const script = new URL("./fast-edit.ts", import.meta.url).href;
+		const start = (owner: string) => promisify(execFile)("bun", ["-e", `
+			import { startFastWorktree } from ${JSON.stringify(script)};
+			startFastWorktree(process.cwd(), "race", { baseDir: "..", owner: "${owner}" });
+		`], { cwd: repo });
+		const results = await Promise.allSettled([start("first"), start("second")]);
+		assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+		const winner = results[0].status === "fulfilled" ? "first" : "second";
+		await start(winner);
+		await assert.rejects(start(winner === "first" ? "second" : "first"), /owner/);
+	});
+
 	test("worktree verification: refuses arbitrary directory, symlink, wrong branch, main checkout, or subdirectory", (t) => {
 		const { dir, repo, wt } = makeTempRepoWithWorktree("verified");
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -219,7 +251,7 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		);
 
 		// 4. Valid registered worktree on fast/verified reuses cleanly
-		const reused = startFastWorktree(repo, "verified", { baseDir: dir });
+		const reused = startFastWorktree(repo, "verified", { baseDir: dir, owner: "job-a" });
 		assert.equal(reused.reused, true);
 
 		// 5. runFastPreviewAndCheck refuses main checkout and worktree subdirectory
@@ -387,7 +419,7 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 	test("start and preview work from inside a worktree, and still refuse the main checkout", (t) => {
 		const { dir, repo, wt } = makeTempRepoWithWorktree("inside");
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
-		assert.equal(startFastWorktree(wt, "inside", { baseDir: dir }).reused, true);
+		assert.equal(startFastWorktree(wt, "inside", { baseDir: dir, owner: "job-a" }).reused, true);
 		assert.equal(startFastWorktree(wt, "sibling", { baseDir: dir }).reused, false);
 		writeFileSync(join(wt, "scripts", "helper.ts"), "export const x = 2;\n");
 		const runCmd: RunCmdFn = () => ({ status: 0, stdout: "", stderr: "" });
@@ -395,7 +427,7 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		assert.match(runFastPreviewAndCheck(repo, { repoRoot: wt, runCmd }).error ?? "", /main repository/i);
 	});
 
-	test("the CLI previews its own worktree from any cwd", (t) => {
+	test("the CLI checks ownership on start and previews its own worktree from any cwd", (t) => {
 		const { dir, repo } = makeTempRepoWithWorktree("cli");
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		// The script run is the worktree's own copy, so its root is the worktree. A failing check proves it got that far.
@@ -407,6 +439,19 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		writeFileSync(join(repo, "package.json"), '{"scripts":{"check":"echo focused-check-ran >&2; exit 1"}}\n');
 		git(repo, "add", ".");
 		git(repo, "commit", "-m", "tools");
+		const slug = "test-" + randomUUID();
+		const start = (owner: string) => spawnSync("bun", [join(repo, "scripts/fast-edit.ts"), "start", slug, "--owner", owner],
+			{ cwd: dir, encoding: "utf8", env: { ...process.env, LOG_HOME: join(dir, "home") } });
+		const created = start("job-a");
+		assert.equal(created.status, 0, created.stderr);
+		const claimed = join("/tmp", "wt-fast-" + slug);
+		try {
+			assert.match(start("job-b").stderr, /owner/);
+			assert.match(start("job-a").stdout, /reused/);
+		} finally {
+			git(repo, "worktree", "unlock", claimed);
+			git(repo, "worktree", "remove", claimed);
+		}
 		const { worktree } = startFastWorktree(repo, "cli-run", { baseDir: dir });
 		writeFileSync(join(worktree, "scripts", "helper.ts"), "export const x = 2;\n");
 		for (const [cwd, arg] of [[worktree, "."], [join(worktree, "scripts"), ".."], [realpathSync(tmpdir()), worktree]]) {

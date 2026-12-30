@@ -6,7 +6,9 @@
 //   3. Runs exact focused local preview + check and emits honest timestamps via `scripts/devloop-trace.ts`
 //      (file mtime for `first_edit`; `preview` only when an actual preview artifact is built).
 //
-//   bun scripts/fast-edit.ts start <slug> [--trace-id ID] [--request-ts MS]
+//   bun scripts/fast-edit.ts start <slug> [--owner WORK-ID] [--trace-id ID] [--request-ts MS]
+//   Reuse needs the same --owner WORK-ID. Without it, start only creates new checkouts.
+//   After finishing, release the claim with git worktree unlock <worktree-dir>.
 //   bun scripts/fast-edit.ts preview <worktree-dir> [--trace-id ID] [--first-edit-ts MS]
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
@@ -61,6 +63,7 @@ export interface WorktreeEntry {
 	branch?: string;
 	detached?: boolean;
 	bare?: boolean;
+	lockReason?: string;
 }
 
 export interface WorktreeInspection {
@@ -151,6 +154,8 @@ export function listRegisteredWorktrees(repoRoot: string): WorktreeEntry[] {
 			cur.branch = line.slice("branch ".length).trim();
 		} else if (line === "detached") {
 			cur.detached = true;
+		} else if (line.startsWith("locked ")) {
+			cur.lockReason = line.slice("locked ".length);
 		} else if (line === "bare") {
 			cur.bare = true;
 		}
@@ -203,7 +208,7 @@ export function worktreeBase(repo: string): string {
 
 export function verifyIsolatedWorktree(
 	worktreeDir: string,
-	opts?: { repoRoot?: string; expectedBranch?: string },
+	opts?: { repoRoot?: string; expectedBranch?: string; resumeOwner?: string },
 ): { ok: true; realWorktree: string; branch: string } | { ok: false; error: string } {
 	let lst;
 	try {
@@ -282,6 +287,9 @@ export function verifyIsolatedWorktree(
 				error: `registered worktree state mismatch (branch=${match.branch ?? "detached"}): ${worktreeDir}`,
 			};
 		}
+		if (opts.resumeOwner !== undefined && (!opts.resumeOwner || match.lockReason !== `fast-edit:${opts.resumeOwner}`)) {
+			return { ok: false, error: "reuse requires the original --owner and its Git lock; choose another slug for new work" };
+		}
 	}
 
 	return { ok: true, realWorktree, branch: branchRef };
@@ -290,11 +298,15 @@ export function verifyIsolatedWorktree(
 export function startFastWorktree(
 	repoRoot: string,
 	slug: string,
-	opts?: { baseDir?: string; baseRef?: string; traceId?: string; traceFile?: string; requestTs?: number },
+	opts?: { baseDir?: string; owner?: string; baseRef?: string; traceId?: string; traceFile?: string; requestTs?: number },
 ): { worktree: string; branch: string; reused: boolean; setupMs: number } {
 	if (!slug || !/^[a-z0-9._-]+$/i.test(slug)) {
 		throw new Error(`Invalid fast-edit slug: ${slug}`);
 	}
+	// Git records the claim at creation. Unlock explicitly after handoff; age never proves a draft is abandoned.
+	const owner = opts?.owner;
+	if (owner !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(owner)) throw new Error("Invalid fast-edit owner");
+	const claim = owner ? ["--lock", "--reason", `fast-edit:${owner}`] : [];
 	if (opts?.traceId && opts.requestTs !== undefined) {
 		recordStage(opts.traceId, "request", { ts: opts.requestTs, label: slug, file: opts.traceFile });
 	}
@@ -315,7 +327,7 @@ export function startFastWorktree(
 
 	let reused = false;
 	if (pathExists) {
-		const verified = verifyIsolatedWorktree(wt, { repoRoot, expectedBranch: expectedRef });
+		const verified = verifyIsolatedWorktree(wt, { repoRoot, expectedBranch: expectedRef, resumeOwner: owner ?? "" });
 		if (!verified.ok) {
 			throw new Error(`refusing to reuse unverified path ${wt}: ${verified.error}`);
 		}
@@ -326,7 +338,7 @@ export function startFastWorktree(
 		if (branchInUse) {
 			throw new Error(`branch ${branch} is already checked out at ${branchInUse.path}`);
 		}
-		execFileSync("git", ["-C", repoRoot, "worktree", "add", "--no-track", "-b", branch, wt, opts?.baseRef ?? defaultBase(repoRoot)], {
+		execFileSync("git", ["-C", repoRoot, "worktree", "add", ...claim, "--no-track", "-b", branch, wt, opts?.baseRef ?? defaultBase(repoRoot)], {
 			stdio: "pipe",
 		});
 		const verified = verifyIsolatedWorktree(wt, { repoRoot, expectedBranch: expectedRef });
@@ -903,13 +915,13 @@ if (isMain) {
 	if (cmd === "start") {
 		const slug = args[1];
 		if (!slug || !/^[a-z0-9._-]+$/i.test(slug)) {
-			console.error("Usage: bun scripts/fast-edit.ts start <slug> [--trace-id ID] [--request-ts MS]");
+			console.error("Usage: bun scripts/fast-edit.ts start <slug> [--owner WORK-ID] [--trace-id ID] [--request-ts MS]");
 			process.exit(2);
 		}
 		const reqTsRaw = getFlag("--request-ts");
 		const requestTs = reqTsRaw !== undefined ? Number(reqTsRaw) : undefined;
 		try {
-			const res = startFastWorktree(ROOT, slug, { traceId, requestTs });
+			const res = startFastWorktree(ROOT, slug, { owner: args.includes("--owner") ? getFlag("--owner") ?? "" : undefined, traceId, requestTs });
 			console.log(`fast-edit: ${res.reused ? "reused" : "ready"} ${res.worktree} (${res.branch}) in ${res.setupMs}ms`);
 			process.exit(0);
 		} catch (err) {
