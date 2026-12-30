@@ -3669,8 +3669,8 @@ bun server/config.ts apply my.json</code></pre></div>
 <section id="http-reference" data-file="log.ts" data-nav="api-reference" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">HTTP API</h1>
 
- <p class="lead">Read configuration, inspect file versions and follow Mesh activity from the private web interface.</p>
- <p>These requests take no body. Access follows the web server’s network boundary. Scoped MCP grants do not filter these responses. Treat paths, account labels and history as private.</p>
+ <p class="lead"><a href="#http-routes">Browse all 150 core routes</a> or read the response contracts for configuration, files and Mesh.</p>
+ <p>The reads below take no body. Access follows the web server’s network boundary. Scoped MCP grants do not filter these responses. Treat paths, account labels and history as private.</p>
  <h2 id="http-config"><a href="#http-config">GET /api/config</a></h2>
  <p><code>200 application/json</code> returns current settings and up to 30 recent generations. Compare <code>sync.desired</code> with <code>sync.applied</code> and check <code>sync.pendingRestart</code>. The model picker can refresh account metadata.</p>
  <details><summary>Settings and sync state</summary><div class="snippet"><div>Response<button type="button" data-copy>Copy</button></div><pre><code>type ConfigRead = {
@@ -3888,6 +3888,159 @@ type MeshThought = {
   at: number
 }</code></pre></div>
  <ul class="related"><li><a href="#server/mesh-stream.ts">Handler and types</a></li><li><a href="#server/origin.ts">Web access rules</a></li></ul>
+ <h2 id="http-routes"><a href="#http-routes">Route index</a></h2>
+ <p>150 method and path pairs across 136 paths in the core web server. Optional plugins can add routes.</p>
+ <p>The 8 linked contracts describe response types. Other rows show only the route and any query keys read directly in its branch. Keys can be incomplete. A blank cell leaves inputs unspecified. An asterisk marks a conventional GET where the route does not explicitly require it.</p>
+ <div class="table-scroll"><table data-group="http"><thead><tr><th>Method and path</th><th>Coverage</th><th>Query keys</th></tr></thead><tbody><tr id="http-get-activity"><td><a href="#http-get-activity"><code>GET /api/activity</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-agy-mcp"><td><a href="#http-post-agy-mcp"><code>POST /api/agy/mcp</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts"><td><a href="#http-get-artifacts"><code>GET /api/artifacts</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-artifacts"><td><a href="#http-post-artifacts"><code>POST /api/artifacts</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-by-path"><td><a href="#http-get-artifacts-by-path"><code>GET /api/artifacts/by-path</code></a></td><td><a href="#http-file-path">Contract</a></td><td><code>path</code></td></tr>
+<tr id="http-get-artifacts-embed"><td><a href="#http-get-artifacts-embed"><code>GET /api/artifacts/embed</code></a>*</td><td>Query keys</td><td><code>path</code></td></tr>
+<tr id="http-get-artifacts-events"><td><a href="#http-get-artifacts-events"><code>GET /api/artifacts/events</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-artifacts-open"><td><a href="#http-post-artifacts-open"><code>POST /api/artifacts/open</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-id"><td><a href="#http-get-artifacts-id"><code>GET /api/artifacts/{id}</code></a></td><td><a href="#http-file">Contract</a></td><td><code>version</code></td></tr>
+<tr id="http-post-artifacts-id"><td><a href="#http-post-artifacts-id"><code>POST /api/artifacts/{id}</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-id-check"><td><a href="#http-get-artifacts-id-check"><code>GET /api/artifacts/{id}/check</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-artifacts-id-check"><td><a href="#http-post-artifacts-id-check"><code>POST /api/artifacts/{id}/check</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-id-context"><td><a href="#http-get-artifacts-id-context"><code>GET /api/artifacts/{id}/context</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-id-frame"><td><a href="#http-get-artifacts-id-frame"><code>GET /api/artifacts/{id}/frame</code></a>*</td><td>Query keys</td><td><code>version</code></td></tr>
+<tr id="http-post-artifacts-id-mail-deliver"><td><a href="#http-post-artifacts-id-mail-deliver"><code>POST /api/artifacts/{id}/mail/deliver</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-id-messages"><td><a href="#http-get-artifacts-id-messages"><code>GET /api/artifacts/{id}/messages</code></a></td><td>Query keys</td><td><code>before</code>, <code>turns</code></td></tr>
+<tr id="http-get-artifacts-id-pdf"><td><a href="#http-get-artifacts-id-pdf"><code>GET /api/artifacts/{id}/pdf</code></a></td><td>Query keys</td><td><code>download</code>, <code>short</code></td></tr>
+<tr id="http-head-artifacts-id-pdf"><td><a href="#http-head-artifacts-id-pdf"><code>HEAD /api/artifacts/{id}/pdf</code></a></td><td>Query keys</td><td><code>download</code>, <code>short</code></td></tr>
+<tr id="http-post-artifacts-id-queue-cancel"><td><a href="#http-post-artifacts-id-queue-cancel"><code>POST /api/artifacts/{id}/queue/cancel</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-artifacts-id-queue-mode"><td><a href="#http-post-artifacts-id-queue-mode"><code>POST /api/artifacts/{id}/queue/mode</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-id-raw"><td><a href="#http-get-artifacts-id-raw"><code>GET /api/artifacts/{id}/raw</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-id-recent"><td><a href="#http-get-artifacts-id-recent"><code>GET /api/artifacts/{id}/recent</code></a>*</td><td>Query keys</td><td><code>n</code></td></tr>
+<tr id="http-post-artifacts-id-restore"><td><a href="#http-post-artifacts-id-restore"><code>POST /api/artifacts/{id}/restore</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-artifacts-id-retry"><td><a href="#http-post-artifacts-id-retry"><code>POST /api/artifacts/{id}/retry</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-artifacts-id-send"><td><a href="#http-post-artifacts-id-send"><code>POST /api/artifacts/{id}/send</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-artifacts-id-steer"><td><a href="#http-post-artifacts-id-steer"><code>POST /api/artifacts/{id}/steer</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-artifacts-id-stop"><td><a href="#http-post-artifacts-id-stop"><code>POST /api/artifacts/{id}/stop</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-artifacts-id-versions"><td><a href="#http-get-artifacts-id-versions"><code>GET /api/artifacts/{id}/versions</code></a>*</td><td><a href="#http-file-versions">Contract</a></td><td></td></tr>
+<tr id="http-get-blackboard"><td><a href="#http-get-blackboard"><code>GET /api/blackboard</code></a>*</td><td>Query keys</td><td><code>limit</code>, <code>status</code>, <code>topic</code></td></tr>
+<tr id="http-get-cel-stream"><td><a href="#http-get-cel-stream"><code>GET /api/cel/stream</code></a>*</td><td>Query keys</td><td><code>block</code></td></tr>
+<tr id="http-post-cel-block-key"><td><a href="#http-post-cel-block-key"><code>POST /api/cel/{block}/key</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-cel-block-read"><td><a href="#http-get-cel-block-read"><code>GET /api/cel/{block}/read</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-cel-block-size"><td><a href="#http-post-cel-block-size"><code>POST /api/cel/{block}/size</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-cel-block-write"><td><a href="#http-post-cel-block-write"><code>POST /api/cel/{block}/write</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-clothes"><td><a href="#http-get-clothes"><code>GET /api/clothes</code></a></td><td>Query keys</td><td><code>thread</code></td></tr>
+<tr id="http-post-clothes"><td><a href="#http-post-clothes"><code>POST /api/clothes</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-compact"><td><a href="#http-post-compact"><code>POST /api/compact</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-config"><td><a href="#http-get-config"><code>GET /api/config</code></a></td><td><a href="#http-config">Contract</a></td><td></td></tr>
+<tr id="http-post-config"><td><a href="#http-post-config"><code>POST /api/config</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-config-bake"><td><a href="#http-post-config-bake"><code>POST /api/config/bake</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-config-evidence"><td><a href="#http-get-config-evidence"><code>GET /api/config/evidence</code></a></td><td><a href="#http-config-evidence">Contract</a></td><td></td></tr>
+<tr id="http-post-config-evidence"><td><a href="#http-post-config-evidence"><code>POST /api/config/evidence</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-config-evidence-viewport"><td><a href="#http-post-config-evidence-viewport"><code>POST /api/config/evidence/viewport</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-config-file"><td><a href="#http-get-config-file"><code>GET /api/config/file</code></a></td><td><a href="#http-config-file">Contract</a></td><td></td></tr>
+<tr id="http-post-config-file"><td><a href="#http-post-config-file"><code>POST /api/config/file</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-config-reconcile"><td><a href="#http-post-config-reconcile"><code>POST /api/config/reconcile</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-context"><td><a href="#http-get-context"><code>GET /api/context</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-cost-ack"><td><a href="#http-post-cost-ack"><code>POST /api/cost/ack</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-cost-acks"><td><a href="#http-get-cost-acks"><code>GET /api/cost/acks</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-cost-daily"><td><a href="#http-get-cost-daily"><code>GET /api/cost/daily</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-cost-items"><td><a href="#http-get-cost-items"><code>GET /api/cost/items</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-dir"><td><a href="#http-get-dir"><code>GET /api/dir</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-dispatch"><td><a href="#http-post-dispatch"><code>POST /api/dispatch</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-events"><td><a href="#http-get-events"><code>GET /api/events</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer"><td><a href="#http-get-explorer"><code>GET /api/explorer</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer-atlas"><td><a href="#http-get-explorer-atlas"><code>GET /api/explorer/atlas</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer-node"><td><a href="#http-get-explorer-node"><code>GET /api/explorer/node</code></a></td><td>Query keys</td><td><code>id</code></td></tr>
+<tr id="http-get-explorer-sheaf"><td><a href="#http-get-explorer-sheaf"><code>GET /api/explorer/sheaf</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer-threads"><td><a href="#http-get-explorer-threads"><code>GET /api/explorer/threads</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer-timetube"><td><a href="#http-get-explorer-timetube"><code>GET /api/explorer/timetube</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer-timewire"><td><a href="#http-get-explorer-timewire"><code>GET /api/explorer/timewire</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer-topos"><td><a href="#http-get-explorer-topos"><code>GET /api/explorer/topos</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer-weave"><td><a href="#http-get-explorer-weave"><code>GET /api/explorer/weave</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-explorer-weave-minutes"><td><a href="#http-get-explorer-weave-minutes"><code>GET /api/explorer/weave/minutes</code></a></td><td>Query keys</td><td><code>since</code>, <code>until</code></td></tr>
+<tr id="http-get-explorer-weave-preview"><td><a href="#http-get-explorer-weave-preview"><code>GET /api/explorer/weave/preview</code></a></td><td>Query keys</td><td><code>id</code></td></tr>
+<tr id="http-get-explorer-window"><td><a href="#http-get-explorer-window"><code>GET /api/explorer/window</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-file"><td><a href="#http-get-file"><code>GET /api/file</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-head-file"><td><a href="#http-head-file"><code>HEAD /api/file</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-health"><td><a href="#http-get-health"><code>GET /api/health</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-jobs"><td><a href="#http-get-jobs"><code>GET /api/jobs</code></a></td><td>Query keys</td><td><code>from</code>, <code>to</code></td></tr>
+<tr id="http-get-library-provenance"><td><a href="#http-get-library-provenance"><code>GET /api/library/provenance</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-mail-deliver"><td><a href="#http-post-mail-deliver"><code>POST /api/mail/deliver</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-mcp"><td><a href="#http-post-mcp"><code>POST /api/mcp</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-memory"><td><a href="#http-get-memory"><code>GET /api/memory</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-memory-pin"><td><a href="#http-post-memory-pin"><code>POST /api/memory/pin</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-memory-summary"><td><a href="#http-get-memory-summary"><code>GET /api/memory/summary</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-memory-topic"><td><a href="#http-get-memory-topic"><code>GET /api/memory/topic</code></a>*</td><td>Query keys</td><td><code>raw</code>, <code>topic</code></td></tr>
+<tr id="http-post-memory-topic"><td><a href="#http-post-memory-topic"><code>POST /api/memory/topic</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-mentions"><td><a href="#http-get-mentions"><code>GET /api/mentions</code></a></td><td>Query keys</td><td><code>path</code></td></tr>
+<tr id="http-get-mesh-snapshot"><td><a href="#http-get-mesh-snapshot"><code>GET /api/mesh/snapshot</code></a></td><td><a href="#http-mesh-snapshot">Contract</a></td><td></td></tr>
+<tr id="http-get-mesh-stream"><td><a href="#http-get-mesh-stream"><code>GET /api/mesh/stream</code></a></td><td><a href="#http-mesh-stream">Contract</a></td><td></td></tr>
+<tr id="http-get-messages"><td><a href="#http-get-messages"><code>GET /api/messages</code></a>*</td><td>Query keys</td><td><code>before</code>, <code>turns</code></td></tr>
+<tr id="http-get-needs"><td><a href="#http-get-needs"><code>GET /api/needs</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-origins"><td><a href="#http-get-origins"><code>GET /api/origins</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-providers"><td><a href="#http-get-providers"><code>GET /api/providers</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-providers-reset"><td><a href="#http-post-providers-reset"><code>POST /api/providers/reset</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-providers-switch"><td><a href="#http-post-providers-switch"><code>POST /api/providers/switch</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-push-key"><td><a href="#http-get-push-key"><code>GET /api/push/key</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-push-subscribe"><td><a href="#http-post-push-subscribe"><code>POST /api/push/subscribe</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-push-test"><td><a href="#http-post-push-test"><code>POST /api/push/test</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-push-unsubscribe"><td><a href="#http-post-push-unsubscribe"><code>POST /api/push/unsubscribe</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-q-name"><td><a href="#http-get-q-name"><code>GET /api/q/{name}</code></a>*</td><td>Query keys</td><td><code>day</code>, <code>rows</code>, <code>to</code></td></tr>
+<tr id="http-post-queue-cancel"><td><a href="#http-post-queue-cancel"><code>POST /api/queue/cancel</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-queue-mode"><td><a href="#http-post-queue-mode"><code>POST /api/queue/mode</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-raw"><td><a href="#http-get-raw"><code>GET /api/raw</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-ref-provenance"><td><a href="#http-get-ref-provenance"><code>GET /api/ref/provenance</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-restart"><td><a href="#http-post-restart"><code>POST /api/restart</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-retry"><td><a href="#http-post-retry"><code>POST /api/retry</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-rooms"><td><a href="#http-get-rooms"><code>GET /api/rooms</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-rooms"><td><a href="#http-post-rooms"><code>POST /api/rooms</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-runs"><td><a href="#http-get-runs"><code>GET /api/runs</code></a>*</td><td>Query keys</td><td><code>kind</code>, <code>limit</code>, <code>status</code></td></tr>
+<tr id="http-post-runs-open"><td><a href="#http-post-runs-open"><code>POST /api/runs/open</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-runs-reply"><td><a href="#http-post-runs-reply"><code>POST /api/runs/reply</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-runs-start"><td><a href="#http-post-runs-start"><code>POST /api/runs/start</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-runs-stop"><td><a href="#http-post-runs-stop"><code>POST /api/runs/stop</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-runs-id-log"><td><a href="#http-get-runs-id-log"><code>GET /api/runs/{id}/log</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-secrets"><td><a href="#http-get-secrets"><code>GET /api/secrets</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-secrets"><td><a href="#http-post-secrets"><code>POST /api/secrets</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-delete-secrets-name"><td><a href="#http-delete-secrets-name"><code>DELETE /api/secrets/{name}</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-send"><td><a href="#http-post-send"><code>POST /api/send</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-services"><td><a href="#http-get-services"><code>GET /api/services</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-sheet"><td><a href="#http-get-sheet"><code>GET /api/sheet</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-sheet-attach"><td><a href="#http-post-sheet-attach"><code>POST /api/sheet/attach</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-sheet-close"><td><a href="#http-post-sheet-close"><code>POST /api/sheet/close</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-sheet-detach"><td><a href="#http-post-sheet-detach"><code>POST /api/sheet/detach</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-sheet-float"><td><a href="#http-post-sheet-float"><code>POST /api/sheet/float</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-sheet-land"><td><a href="#http-post-sheet-land"><code>POST /api/sheet/land</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-sheet-needs"><td><a href="#http-get-sheet-needs"><code>GET /api/sheet/needs</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-post-sheet-open"><td><a href="#http-post-sheet-open"><code>POST /api/sheet/open</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-sheet-theme"><td><a href="#http-post-sheet-theme"><code>POST /api/sheet/theme</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-sidebar"><td><a href="#http-get-sidebar"><code>GET /api/sidebar</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-sidebar-ai"><td><a href="#http-post-sidebar-ai"><code>POST /api/sidebar/ai</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-signal"><td><a href="#http-post-signal"><code>POST /api/signal</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-signals"><td><a href="#http-get-signals"><code>GET /api/signals</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-steer"><td><a href="#http-post-steer"><code>POST /api/steer</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-stop"><td><a href="#http-post-stop"><code>POST /api/stop</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-todos"><td><a href="#http-get-todos"><code>GET /api/todos</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-todos-boundary"><td><a href="#http-get-todos-boundary"><code>GET /api/todos/boundary</code></a></td><td>Query keys</td><td><code>fresh</code></td></tr>
+<tr id="http-post-todos-boundary-action"><td><a href="#http-post-todos-boundary-action"><code>POST /api/todos/boundary/action</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-todos-boundary-room-id"><td><a href="#http-get-todos-boundary-room-id"><code>GET /api/todos/boundary/room/{id}</code></a></td><td>Query keys</td><td><code>fresh</code></td></tr>
+<tr id="http-get-todos-id"><td><a href="#http-get-todos-id"><code>GET /api/todos/{id}</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-todos-id-priority"><td><a href="#http-post-todos-id-priority"><code>POST /api/todos/{id}/priority</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-tool-image-entry-index"><td><a href="#http-get-tool-image-entry-index"><code>GET /api/tool-image/{entry}/{index}</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-tool-id"><td><a href="#http-get-tool-id"><code>GET /api/tool/{id}</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-trace"><td><a href="#http-get-trace"><code>GET /api/trace</code></a>*</td><td>Query keys</td><td><code>entry</code></td></tr>
+<tr id="http-get-ui-studio"><td><a href="#http-get-ui-studio"><code>GET /api/ui/studio</code></a></td><td>Query keys</td><td><code>thread</code></td></tr>
+<tr id="http-post-upload"><td><a href="#http-post-upload"><code>POST /api/upload</code></a></td><td>Query keys</td><td><code>dryRun</code></td></tr>
+<tr id="http-get-usage"><td><a href="#http-get-usage"><code>GET /api/usage</code></a>*</td><td>Route only</td><td></td></tr>
+<tr id="http-get-usage-congestion"><td><a href="#http-get-usage-congestion"><code>GET /api/usage/congestion</code></a>*</td><td>Query keys</td><td><code>fresh</code>, <code>owner</code></td></tr>
+<tr id="http-get-usage-overview"><td><a href="#http-get-usage-overview"><code>GET /api/usage/overview</code></a>*</td><td>Query keys</td><td><code>day</code></td></tr>
+<tr id="http-get-usage-quota"><td><a href="#http-get-usage-quota"><code>GET /api/usage/quota</code></a>*</td><td>Query keys</td><td><code>since</code></td></tr>
+<tr id="http-get-usage-routing-shadow"><td><a href="#http-get-usage-routing-shadow"><code>GET /api/usage/routing-shadow</code></a>*</td><td>Query keys</td><td><code>thread</code></td></tr>
+<tr id="http-post-use"><td><a href="#http-post-use"><code>POST /api/use</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-view"><td><a href="#http-get-view"><code>GET /api/view</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-put-view"><td><a href="#http-put-view"><code>PUT /api/view</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-visual-tokens.css"><td><a href="#http-get-visual-tokens.css"><code>GET /api/visual/tokens.css</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-head-visual-tokens.css"><td><a href="#http-head-visual-tokens.css"><code>HEAD /api/visual/tokens.css</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-visual-tokens.json"><td><a href="#http-get-visual-tokens.json"><code>GET /api/visual/tokens.json</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-post-watchers"><td><a href="#http-post-watchers"><code>POST /api/watchers</code></a></td><td>Route only</td><td></td></tr>
+<tr id="http-get-why-repo-commit"><td><a href="#http-get-why-repo-commit"><code>GET /api/why/{repo}/{commit}</code></a></td><td>Route only</td><td></td></tr></tbody></table></div>
  <footer><a href="#mcp-reference"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>MCP tools</a>
  <a class="next" href="#codemode-reference">Native thread and Code Mode tools<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="codemode-reference" data-file="harness/core-tools.ts" data-nav="api-reference" hidden>

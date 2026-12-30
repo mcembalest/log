@@ -2,6 +2,7 @@
 import { fileHttp } from "../../files/file-http.ts";
 import { configHttp } from "../../server/config-http.ts";
 import { meshHttp } from "../../server/mesh-http.ts";
+export { httpRoutes, renderRouteIndex } from "./http-index.ts";
 import type { ModuleRef } from "./module-reference.ts";
 
 function shapes(refs: readonly ModuleRef[], path: string, ...names: string[]) {

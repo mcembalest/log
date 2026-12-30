@@ -55,7 +55,7 @@ const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import(
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
 const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
 const { modules: vocabulary } = await import("../web/src/lib/vocabulary.ts");
-const { configReference, fileReference, meshReference } = await import("./docs/http.ts");
+const { configReference, fileReference, httpRoutes, meshReference, renderRouteIndex } = await import("./docs/http.ts");
 const { compileReference } = await import("./docs/module-reference.ts");
 const { GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
@@ -96,7 +96,8 @@ function publicModules() {
 		if (realpathSync(file) !== join(realpathSync(ROOT), path) || !matchesDocsInput(path)) throw new Error("Unsafe or unwatched module: " + path);
 		files.set(path, readFileSync(file, "utf8"));
 	}
-	return compileReference(files);
+	const refs = compileReference(files);
+	return { refs, routes: httpRoutes(files, refs) };
 }
 
 const repo = "https://github.com/mcembalest/log";
@@ -125,7 +126,7 @@ const rowId = (group: string, name: string) => group + "-" + name.replace(/[^a-z
 const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): string => {
 	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
 	const entries = Object.entries(SCHEMA);
-	const refs = publicModules();
+	const { refs, routes } = publicModules();
 	const systems = SUBSYSTEMS.map(s => ({ ...s, modules: refs.filter(m => m.path.startsWith(s.dir + "/") || (s.id === "server" && m.path === "log.ts")) }));
 	if (systems.flatMap(s => s.modules).length !== refs.length || !refs.some(m => m.path === "log.ts")) throw new Error("Incomplete module coverage");
 	CIRCUIT_FIGS.length = 0;
@@ -476,6 +477,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${source("server/scoped-mcp.ts")}`,
 		"server/scoped-mcp.ts",
 	);
+	const contracts = new Map<string, string>();
+	const contract = (id: string, pair: string) => {
+		contracts.set(pair, id);
+		return heading(id, pair);
+	};
 	const http = meshReference(refs);
 	const cfg = configReference(refs);
 	const file = fileReference(refs);
@@ -484,40 +490,42 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"http-reference",
 		"HTTP API",
 		`
- <p class="lead">Read configuration, inspect file versions and follow Mesh activity from the private web interface.</p>
- <p>These requests take no body. Access follows the web server’s network boundary. Scoped MCP grants do not filter these responses. Treat paths, account labels and history as private.</p>
- ${heading("http-config", cfg.method + " " + cfg.view)}
+ <p class="lead"><a href="#http-routes">Browse all ${routes.length} core routes</a> or read the response contracts for configuration, files and Mesh.</p>
+ <p>The reads below take no body. Access follows the web server’s network boundary. Scoped MCP grants do not filter these responses. Treat paths, account labels and history as private.</p>
+ ${contract("http-config", cfg.method + " " + cfg.view)}
  <p><code>200 application/json</code> returns current settings and up to ${cfg.generations} recent generations. Compare <code>sync.desired</code> with <code>sync.applied</code> and check <code>sync.pendingRestart</code>. The model picker can refresh account metadata.</p>
  <details><summary>Settings and sync state</summary>${block("Response", cfg.viewType)}</details>
- ${heading("http-config-file", cfg.method + " " + cfg.file)}
+ ${contract("http-config-file", cfg.method + " " + cfg.file)}
  <p><code>200 application/json</code> exports live settings that differ from defaults. Append <code>?${cfg.full.join("=")}</code> to include defaults or <code>?${cfg.omitSource.join("=")}</code> to omit <code>$ir</code>. Use <code>?${cfg.full.join("=")}&amp;${cfg.omitSource.join("=")}</code> for a complete settings object without metadata.</p>
  <p>The settings view calls this metadata <code>ir</code>. Reading it can execute the configured source module. Check <code>errors</code> before interpreting <code>drift</code>, which compares authored values with live overrides. Neither read applies or bakes changes.</p>
  ${block("Export", cfg.fileType)}
  <details><summary>Source, constraints and drift</summary>${block("ConfigIR metadata", cfg.sourceTypes)}</details>
- ${heading("http-config-evidence", cfg.method + " " + cfg.evidence)}
+ ${contract("http-config-evidence", cfg.method + " " + cfg.evidence)}
  <p><code>200 application/json</code> returns viewport, usage and stalled-work summaries with proposed settings. <code>?${cfg.window.param}=${cfg.window.default}</code> selects the default window. Log rounds values of at least one to the nearest day and caps them at ${cfg.window.max}. Smaller or nonnumeric values use the default.</p>
  <details><summary>Evidence and proposals</summary>${block("Response", cfg.evidenceType)}</details>
  ${related('<a href="#settings">Settings schema</a>', '<a href="#server/config-api.ts">Configuration handler</a>', '<a href="#server/define-log.ts">Source evaluation</a>')}
- ${heading("http-file-path", file.method + " " + file.base + "/" + file.byPath)}
+ ${contract("http-file-path", file.method + " " + file.base + "/" + file.byPath)}
  <p>Pass a URL-encoded absolute path in <code>?${file.path}=</code> to find an indexed file. The index follows edits asynchronously. Its <code>id</code> and <code>thread_id</code> are the same. A blank path returns <code>400</code> and an unknown path returns <code>404</code>.</p>
  <details><summary>File and thread ID</summary>${block("Response", file.lookupType)}</details>
- ${heading("http-file-versions", file.method + " " + file.base + "/{id}/" + file.versions)}
+ ${contract("http-file-versions", file.method + " " + file.base + "/{id}/" + file.versions)}
  <p><code>200 application/json</code> returns a <code>FileVersion[]</code> in creation order without source text. Use <code>n</code> to select a version and <code>who</code> for the writer’s display name. Both file reads by ID return <code>404</code> for an unknown file.</p>
  ${block("Version metadata", file.versionType)}
- ${heading("http-file", file.method + " " + file.base + "/{id}")}
+ ${contract("http-file", file.method + " " + file.base + "/{id}")}
  <p>Omit <code>?${file.version}=</code> for the latest source. With <code>?${file.version}=1</code>, <code>n</code>, <code>source</code>, <code>message</code> and <code>at</code> describe the first version. The title and <code>version</code> still describe the current file. A positive version number outside the history returns <code>404</code>. Zero and nonnumeric values select the latest source.</p>
  ${block("Response", file.readType)}
  ${related('<a href="#files/files.ts">File handler</a>', '<a href="#files/docs.ts">Stored versions</a>')}
- ${heading("http-mesh-snapshot", http.method + " " + http.snapshot)}
+ ${contract("http-mesh-snapshot", http.method + " " + http.snapshot)}
  <p><code>200 application/json</code> returns the current topology and up to ${http.recent} recent events, oldest first. The event list can be incomplete if history is unavailable.</p>
  ${block("Response", http.snapshotType)}
  <details><summary>Accounts, devices and clients</summary>${block("Related types", http.metadataTypes)}</details>
- ${heading("http-mesh-stream", http.method + " " + http.stream)}
+ ${contract("http-mesh-stream", http.method + " " + http.stream)}
  <p><code>200 text/event-stream</code> sends JSON in each <code>data:</code> frame. Each connection starts with a new snapshot. Reconnects do not resume from <code>Last-Event-ID</code>.</p>
  ${block("First frame, then updates", `{ type: "${http.initial}" } & MeshSnapshot\n{ type: "${http.update}", event: MeshEvent }`)}
  <p>Ignore keepalive comments every ${http.heartbeatMs / 1000} seconds. Live updates can lack an <code>entryId</code>. <code>lastEntryId</code> records the highest entry ID observed at snapshot time.</p>
  ${block("Events", http.eventTypes)}
- ${related('<a href="#server/mesh-stream.ts">Handler and types</a>', '<a href="#server/origin.ts">Web access rules</a>')}`,
+ ${related('<a href="#server/mesh-stream.ts">Handler and types</a>', '<a href="#server/origin.ts">Web access rules</a>')}
+ ${heading("http-routes", "Route index")}
+ ${renderRouteIndex(routes, contracts)}`,
 		"log.ts",
 	);
 	page(
@@ -907,7 +915,7 @@ function readmeProblems(): string[] {
 // pilot figures, every settings group (#cfg-*) and every module subsystem (#mod-*).
 const REQUIRED_ANCHORS = [
 	"introduction", "system-map", "quickstart", "architecture", "codemode", "activity", "models",
-	"http-reference", "http-mesh-snapshot", "http-mesh-stream",
+	"http-reference", "http-routes", "http-mesh-snapshot", "http-mesh-stream",
 	"http-config", "http-config-file", "http-config-evidence",
 	"http-file-path", "http-file-versions", "http-file",
 	"view-room-artifact", "view-thread-worker", "view-pi-vs-durable", "view-mcp-rex-tailscale",
