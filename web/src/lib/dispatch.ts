@@ -10,6 +10,7 @@
 // /api/dispatch in log.ts) checks the thread exists and delivers. The ? menu on every
 // window and on the main chat.
 import { postOnce } from "@/lib/send"
+import { names } from "@/lib/vocabulary"
 import { type Modal, modals } from "@/lib/modals"
 
 import { MAIN, organ } from "@/lib/instance"
@@ -20,7 +21,7 @@ export const LOG_ROOM = organ("room")
 // Each window's owner thread. An open artifact goes to its own thread (whereOf).
 export const OWNERS = {
   topos: { screen: "Topos", to: organ("ui") },
-  plex: { screen: "Plex (workers)", to: organ("workers") },
+  plex: { screen: `${names.plex} (workers)`, to: organ("workers") },
   todos: { screen: "Todos", to: organ("todos") },
   todo: { screen: "Todos", to: organ("todos") },
   file: { screen: "Library", to: organ("ref") },

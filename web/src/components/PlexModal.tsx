@@ -11,6 +11,7 @@ import type { CelTarget } from "@/lib/cels"
 import { useMobile } from "@/lib/mobile"
 import { openModal } from "@/lib/modals"
 import { PLEX_SUBTITLE } from "@/lib/sidebar-config"
+import { names } from "@/lib/vocabulary"
 
 const SheetViewer = lazy(() => import("@/components/Sheet"))
 
@@ -41,7 +42,7 @@ export function PlexModal({ cel, onClose }: { cel?: CelTarget; onClose: () => vo
     <Modal
       wide
       fill
-      title="Plex"
+      title={names.plex}
       sub={PLEX_SUBTITLE}
       icon={<Multiplexer className="size-4" />}
       lesson="workers"

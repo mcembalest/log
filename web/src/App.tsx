@@ -26,6 +26,7 @@ import { RawBar, RawLog, useRaw } from "@/components/RawView"
 import { celOf, closeAll, hashOf, LIBRARY, type Modal, openModal, parse as parseModalHash, useModals } from "@/lib/modals"
 import { activeSidebarId, type ActiveModalShape, type SidebarItem, sidebarItemTitle } from "@/lib/sidebar-config"
 import { useSidebar } from "@/lib/sidebar"
+import { names } from "@/lib/vocabulary"
 import {
   isTodosToposShellModal,
   rememberedHashForModal,
@@ -352,7 +353,7 @@ const legacySystemName = (item: SidebarItem): string | undefined => {
     case "system":
       return !item.target.tab ? "System" : undefined
     case "plex":
-      return !item.target.cel ? "Plex" : undefined
+      return !item.target.cel ? names.plex : undefined
     case "usage":
       return !item.target.span ? "Usage" : undefined
     default:

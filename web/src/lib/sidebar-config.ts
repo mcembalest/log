@@ -170,7 +170,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     icon: "plex",
     target: { kind: "plex" },
     hint: "Workers, Rexcel jobs and Rex terminals",
-    aliases: ["plex", "multiplexer", "workers", "worker", "rex", "rexcel", "cels", "jobs", "terminals"],
+    aliases: ["multiplexer", "plex", "workers", "worker", "rex", "rexcel", "cels", "jobs", "terminals"],
   },
   {
     id: "design",
