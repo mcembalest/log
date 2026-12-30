@@ -8,6 +8,7 @@ import { logHome } from "./places.ts";
 import { startPush } from "./push.ts";
 import { conf } from "./config.ts";
 import { readSecretSync } from "./secrets.ts";
+import { reapCustodian, sampleHostVitals, type HostVitals } from "./custodian.ts";
 
 const home = logHome();
 const STATE = join(home, "watchdog.json");
@@ -26,13 +27,23 @@ try {
 	const token = readSecretSync("log-deadman-token");
 	if (url && token) await fetch(`${url}/beat`, { method: "POST", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
 } catch {}
+// The custodian (custodian.ts), after the health check and the beat so it can never delay or break them: sample host
+// vitals and reap only verified Log test orphans and stale scratch spills, leaving a receipt when it does.
+let vitals: HostVitals | undefined;
+try {
+	vitals = sampleHostVitals({ home });
+	if (vitals.orphans.length || vitals.scratchSpills.length) await reapCustodian({ dryRun: false, home });
+} catch {}
+const load = vitals && vitals.pressure !== "nominal"
+	? ` Host pressure ${vitals.pressure} (load ${vitals.host.load1.toFixed(1)} on ${vitals.host.cpus} cores, ${Math.round(vitals.host.diskFreeBytes / 2 ** 30)} GB disk free).`
+	: "";
 if (ok) {
 	if (s.told) await push().notify(`Log is back after about ${s.misses} minutes down.`, "watchdog");
 	writeFileSync(STATE, JSON.stringify({ misses: 0, told: false }));
 } else {
 	s.misses++;
 	if (s.misses >= 2 && !s.told) {
-		await push().notify(`Log hasn't answered for ${s.misses} minutes. Last lines: ~/.log/out/server.err`, "watchdog");
+		await push().notify(`Log hasn't answered for ${s.misses} minutes. Last lines: ~/.log/out/server.err.${load}`, "watchdog");
 		s.told = true;
 	}
 	writeFileSync(STATE, JSON.stringify(s));
