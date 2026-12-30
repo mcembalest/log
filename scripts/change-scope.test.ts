@@ -16,6 +16,10 @@ const HTTP_DATA = "scripts/docs/http-data.ts";
 const ZERO = "0".repeat(40);
 const GIT_ENV = {
 	...process.env,
+	// A commit otherwise starts a detached repack that races the clones and the cleanup.
+	GIT_CONFIG_COUNT: "1",
+	GIT_CONFIG_KEY_0: "maintenance.auto",
+	GIT_CONFIG_VALUE_0: "false",
 	GIT_AUTHOR_NAME: "Test",
 	GIT_AUTHOR_EMAIL: "test@example.com",
 	GIT_COMMITTER_NAME: "Test",
