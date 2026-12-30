@@ -124,6 +124,7 @@ export const PUBLICATION: Publication = {
 				{ source: "README.md", title: "README", note: "What Log is, how it works and the quickstart" },
 				{ source: "docs/Log.md", title: "System design", note: "Folders and threads, history and memory, Code Mode, work and decisions, and running your own" },
 				{ source: "docs/instances.md", title: "Private instances and releases", note: "State and instance folders, ConfigIR and log.config.ts, plugins, isolated releases, rollback and recovery" },
+				{ source: "docs/plugins.md", title: "Plugins", note: "The Kernel and swappable plugins: manifest fields, routes, extensions, ui, docThread, LOG_PLUGINS and fault isolation" },
 				{ source: "docs/CONTRIBUTING.md", title: "Contributing", note: "Where a change belongs, the checks to run, dependency updates and editing the docs" },
 			],
 		},

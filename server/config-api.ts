@@ -32,6 +32,7 @@ import {
 	type SidebarItem,
 } from "../web/src/lib/sidebar-config.ts";
 import { runSidebarAi, type SidebarAiComplete } from "./sidebar-ai.ts";
+import type { PluginManifest } from "./plugins.ts";
 import { bakeLogConfig, configSourceMeta, type ConfigSourceMeta } from "./define-log.ts";
 import {
 	buildConfigEvidence,
@@ -81,6 +82,8 @@ type Options = {
 	// Private schemes from <instanceDir>/schemes.json (defaults to installation.ts); injectable for tests.
 	instanceSchemes?: readonly VisualScheme[];
 	instanceDefaultScheme?: string;
+	// Public metadata of the registered plugins (plugins.ts manifests()), shown as ConfigRead.plugins when given.
+	plugins?: () => readonly PluginManifest[];
 	// Optional fast LLM completion callback for POST /api/sidebar/ai.
 	sidebarAiComplete?: SidebarAiComplete;
 	// Optional live evidence hooks for GET /api/config/evidence.
@@ -118,6 +121,7 @@ export type ConfigRead = {
 	activity?: ActivitySnapshot;
 	ir: ConfigSourceMeta;
 	picks?: unknown;
+	plugins?: PluginManifest[];
 };
 export type ConfigSetting = Omit<(typeof SCHEMA)[Path], "match" | "problem"> & {
 	path: Path; value: unknown; last?: { n: number; at: number; by: string }; waiting?: boolean;
@@ -391,7 +395,16 @@ export const configRoutes = (o: Options): ConfigHandler => {
 	// Evaluates an authored source first (so the sync file status is current), then adds its IR metadata.
 	const view = async () => {
 		await inspectFileAsync(o.home, o.refuse);
-		return { ...configView({ ...o, sync: syncStatus() }), ir: await configSourceMeta(o.home) };
+		return { ...configView({ ...o, sync: syncStatus() }), ir: await configSourceMeta(o.home), ...pluginManifests() };
+	};
+	// Never lets a plugin registry that is not ready (or throws) break the config read.
+	const pluginManifests = (): { plugins?: PluginManifest[] } => {
+		try {
+			const list = o.plugins?.();
+			return list ? { plugins: list.map((m) => ({ ...m, settings: [...m.settings], ...(m.ui && { ui: { ...m.ui } }) })) } : {};
+		} catch {
+			return {};
+		}
 	};
 
 	const handler = (async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {

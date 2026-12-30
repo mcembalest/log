@@ -57,6 +57,10 @@ export const DOCS_DATA: ReadonlyMap<string, readonly string[]> = new Map([
 		'import type { Publication } from "./publication.ts";',
 		"export const PUBLICATION: Publication = ",
 	]],
+	["scripts/docs/http-data.ts", [
+		'import type { HttpIndexData } from "./http-index.ts";',
+		"export const HTTP_INDEX: HttpIndexData = ",
+	]],
 ]);
 // Plain string properties of web/src/lib/vocabulary.ts, named one by one so no chain reaches a prototype or a function.
 const DATA_REF = /^(?:names\.(?:files|folders|library|topos|plex|runtime)|modules\.(?:files|library|topos|runtime)\.(?:id|title|dir|former))$/;

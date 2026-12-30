@@ -7,6 +7,7 @@
 - [README](https://raw.githubusercontent.com/mcembalest/log/main/README.md): What Log is, how it works and the quickstart
 - [System design](https://mcembalest.github.io/log/Log.md): Folders and threads, history and memory, Code Mode, work and decisions, and running your own
 - [Private instances and releases](https://mcembalest.github.io/log/instances.md): State and instance folders, ConfigIR and log.config.ts, plugins, isolated releases, rollback and recovery
+- [Plugins](https://mcembalest.github.io/log/plugins.md): The Kernel and swappable plugins: manifest fields, routes, extensions, ui, docThread, LOG_PLUGINS and fault isolation
 - [Contributing](https://mcembalest.github.io/log/CONTRIBUTING.md): Where a change belongs, the checks to run, dependency updates and editing the docs
 
 ## MCP

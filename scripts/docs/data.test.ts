@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { CAPABILITIES as CAPABILITY_ROWS } from "./capabilities-data.ts";
 import { CAPABILITIES, renderSystemMapTable, verifyCapabilities } from "./capabilities.ts";
 import { DOCS_DATA, docsDataProblem } from "./inputs.ts";
 import { guideLink, renderGuide, renderMarkdown } from "./guides.ts";
+import { HTTP_INDEX } from "./http-data.ts";
+import type { Route } from "./http-index.ts";
+import { renderRouteIndex } from "./http-render.ts";
 import { PUBLICATION } from "./publication-data.ts";
 import { LLMS_SECTIONS, renderLlms } from "./llms.ts";
 
@@ -23,8 +26,61 @@ function importClosure(file: string, seen = new Set<string>()): Set<string> {
 
 describe("docs data modules", () => {
 	test("the checked-in modules are data only, in the classifier's grammar", () => {
-		assert.deepEqual([...DOCS_DATA.keys()], ["scripts/docs/capabilities-data.ts", "scripts/docs/publication-data.ts"]);
+		assert.deepEqual([...DOCS_DATA.keys()], ["scripts/docs/capabilities-data.ts", "scripts/docs/publication-data.ts", "scripts/docs/http-data.ts"]);
 		for (const file of DOCS_DATA.keys()) assert.equal(docsDataProblem(file, read(file)), undefined, file);
+	});
+
+	test("the HTTP tables fail closed when anything but data is added", () => {
+		const file = "scripts/docs/http-data.ts";
+		const text = read(file);
+		const swap = (from: string, to: string) => {
+			assert.ok(text.includes(from), `${file} no longer has ${JSON.stringify(from)}`);
+			return text.replace(from, to);
+		};
+		// Comments, trailing commas and a new reviewed prefix stay data.
+		assert.equal(docsDataProblem(file, swap('"/api/q/": "{name}",', '"/api/q/": "{name}", // note\n\t\t"/api/x/": "{id}",')), undefined);
+		for (const bad of [
+			swap('"/api/q/": "{name}",', '"/api/q/": String(1),'),
+			swap('"/api/q/": "{name}",', '"/api/q/": `{name}`,'),
+			swap('"/api/q/": "{name}",', '"/api/q/": /x/,'),
+			swap('"/api/q/": "{name}",', '"/api/q/": (() => "{name}")(),'),
+			swap('"/api/q/": "{name}",', '"/api/q/": 1,'),
+			swap('"/api/q/": "{name}",', '...globalThis,'),
+			swap('conventional: "*",', 'get conventional() { return "*" },'),
+			swap('import type { HttpIndexData } from "./http-index.ts";', 'import { HttpIndexData } from "./http-index.ts";'),
+			swap('import type { HttpIndexData } from "./http-index.ts";', 'import type { HttpIndexData } from "./http-index.ts";\nimport "../../server/config.ts";'),
+			swap("export const HTTP_INDEX: HttpIndexData = ", "export let HTTP_INDEX: HttpIndexData = "),
+			text + "process.exit(1);\n",
+			text + "export default HTTP_INDEX;\n",
+		]) assert.ok(docsDataProblem(file, bad), bad.slice(-200));
+	});
+
+	// Parse the committed route index back into rows, render it again and find it byte for byte, so the extraction into
+	// http-data.ts provably keeps docs/index.html unchanged. Runs without the compiler that http-index.ts loads.
+	test("docs/index.html holds the HTTP route index byte for byte, rendered from http-data.ts", () => {
+		const html = read("docs/index.html");
+		const body = html.split(`<table data-group="${HTTP_INDEX.group}">`)[1].split("</tbody>")[0].split("<tbody>")[1];
+		const routes: Route[] = [];
+		const contracts = new Map<string, string>();
+		const row = /<tr id="([^"]+)"><td><a href="#\1"><code>([A-Z]+) ([^<]+)<\/code><\/a>(\*?)<\/td><td>(?:<a href="#([^"]+)">Contract<\/a>|Query keys|Route only)<\/td><td>(.*?)<\/td><\/tr>/g;
+		for (const [, , method, path, star, target, keys] of body.matchAll(row)) {
+			if (target) contracts.set(method + " " + path, target);
+			routes.push({ method, path, conventional: !!star, source: "", query: [...keys.matchAll(/<code>([^<]+)<\/code>/g)].map(k => k[1]) });
+		}
+		assert.equal(routes.length, body.split("<tr ").length - 1, "every row parsed");
+		assert.ok(routes.length > 100 && contracts.size > 0);
+		assert.equal(html.split(renderRouteIndex(routes, contracts)).length, 2, "the rendered index appears exactly once in docs/index.html");
+		assert.throws(() => renderRouteIndex(routes, new Map([...contracts, ["GET /api/nowhere", "x"]])), /No handler for GET \/api\/nowhere/);
+	});
+
+	// http-index.ts loads the TypeScript compiler from web/node_modules; where it is installed, check the public API too.
+	test("http-index.ts and http.ts still export the same route API", { skip: !existsSync(join(ROOT, "web/node_modules/typescript/lib/typescript.js")) && "web/node_modules not installed" }, async () => {
+		const index = await import("./http-index.ts");
+		const http = await import("./http.ts");
+		assert.equal(index.renderRouteIndex, renderRouteIndex);
+		assert.equal(http.renderRouteIndex, renderRouteIndex);
+		assert.equal(http.httpRoutes, index.httpRoutes);
+		assert.deepEqual(Object.keys(index).sort(), ["httpRoutes", "renderRouteIndex"]);
 	});
 
 	test("the checkers render and verify exactly the rows in the data modules", () => {
