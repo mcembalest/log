@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 import { describe, test } from "node:test";
 import { BUILTIN_SCHEMES, LOG_PUBLIC_SCHEME, parseVisualSchemes, renderVisualCss, resolveVisualIdentity, VISUAL_PRESETS, visualSchemesProblem } from "../../web/src/lib/visual-tokens.ts";
 import { codeLines, highlightJs, syntaxCss } from "./highlight.ts";
 import { iconCss } from "./icons.ts";
 import { matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
 import { codemodeMapProblems, headlineInset } from "./codemode-map.ts";
-import { codemodeMapSvg } from "./pilot.ts";
+import { CIRCUITS, circuitGraph, codemodeMapSvg } from "./pilot.ts";
 import { compileHeadlineSvg, docsThemeCss, headlineTokens, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -251,6 +252,28 @@ test("only bounded inert overview dimensions are valid", () => {
 	}
 	for (const text of ["{", '{"scalePercent":43,"scalePercent":42,"turnGap":47}', '{"scalePercent":43,"turnGap":47,"__proto__":{}}', " ".repeat(257) + read(OVERVIEW_LAYOUT)])
 		assert.equal(overviewLayout(text), undefined);
+});
+
+test("the escalation circuit sends only low-confidence inputs to the second model", async () => {
+	const spec = CIRCUITS.branch;
+	const { g } = circuitGraph(spec);
+	const query = g.nodes.find(n => n.toolName === "llm_query");
+	assert.deepEqual(query?.multiplicity, { kind: "sparse", active: 2, total: 8, gateLabel: "filter" });
+	const scored: string[] = [];
+	const sent: string[] = [];
+	// Include confident negatives and both sides of the 0.6 confidence boundary.
+	const probabilities = [0.45, 0, 0.4, 0.6, 0.85, 1, 0.2, 0.55];
+	await runInNewContext(`(async () => {${spec.script}})()`, {
+		m: {},
+		models: { classify: async (_: unknown, { state }: { state: { item: string } }) => {
+			scored.push(state.item);
+			return { answers: { keep: { probability: probabilities[scored.length - 1] } } };
+		} },
+		tools: { llm_query: async ({ prompt }: { prompt: string }) => sent.push(prompt) },
+	});
+	assert.equal(scored.length, 8);
+	assert.deepEqual(sent, ["a", "h"]);
+	assert.deepEqual(sent, spec.calls.filter(c => c.name === "llm_query").map(c => JSON.parse(c.args).prompt));
 });
 
 test("the compact thread and its Code Mode zoom share all three circuits", () => {
