@@ -4,6 +4,7 @@ import {
   axisTicks, BIN_LADDER, binEdges, binRow, buildRows, chooseBin, dayStartMs, filterLinks, filterRows, isoDayInZone, linkMarks,
   MinuteStore, niceCount,
 } from "./weave"
+import type { ToposEntities, ToposSource, ToposThread } from "./topos-types"
 import type { WeaveCells, WeaveData, WeaveLink, WeaveMinutes, WeaveThread } from "./weave-types"
 
 const MIN = 60_000
@@ -62,15 +63,30 @@ const data: WeaveData = {
     link("7", NOW - HOUR, 12, 21, "fyi", "queued"),
     link("8", NOW - HOUR, 90, 91, "fyi", "read"),
     link("9", NOW - HOUR, 90, 1, "fyi", "read"),
+    link("10", NOW - 2 * HOUR, "device:laptop", 30, "direct", "read"),
   ],
   workers: [{ id: "w", thread: 11, name: "fix", status: "DONE", started: NOW - HOUR, ended: NOW }],
 }
+const source = (key: string, label: string, status: ToposSource["status"] = "active", total = 1): ToposSource => ({
+  key, label, status, total, kind: key.startsWith("app:") ? "account" : "device", lastAt: null, hours: [],
+})
+/** The shared list for the same threads: Log room holds the organs, Workers is one of them and Todos lives in it. */
+const listOf = (d: WeaveData): ToposEntities => ({
+  at: d.now, root: d.root, organRoom: 10,
+  sources: [source("device:laptop", "Laptop", "active", 1), source("app:loggpt", "GPT AP"), source("app:log-claude", "Claude AP"), source("app:home", "Claude Home", "unconnected", 0), source("app:old", "Old", "past", 1)],
+  organs: [{ role: "workers", id: 11, label: "Workers" }, ...["log", "ui", "usage", "library"].map((role, i) => ({ role, id: 900 + i, label: role }))],
+  threads: d.threads.map((t): ToposThread => ({
+    id: t.id, title: t.title, home: t.home, room: t.room, total: t.hours.reduce((n, v, i) => n + (i % 3 ? v : 0), 0),
+    ...(t.deleted ? { deleted: true } : {}), ...(t.id === 11 ? { organ: "workers" } : {}),
+  })),
+})
 const tile = (since: number, until: number): WeaveMinutes => ({
   since, until,
   threads: Object.fromEntries([...RAW].map(([id, at]) => [String(id), cellsOf(at.filter((t) => t >= since && t < until), MIN)])),
 })
 const FULL = new MinuteStore().with(tile(Math.floor((T0 - 6 * DAY) / DAY) * DAY, NOW + 1))
-const rows = buildRows(data)
+const topos = listOf(data)
+const rows = buildRows(data, topos)
 const sum = (a: Float64Array) => a.reduce((x, y) => x + y, 0)
 const q = parseTimelineQuery
 
@@ -95,7 +111,7 @@ describe("bars", () => {
         const edges = binEdges(win, binMs, NY)
         expect(edges[0]).toBeLessThanOrEqual(win.start)
         expect(edges[edges.length - 1]).toBeGreaterThanOrEqual(win.end)
-        for (const row of rows.filter((r) => r.kind !== "app")) {
+        for (const row of rows.filter((r) => r.kind !== "source")) {
           const raw = row.ids.flatMap((id) => RAW.get(id)!).filter((t) => t >= edges[0] && t < edges[edges.length - 1])
           expect(sum(binRow(row, data, FULL, edges, binMs))).toBe(raw.length)
         }
@@ -112,7 +128,7 @@ describe("bars", () => {
     }
   })
 
-  test("an app row counts what it sent", () => {
+  test("a device or account counts what it sent", () => {
     const edges = binEdges({ start: NOW - 7 * DAY, end: NOW }, DAY, NY)
     expect(sum(binRow(rows.find((r) => r.id === "app:loggpt")!, data, FULL, edges, DAY))).toBe(1)
   })
@@ -152,12 +168,20 @@ describe("local clock", () => {
 })
 
 describe("rows", () => {
-  test("apps, main chat, rooms by age with their own thread first, then one deleted row", () => {
-    expect(rows.map((r) => r.key)).toEqual(["app:log-claude", "app:loggpt", "1", "30", "20", "21", "10", "11", "12", "deleted"])
-    expect(rows[0].title).toBe("Claude")
-    expect(rows[1].title).toBe("ChatGPT")
+  test("devices, accounts, Main, organs, folders and the rest, as Organigram seats them, then one deleted row", () => {
+    expect(rows.map((r) => r.key)).toEqual([
+      "device:laptop", "app:loggpt", "app:log-claude", "app:home", "1", "11", "12", "20", "21", "10", "30", "deleted",
+    ])
+    expect(rows.slice(0, 4).map((r) => [r.title, r.groupTitle])).toEqual([["Laptop", "Devices"], ["GPT AP", "Accounts"], ["Claude AP", "Accounts"], ["Claude Home", "Accounts"]])
     expect(rows.at(-1)).toMatchObject({ title: "Deleted threads (2)", ids: [90, 91], kind: "deleted" })
-    expect(rows.find((r) => r.id === 12)).toMatchObject({ group: "room-10", groupTitle: "Log room" })
+    expect(rows.find((r) => r.id === 11)).toMatchObject({ group: "organ:workers", groupTitle: "Organs", organ: true })
+    expect(rows.find((r) => r.id === 12)).toMatchObject({ group: "organ:workers", groupTitle: "Organs" })
+    expect(rows.find((r) => r.id === 21)).toMatchObject({ group: "folder:20", groupTitle: "Research" })
+  })
+
+  test("a thread the shared list does not know yet still has a row", () => {
+    const late = { ...data, threads: [...data.threads, thread(99, "Brand new", 1, { hours: [NOW / HOUR, 1, 0] })] }
+    expect(buildRows(late, topos).map((r) => r.key)).toEqual([...rows.map((r) => r.key).slice(0, -1), "99", "deleted"])
   })
 
   test("the order depends neither on input order nor on newer messages", () => {
@@ -165,26 +189,26 @@ describe("rows", () => {
       ...data, now: NOW + DAY,
       threads: [...data.threads].reverse().map((t) => ({ ...t, hours: t.hours.length ? [...t.hours, (NOW + DAY) / HOUR, 1, 0] : [] })),
     }
-    expect(buildRows(later).map((r) => r.key)).toEqual(rows.map((r) => r.key))
+    expect(buildRows(later, listOf(later)).map((r) => r.key)).toEqual(rows.map((r) => r.key))
   })
 
   test("a broken or circular home does not hang or lose the thread", () => {
     const odd = { ...data, threads: [thread(1, "Main chat", null), thread(10, "A", 11, { room: true }), thread(11, "B", 10, { room: true }), thread(30, "C", 999)] }
-    expect(buildRows(odd).filter((r) => r.kind === "thread").map((r) => r.id).sort()).toEqual([1, 10, 11, 30])
+    expect(buildRows(odd, listOf(odd)).filter((r) => r.kind === "thread").map((r) => r.id).sort()).toEqual([1, 10, 11, 30])
   })
 
-  const keys = (query: string) => filterRows(rows, data, q(query)).map((r) => r.key)
+  const keys = (query: string) => filterRows(rows, data, q(query), topos).map((r) => r.key)
   test("filters narrow rows without reordering them", () => {
     expect(keys("")).toEqual(rows.map((r) => r.key))
     expect(keys("work")).toEqual(["11"])
-    expect(keys('room:"log room"')).toEqual(["app:loggpt", "10", "11", "12"])
+    expect(keys('room:"log room"')).toEqual(["app:loggpt", "11", "12", "10"])
     expect(keys("app:chatgpt")).toEqual(["app:loggpt", "11"])
     expect(keys("kind:support")).toEqual(["1", "11"])
-    expect(keys("truth:queued")).toEqual(["21", "12"])
+    expect(keys("truth:queued")).toEqual(["12", "21"])
     expect(keys("state:running")).toEqual(["app:loggpt", "11"])
     const quiet = rows.filter((r) => r.kind === "thread" && r.id !== 11 && RAW.get(Number(r.id))!.at(-1)! < NOW - 7 * DAY).map((r) => r.key)
     expect(quiet).toContain("21")
-    expect(keys("state:muted")).toEqual(quiet)
+    expect(keys("state:muted")).toEqual(["device:laptop", ...quiet])
     expect(keys("has:workers")).toEqual(["app:loggpt", "11"])
     expect(keys("has:gates")).toEqual(["10"])
     expect(keys("has:todos")).toEqual(["10"])
@@ -192,9 +216,9 @@ describe("rows", () => {
   })
 
   test("link filters", () => {
-    expect(filterLinks(data.links, q("kind:request")).map((l) => l.id)).toEqual(["1", "2", "3", "5"])
-    expect(filterLinks(data.links, q("app:claude")).map((l) => l.id)).toEqual(["6"])
-    expect(filterLinks(data.links, q("truth:queued")).map((l) => l.id)).toEqual(["7"])
+    expect(filterLinks(data.links, q("kind:request"), topos).map((l) => l.id)).toEqual(["1", "2", "3", "5"])
+    expect(filterLinks(data.links, q("app:claude"), topos).map((l) => l.id)).toEqual(["6"])
+    expect(filterLinks(data.links, q("truth:queued"), topos).map((l) => l.id)).toEqual(["7"])
   })
 })
 
@@ -239,7 +263,7 @@ describe("minute tiles", () => {
 })
 
 describe("messages between rows", () => {
-  const rowKeyOf = new Map<number | string, string>(rows.flatMap((r) => (r.kind === "app" ? [[r.id, r.key]] : r.ids.map((id) => [id, r.key]))) as [number | string, string][])
+  const rowKeyOf = new Map<number | string, string>(rows.flatMap((r) => (r.kind === "source" ? [[r.id, r.key]] : r.ids.map((id) => [id, r.key]))) as [number | string, string][])
   const edges = binEdges({ start: NOW - 7 * DAY, end: NOW }, HOUR, NY)
   test("one mark per bar, direction and kind, showing the least settled message", () => {
     const marks = linkMarks(data.links, rowKeyOf, edges, "11")

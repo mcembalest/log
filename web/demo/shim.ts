@@ -250,6 +250,7 @@ export async function routeDemoRequest(method: string, u: URL, body?: Json): Pro
   if (p === "/api/context" || /^\/api\/artifacts\/\d+\/context$/.test(p)) return json(F.context)
 
   // Explorer / Topos
+  if (p === "/api/explorer/topos") return json(F.buildTopos())
   if (p === "/api/explorer/weave") return json(F.buildWeave())
   if (p === "/api/explorer/weave/minutes") {
     return json(F.buildWeaveMinutes(Number(q.get("since") ?? F.NOW - 86_400_000), Number(q.get("until") ?? F.NOW)))

@@ -6,6 +6,7 @@ import { explorer, explorerNode } from "./api.ts";
 import { explorerThreads } from "./threads.ts";
 import { sheaf, SheafRoomNotFoundError, subsiteOf } from "./sheaf.ts";
 import { timewire } from "./timewire.ts";
+import { toposEntities } from "./topos-entities.ts";
 import { MAX_MINUTES_MS, weave, weaveMinutes, weavePreview } from "./weave.ts";
 import { parseTimeWindow, queryTimeWindow, TimeWindowError } from "./time-window.ts";
 import { services } from "../server/services.ts";
@@ -218,9 +219,14 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 			throw e;
 		}
 	}
+	if (p === "/api/explorer/topos") {
+		const { value, state, ms } = await swr("topos", 15_000, fresh, () => toposEntities({ dbPath: c.dbPath, home: c.home, rooms: c.rooms(), items: c.items(), root: c.root }));
+		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
+		return c.json(req, res, value), true;
+	}
 	if (p === "/api/explorer/weave") {
 		const { value, state, ms } = await swr("weave", 15_000, fresh, async () =>
-			weave({ dbPath: c.dbPath, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), root: c.root }),
+			weave({ dbPath: c.dbPath, home: c.home, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), root: c.root }),
 		);
 		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
 		return c.json(req, res, value), true;

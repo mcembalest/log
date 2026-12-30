@@ -41,6 +41,7 @@ describe("demo fixture and fail-closed shim", () => {
       "/api/todos",
       "/api/needs",
       "/api/explorer/sheaf",
+      "/api/explorer/topos",
       "/api/explorer/weave",
       "/api/explorer/weave/minutes",
       "/api/explorer/window",

@@ -1,9 +1,10 @@
 // GET /api/explorer/weave: everything Timeweave draws at any span, with messages counted by hour over all of history,
 // and GET /api/explorer/weave/minutes: the same counts by minute for a short window. /weave/preview gives one message's first words. All read the shared message index.
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { localDay } from "../server/organs.ts";
+import { localDay, readOrgans } from "../server/organs.ts";
 import type { WeaveCells, WeaveData, WeaveLink, WeaveMinutes, WeaveState, WeaveThread, WeaveTruth, WeaveWorker } from "../web/src/components/explorer/weave-types.ts";
 import { cleanPreview, eventIndexFor, MIN_VALID_MS, writerOf } from "./event-index.ts";
+import { catalogue, organList, sourceBook } from "./topos-entities.ts";
 
 const MINUTE_MS = 60_000;
 export const MAX_MINUTES_MS = 8 * 86_400_000;
@@ -55,24 +56,29 @@ const cellsByThread = (rows: Row[]): Map<number, WeaveCells> => {
 
 export const weave = async ({
 	dbPath,
+	home,
 	rooms,
 	items,
 	todos,
 	root = 1,
+	organs = home ? readOrgans(home) : {},
 	now = Date.now(),
 	indexFile,
 }: {
 	dbPath: string;
+	home?: string;
 	rooms: readonly Item[];
 	items: readonly Item[];
 	todos: readonly Todo[];
 	root?: number;
+	organs?: Record<string, number>;
 	now?: number;
 	indexFile?: string;
 }): Promise<WeaveData> => {
 	const index = eventIndexFor(dbPath, root, indexFile);
 	await index.follow();
 	const ix = reader(index.db);
+	const { keyOf } = sourceBook(home);
 	const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
 	try {
 		const all = reader(db);
@@ -141,7 +147,7 @@ export const weave = async ({
 			return {
 				id: Number(r.n) ? `${entry}.${r.n}` : String(entry),
 				at,
-				from: from.startsWith("app:") ? from : Number(from),
+				from: /^\d/.test(from) ? Number(from) : keyOf(from),
 				to,
 				kind: String(r.kind),
 				truth,
@@ -193,7 +199,6 @@ export const weave = async ({
 			return { state: "idle" };
 		};
 
-		const roomIds = new Set([root, ...rooms.map((r) => r.id)]);
 		const threads = new Map<number, WeaveThread>();
 		const put = (id: number, title: string, home: number | null, room: boolean, deleted = false) =>
 			threads.set(id, {
@@ -207,10 +212,7 @@ export const weave = async ({
 				gates: gates.get(id) ?? 0,
 				hours: hours.get(id) ?? [],
 			});
-		const homeOf = (i: Item) => (i.home != null && i.home !== i.id && roomIds.has(i.home) ? i.home : root);
-		put(root, rooms.find((r) => r.id === root)?.title ?? "Main", null, true);
-		for (const r of rooms) if (r.id !== root) put(r.id, r.title ?? `#${r.id}`, homeOf(r), true);
-		for (const a of items) if (!threads.has(a.id)) put(a.id, a.title ?? `#${a.id}`, homeOf(a), false);
+		for (const t of catalogue({ rooms, items, organs: organList(organs), root }).values()) put(t.id, t.title, t.home, t.room);
 		// Threads gone from the catalogue still wrote history, sent mail or ran workers.
 		const seen = new Set([...hours.keys(), ...workers.map((w) => w.thread), ...links.flatMap((l) => (typeof l.from === "number" ? [l.from, l.to] : [l.to]))]);
 		for (const id of [...seen].sort((a, b) => a - b)) if (!threads.has(id)) put(id, `#${id}`, null, false, true);

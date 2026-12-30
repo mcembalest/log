@@ -77,12 +77,14 @@ export type OrganigramOutput =
   | "roomHW" | "roomHH" | "portalX" | "portalR"
   | "appX" | "appHW" | "appHH" | "appTop" | "appStep" | "idleTop" | "idleStep" | "idleHH"
   | "devX" | "devHW" | "devHH" | "devTop" | "devStep"
-  | "spokeSlack" | "organSlack" | "coreSlack" | "sideSlack" | "topSlack" | "railSlack" | "appSlack" | "idleSlack"
+  | "spokeSlack" | "organSlack" | "coreSlack" | "sideSlack" | "topSlack" | "railSlack" | "appSlack" | "idleSlack" | "devSlack" | "stackSlack"
 
 export const RAILS_MIN_W = 680
 
 const PAD = 14
 const RAIL_HEAD = 34
+/** Space right of the one column a phone has. */
+const NARROW_EDGE = 4
 
 export function buildOrganigramIR({ organs, apps, idleApps, devices }: OrganigramShape): LayoutProgram<OrganigramOutput> {
   const b = new LayoutBuilder()
@@ -94,18 +96,21 @@ export function buildOrganigramIR({ organs, apps, idleApps, devices }: Organigra
   const half = Math.sin(Math.PI / Math.max(3, organs))
 
   const hasRails = b.step(b.lin([[1, W]], -RAILS_MIN_W), "rails")
-  // Rails take a share of the stage, capped at the width their labels need.
-  const rail = (share: number, cap: number, label: string): NodeId =>
-    b.mul(b.min(b.scale(share, W), b.scale(cap, scale)), hasRails, label)
-  const appHW = rail(0.085, 76, "appHW")
-  const devHW = rail(0.065, 62, "devHW")
+  const stacked = b.lin([[-1, hasRails]], 1, "stacked")
+  const either = (wide: NodeId, narrow: NodeId, label: string): NodeId => b.add(b.mul(wide, hasRails), b.mul(narrow, stacked), label)
+  // Rails take a share of the stage, capped at the width their labels need. A phone keeps both on the right too, in one
+  // column: devices, then accounts.
+  const rail = (share: number, cap: number): NodeId => b.min(b.scale(share, W), b.scale(cap, scale))
+  const column = rail(0.122, 48)
+  const appHW = either(rail(0.085, 76), column, "appHW")
+  const devHW = either(rail(0.065, 62), column, "devHW")
   const gutter = b.mul(b.min(b.scale(0.05, W), b.const(64)), hasRails, "gutter")
-  const railsW = b.lin([[2, appHW], [2, devHW], [2, gutter], [PAD, hasRails]], 0, "railsW")
+  const railsW = b.lin([[2, appHW], [2, b.mul(devHW, hasRails)], [2, gutter], [PAD - NARROW_EDGE, hasRails]], NARROW_EDGE, "railsW")
   const coreW = b.sub(W, railsW, "coreW")
   const cx = b.scale(0.5, coreW, 0, "cx")
   const cy = b.scale(0.5, H, 0, "cy")
 
-  // Without rails (a phone) folders show their name only.
+  // On a phone folders show their name only.
   const roomHW = b.min(b.lin([[0.1, coreW]]), b.scale(56, scale), "roomHW")
   const roomHH = b.mul(scale, b.lin([[5, hasRails]], 13), "roomHH")
   const outerY = b.lin([[1, cy], [-1, roomHH]], -PAD, "outerY")
@@ -122,19 +127,25 @@ export function buildOrganigramIR({ organs, apps, idleApps, devices }: Organigra
   const coreR = b.scale(1.15, organR, 0, "coreR")
 
   const appX = b.lin([[1, coreW], [1, gutter], [1, appHW]], 0, "appX")
-  const devX = b.lin([[1, appX], [1, appHW], [1, gutter], [1, devHW]], 0, "devX")
+  const devX = b.lin([[1, appX], [1, b.mul(b.lin([[1, appHW], [1, gutter], [1, devHW]]), hasRails)]], 0, "devX")
   const railH = b.lin([[1, H]], -2 * PAD - RAIL_HEAD, "railH")
   const idleGap = idleApps > 0 ? 30 : 0
-  const appStep = b.min(b.scale(56, scale), b.scale(1 / Math.max(1, apps + 0.62 * idleApps), b.lin([[1, railH]], -idleGap)), "appStep")
+  // What the devices above take from the accounts' column on a phone: their rows and a second heading.
+  const appUnits = apps + 0.62 * idleApps
+  const share = b.scale(1 / Math.max(1, appUnits), b.lin([[1, railH]], -idleGap))
+  const sharedStep = b.scale(1 / Math.max(1, appUnits + devices), b.lin([[1, railH]], -idleGap - RAIL_HEAD))
+  const appStep = b.min(b.scale(56, scale), either(share, sharedStep, "appShare"), "appStep")
   const idleStep = b.scale(0.62, appStep, 0, "idleStep")
   const appHH = b.min(b.scale(21, scale), b.scale(0.42, appStep), "appHH")
   const idleHH = b.scale(0.42, idleStep, 0, "idleHH")
-  const used = b.lin([[apps, appStep], [idleApps, idleStep]], idleGap)
-  const appBlockTop = b.lin([[0.5, railH], [-0.5, used]], PAD + RAIL_HEAD, "appBlockTop")
+  const devStep = either(b.min(b.scale(130, scale), b.scale(1 / Math.max(1, devices), railH)), appStep, "devStep")
+  const devBlock = b.mul(b.lin([[devices, devStep]], RAIL_HEAD), stacked, "devBlock")
+  const used = b.lin([[apps, appStep], [idleApps, idleStep], [1, devBlock]], idleGap)
+  const blockTop = b.lin([[0.5, railH], [-0.5, used]], PAD + RAIL_HEAD, "blockTop")
+  const appBlockTop = b.add(blockTop, devBlock, "appBlockTop")
   const appTop = b.lin([[1, appBlockTop], [0.5, appStep]], 0, "appTop")
   const idleTop = b.lin([[1, appBlockTop], [apps, appStep], [0.5, idleStep]], idleGap, "idleTop")
-  const devStep = b.min(b.scale(130, scale), b.scale(1 / Math.max(1, devices), railH), "devStep")
-  const devTop = b.lin([[0.5, railH], [-0.5 * (devices - 1), devStep]], PAD + RAIL_HEAD, "devTop")
+  const devTop = either(b.lin([[0.5, railH], [-0.5 * (devices - 1), devStep]], PAD + RAIL_HEAD), b.lin([[1, blockTop], [0.5, devStep]]), "devTop")
   const devHH = b.min(b.scale(22, scale), b.scale(0.42, devStep), "devHH")
   const portalR = b.scale(0.5, organR, 0, "portalR")
 
@@ -151,11 +162,15 @@ export function buildOrganigramIR({ organs, apps, idleApps, devices }: Organigra
     railSlack: b.lin([[1, W], [-1, devX], [-1, devHW]], 0, "railSlack"),
     appSlack: b.lin([[1, appStep], [-2, appHH]], 0, "appSlack"),
     idleSlack: b.lin([[1, idleStep], [-2, idleHH]], 0, "idleSlack"),
+    devSlack: b.lin([[1, devStep], [-2, devHH]], 0, "devSlack"),
+    stackSlack: idleApps
+      ? b.lin([[1, H], [-1, idleTop], [1 - idleApps, idleStep], [-1, idleHH]], 0, "stackSlack")
+      : b.lin([[1, H], [-1, appTop], [1 - apps, appStep], [-1, appHH]], 0, "stackSlack"),
   })
 }
 
 export const ORGANIGRAM_INVARIANTS = [
-  "spokeSlack", "organSlack", "coreSlack", "sideSlack", "topSlack", "railSlack", "appSlack", "idleSlack",
+  "spokeSlack", "organSlack", "coreSlack", "sideSlack", "topSlack", "railSlack", "appSlack", "idleSlack", "devSlack", "stackSlack",
 ] as const satisfies readonly OrganigramOutput[]
 
 /** Every stage and every setting the config accepts. */
@@ -249,7 +264,7 @@ export function ringPoint(g: OrganigramGeometry, organs: number, slot: number, r
   return { x: g.cx + rx * Math.cos(a), y: g.cy + ry * Math.sin(a) }
 }
 
-/** The gaps whose folder boxes do not touch each other, farthest from the apps first. */
+/** The gaps whose folder boxes do not touch each other, farthest from the apps first. On every real stage that is all of them. */
 export function openFolderSlots(g: OrganigramGeometry, organs: number, taken: readonly number[]): number[] {
   const kept: number[] = []
   for (const slot of folderGaps(organs, taken)) {

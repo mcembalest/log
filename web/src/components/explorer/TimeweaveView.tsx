@@ -16,6 +16,8 @@ import {
   type SheafSpan,
   type TimeWindow,
 } from "@/components/explorer/sheaf-query"
+import { useTopos } from "@/components/explorer/topos-data"
+import { shownSources, threadTally } from "@/components/explorer/topos-ring"
 import { openThread } from "@/components/explorer/types"
 import { useRoomParam } from "@/components/explorer/use-room-param"
 import {
@@ -40,6 +42,7 @@ import { TZ } from "@/lib/instance"
 import { openModal } from "@/lib/modals"
 import { useDeclarativeDrag } from "@/lib/use-declarative-drag"
 import { cn } from "@/lib/utils"
+import { useVisualIdentity } from "@/lib/visual"
 import { useView } from "@/lib/view"
 import "@/components/explorer/mesh-styles.css"
 import "@/components/explorer/timeweave.css"
@@ -134,6 +137,8 @@ export function TimeweaveView({
   onFocusChange?: (patch: Partial<SharedTimeFocus>) => void
 } = {}) {
   const { data, loading, error, refresh } = useWeave()
+  const topos = useTopos()
+  const { order } = useVisualIdentity().organigram
   const [savedSpan, setSpan] = useView<string>("sheaf.days", "1")
   const span = parseSheafSpan(savedSpan)
   const [placed, setPlaced] = useState<TimeWindow | null>(null)
@@ -188,12 +193,12 @@ export function TimeweaveView({
     if (scope === null) clearRoom()
   }, [scope, clearRoom])
   const threadById = useMemo(() => new Map((data?.threads ?? []).map((t) => [t.id, t])), [data])
-  const allRows = useMemo(() => (data ? buildRows(data) : []), [data])
+  const allRows = useMemo(() => (data && topos ? buildRows(data, topos, order) : []), [data, topos, order])
   const rows = useMemo(() => {
-    if (!data) return []
-    const kept = filterRows(allRows, data, parsed)
+    if (!data || !topos) return []
+    const kept = filterRows(allRows, data, parsed, topos)
     return scope ? kept.filter((r) => typeof r.id === "number" && scope.has(r.id)) : kept
-  }, [allRows, data, parsed, scope])
+  }, [allRows, data, topos, parsed, scope])
   const settledFocus = Math.max(0, rows.findIndex((r) => r.id === focusId))
   const focus = rows.length ? Math.min(rows.length - 1, preview?.row ?? settledFocus) : -1
   const focusRow = rows[focus]
@@ -225,15 +230,14 @@ export function TimeweaveView({
   const weights = useMemo(
     () =>
       rows.map((r) => {
-        let sum = 0
-        if (data && r.kind === "app") sum = data.links.reduce((n, l) => n + Number(l.from === r.id), 0)
+        let sum = r.source?.total ?? 0
         for (const id of r.ids) {
           const cells = threadById.get(id)?.hours ?? []
           for (let i = 0; i < cells.length; i += 3) sum += cells[i + 1] + cells[i + 2]
         }
         return Math.sqrt(sum)
       }),
-    [rows, data, threadById],
+    [rows, threadById],
   )
   const L = useMemo(() => (size.w > 0 && rows.length ? buildWeaveLayout(rows, size.w, size.h, focus, weights) : null), [rows, size, focus, weights])
 
@@ -256,7 +260,7 @@ export function TimeweaveView({
   const xs = useMemo(() => edges.map(xOf), [edges, xOf])
 
   // ---- Who wrote to whom ----
-  const links = useMemo(() => (data ? filterLinks(data.links, parsed) : []), [data, parsed])
+  const links = useMemo(() => (data && topos ? filterLinks(data.links, parsed, topos) : []), [data, topos, parsed])
   const keyOf = useMemo(() => {
     const m = new Map<number | string, string>()
     for (const r of rows) {
@@ -292,7 +296,7 @@ export function TimeweaveView({
     const bin = Math.max(HOUR, chooseBin(bounds.end - bounds.start, plotW))
     const e = binEdges(bounds, bin, TZ)
     const sum = new Float64Array(Math.max(0, e.length - 1))
-    for (const r of rows) if (r.kind !== "app") binRow(r, data, minutes, e, bin).forEach((v, i) => (sum[i] += v))
+    for (const r of rows) if (r.kind !== "source") binRow(r, data, minutes, e, bin).forEach((v, i) => (sum[i] += v))
     return barsPath(sum, e.map(ox), STRIP_H - 1, (STRIP_H - 6) / Math.sqrt(sum.reduce((a, b) => Math.max(a, b), 1)), x0, x0 + plotW)
     // Minutes never matter here: the strip's bars are an hour or wider.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -569,6 +573,7 @@ export function TimeweaveView({
         query={query}
         setQuery={setQuery}
         parsed={parsed}
+        sources={topos ? shownSources(topos) : []}
         note={data ? `1 bar = ${binText(binMs)} · tallest ${niceCount(peak)}${wantsMinutes && !ready ? (failed ? " · minutes unavailable" : " · loading minutes") : ""}` : ""}
         roomScope={roomId != null ? (data?.threads.find((t) => t.id === roomId)?.title ?? `#${roomId}`) : null}
         onClearRoom={clearRoom}
@@ -616,7 +621,7 @@ export function TimeweaveView({
       <div ref={bodyRef} className="relative min-h-0 flex-1 overflow-hidden">
         {error && !data ? (
           <p className="p-8 text-center text-sm">Couldn't load Timeweave. {error}</p>
-        ) : !data ? (
+        ) : !data || !topos ? (
           <p className="p-10 text-center text-sm text-muted-foreground">Loading the history…</p>
         ) : !rows.length ? (
           <p className="p-10 text-center text-sm text-muted-foreground">No threads match that filter.</p>
@@ -645,7 +650,7 @@ export function TimeweaveView({
                   const running = jobs.get(i)
                   return (
                     <g key={r.key} data-weave-row={r.id}>
-                      {!L.narrow && r.groupTitle && r.group !== rows[i - 1]?.group && r.groupTitle !== r.title && (
+                      {!L.narrow && r.groupTitle !== rows[i - 1]?.groupTitle && r.groupTitle !== r.title && (
                         <text x={14} y={Math.max(10, base - 1)} data-on>{r.groupTitle}</text>
                       )}
                       {named.has(i) && <RowName title={r.title} right={L.x0 - 8} y={base - 1} width={L.x0 - L.roomW - 12} on={on} />}
@@ -718,7 +723,7 @@ export function TimeweaveView({
                     : "No messages with other threads in this window."}
               </p>
               <p className="truncate text-meta text-muted-foreground">
-                Bars: square root of messages, one scale, chosen row enlarged. Thin line below: workers. Dot: receiver, hollow until it answers.
+                {topos && threadTally(topos.threads)} Bars: square root of messages, one scale, chosen row enlarged. Thin line below: workers. Dot: receiver, hollow until it answers.
               </p>
             </div>
             {hoverBin < 0 && focusRow?.kind === "thread" && typeof focusRow.id === "number" && (

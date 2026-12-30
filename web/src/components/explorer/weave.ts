@@ -1,6 +1,8 @@
 // Pure model for Timeweave: one set of rows, one ladder of bar widths, and every count taken from the same message cells,
 // so the picture means the same thing from an hour to years. No DOM or React.
 import type { ParsedTimelineQuery, TimeWindow } from "@/components/explorer/sheaf-query"
+import { seatThreads, shownSources } from "@/components/explorer/topos-ring"
+import type { ToposEntities, ToposSource } from "@/components/explorer/topos-types"
 import { classifyFlowKind, inferClientBrand, type EdgeKind } from "@/components/explorer/visual-grammar"
 import type {
   WeaveCells,
@@ -236,37 +238,42 @@ export type WeaveRow = {
   key: string
   id: number | string
   title: string
+  /** Rows of one group stand together; a small gap parts them from the next. */
   group: string
+  /** Written beside the first row of a run: Devices, Accounts, Organs, or a folder's name. */
   groupTitle: string
-  kind: "app" | "thread" | "deleted"
-  /** Threads this row counts; empty for an app. */
+  kind: "source" | "thread" | "deleted"
+  /** Threads this row counts; empty for a device or account. */
   ids: number[]
   thread?: WeaveThread
+  source?: ToposSource
+  /** This thread is an organ. */
+  organ?: boolean
 }
 
 const DELETED = "deleted"
 
 interface DataIndex {
   byId: Map<number, WeaveThread>
-  /** When each app wrote, ascending, by "app:<id>". */
-  appTimes: Map<string, number[]>
+  /** When each device and account wrote, ascending, by its key. */
+  sentAt: Map<string, number[]>
   withWorkers: Set<number>
 }
 const indexes = new WeakMap<WeaveData, DataIndex>()
 function indexOf(data: WeaveData): DataIndex {
   let ix = indexes.get(data)
   if (!ix) {
-    const appTimes = new Map<string, number[]>()
+    const sentAt = new Map<string, number[]>()
     for (const l of data.links) {
       if (typeof l.from !== "string") continue
-      const list = appTimes.get(l.from)
+      const list = sentAt.get(l.from)
       if (list) list.push(l.at)
-      else appTimes.set(l.from, [l.at])
+      else sentAt.set(l.from, [l.at])
     }
-    for (const list of appTimes.values()) list.sort((a, b) => a - b)
+    for (const list of sentAt.values()) list.sort((a, b) => a - b)
     ix = {
       byId: new Map(data.threads.map((t) => [t.id, t])),
-      appTimes,
+      sentAt,
       withWorkers: new Set(data.workers.map((w) => w.thread)),
     }
     indexes.set(data, ix)
@@ -274,8 +281,12 @@ function indexOf(data: WeaveData): DataIndex {
   return ix
 }
 
-const appId = (from: string): string => from.replace(/^app:/, "")
-const appTitle = (from: string): string => inferClientBrand(appId(from), appId(from), "mcp").productName
+/** What an `app:` filter searches: a source's name here, its key, and the product behind it. */
+const sourceText = (from: string, topos: Pick<ToposEntities, "sources">): string => {
+  const id = from.replace(/^\w+:/, "")
+  const label = topos.sources.find((x) => x.key === from)?.label ?? ""
+  return `${label} ${id} ${from.startsWith("app:") ? inferClientBrand(id, id, "mcp").productName : ""}`.toLowerCase()
+}
 
 /** Rooms above a thread, nearest first, without the main chat. */
 function ancestors(t: WeaveThread, byId: Map<number, WeaveThread>, root: number): WeaveThread[] {
@@ -292,48 +303,33 @@ function ancestors(t: WeaveThread, byId: Map<number, WeaveThread>, root: number)
   return out
 }
 
-/** Every thread that ever had a message, in an order that depends only on the history, never on the window. */
-export function buildRows(data: WeaveData): WeaveRow[] {
-  const { byId, appTimes } = indexOf(data)
-  const rows: WeaveRow[] = [...appTimes.keys()]
-    .sort((a, b) => appTimes.get(a)![0] - appTimes.get(b)![0] || a.localeCompare(b))
-    .map((id) => ({ key: id, id, title: appTitle(id), group: "apps", groupTitle: "Apps", kind: "app", ids: [] }))
-  // Two grants of one product need telling apart.
-  const titles = new Map<string, number>()
-  for (const r of rows) titles.set(r.title, (titles.get(r.title) ?? 0) + 1)
-  for (const r of rows) if (titles.get(r.title)! > 1) r.title = `${r.title} (${appId(String(r.id))})`
-
-  const groups = new Map<string, { roomId: number; title: string; threads: WeaveThread[]; first: number }>()
+/**
+ * Devices, then accounts, then every thread that ever had a message, in the order Organigram and Timewire seat them:
+ * Main, the organs around the ring, the folders outside it, and the rest. Nothing here depends on the window.
+ */
+export function buildRows(data: WeaveData, topos: ToposEntities, order: readonly string[] = []): WeaveRow[] {
+  const { byId } = indexOf(data)
+  const rows: WeaveRow[] = shownSources(topos).map((source) => {
+    const devices = source.kind === "device"
+    return { key: source.key, id: source.key, title: source.label, group: source.kind, groupTitle: devices ? "Devices" : "Accounts", kind: "source", ids: [], source }
+  })
+  const placed = new Set<number>()
   const gone: WeaveThread[] = []
-  for (const t of data.threads) {
-    if (!t.hours.length) continue
-    if (t.deleted) {
-      gone.push(t)
-      continue
-    }
-    const line = [t, ...ancestors(t, byId, data.root)]
-    const top = t.id === data.root ? t : line[line.length - 1]
-    const inMain = t.id === data.root || !top.room
-    const key = inMain ? "main" : `room-${top.id}`
-    let g = groups.get(key)
-    if (!g) {
-      const title = inMain ? (byId.get(data.root)?.title ?? "Main chat") : top.title
-      groups.set(key, (g = { roomId: inMain ? data.root : top.id, title, threads: [], first: Infinity }))
-    }
-    g.threads.push(t)
-    g.first = Math.min(g.first, t.hours[0])
-  }
-  const ordered = [...groups].sort(
-    ([ka, a], [kb, b]) => Number(kb === "main") - Number(ka === "main") || a.first - b.first || a.roomId - b.roomId,
-  )
-  for (const [group, g] of ordered) {
-    g.threads.sort(
-      (a, b) => Number(b.id === g.roomId) - Number(a.id === g.roomId) || a.hours[0] - b.hours[0] || a.id - b.id,
-    )
-    for (const t of g.threads) {
-      rows.push({ key: String(t.id), id: t.id, title: t.title, group, groupTitle: g.title, kind: "thread", ids: [t.id], thread: t })
+  const add = (threads: WeaveThread[], group: string, groupTitle: string, own: number | null, organ = false) => {
+    const live = threads.filter((t) => t.hours.length && !placed.has(t.id))
+    live.sort((a, b) => Number(b.id === own) - Number(a.id === own) || a.hours[0] - b.hours[0] || a.id - b.id)
+    for (const t of live) {
+      placed.add(t.id)
+      if (t.deleted) gone.push(t)
+      else rows.push({ key: String(t.id), id: t.id, title: t.title, group, groupTitle, kind: "thread", ids: [t.id], thread: t, ...(organ && t.id === own ? { organ: true } : {}) })
     }
   }
+  for (const seat of seatThreads(topos, order).seats) {
+    const threads = seat.threads.flatMap((t) => byId.get(t.id) ?? [])
+    add(threads, seat.key, seat.ring === "organ" ? "Organs" : seat.title, seat.id, seat.ring === "organ")
+  }
+  // A thread newer than the shared list, until that list is next read.
+  add(data.threads, "other", "Other", null)
   if (gone.length) {
     const title = `Deleted threads (${gone.length})`
     rows.push({
@@ -344,27 +340,32 @@ export function buildRows(data: WeaveData): WeaveRow[] {
   return rows
 }
 
-/** Links that pass the kind, delivery and app filters. */
-export function filterLinks(links: readonly WeaveLink[], query: ParsedTimelineQuery): WeaveLink[] {
+/** Links that pass the kind, delivery and sender filters. */
+export function filterLinks(links: readonly WeaveLink[], query: ParsedTimelineQuery, topos: Pick<ToposEntities, "sources">): WeaveLink[] {
   const { kinds, truths, apps } = query
   if (!kinds.length && !truths.length && !apps.length) return [...links]
+  const chosen = new Map<string, boolean>()
+  const isChosen = (from: string) => {
+    if (!chosen.has(from)) chosen.set(from, apps.some((a) => sourceText(from, topos).includes(a)))
+    return chosen.get(from)!
+  }
   return links.filter((l) => {
     if (kinds.length && !kinds.includes(classifyFlowKind(l.kind))) return false
     if (truths.length && !truths.includes(l.truth)) return false
-    if (!apps.length) return true
-    if (typeof l.from !== "string") return false
-    const hay = `${appId(l.from)} ${appTitle(l.from)}`.toLowerCase()
-    return apps.some((a) => hay.includes(a))
+    return !apps.length || (typeof l.from === "string" && isChosen(l.from))
   })
 }
 
 /** Rows the query names. Order and row contents never change. */
-export function filterRows(rows: readonly WeaveRow[], data: WeaveData, query: ParsedTimelineQuery): WeaveRow[] {
+export function filterRows(rows: readonly WeaveRow[], data: WeaveData, query: ParsedTimelineQuery, topos: Pick<ToposEntities, "sources">): WeaveRow[] {
+  if (!query.chips.length && !query.terms.length) return [...rows]
   const { byId, withWorkers } = indexOf(data)
   const byLink = query.kinds.length > 0 || query.truths.length > 0 || query.apps.length > 0 || query.has.includes("edges")
-  const links = filterLinks(data.links, query)
+  const links = filterLinks(data.links, query, topos)
   const touched = new Set<number | string>()
-  if (byLink) for (const l of links) touched.add(l.from).add(l.to)
+  // A message typed on a device is not one between threads, unless the query asks for its kind or sender.
+  const typed = query.kinds.length > 0 || query.truths.length > 0 || query.apps.length > 0
+  if (byLink) for (const l of links) if (typed || !String(l.from).startsWith("device:")) touched.add(l.from).add(l.to)
   const quietSince = (data.now - WEEK) / HOUR
 
   const matchesThread = (r: WeaveRow): boolean => {
@@ -391,32 +392,32 @@ export function filterRows(rows: readonly WeaveRow[], data: WeaveData, query: Pa
     })
   }
   const named = (r: WeaveRow): boolean => {
-    const hay = `${r.title} ${r.kind === "app" ? r.id : ""}`.toLowerCase()
+    const hay = r.kind === "source" ? sourceText(String(r.id), topos) : r.title.toLowerCase()
     return query.terms.every((term) => hay.includes(term))
   }
 
   const kept = new Set<string>()
   const threads = new Set<number>()
   for (const r of rows) {
-    if (r.kind === "app" || !matchesThread(r)) continue
+    if (r.kind === "source" || !matchesThread(r)) continue
     for (const id of r.ids) threads.add(id)
     if (named(r)) kept.add(r.key)
   }
-  // An app stays when it wrote to a thread that passed the filters, so the two ends of a message show together.
+  // A device or account stays when it wrote to a thread that passed the filters, so the two ends of a message show together.
   const writers = new Set<number | string>()
   for (const l of links) if (typeof l.from === "string" && threads.has(l.to)) writers.add(l.from)
-  for (const r of rows) if (r.kind === "app" && writers.has(r.id) && named(r)) kept.add(r.key)
+  for (const r of rows) if (r.kind === "source" && writers.has(r.id) && named(r)) kept.add(r.key)
   return rows.filter((r) => kept.has(r.key))
 }
 
-/** Messages in each bar of one row. An app counts what it sent; a thread counts what it received and wrote. */
+/** Messages in each bar of one row. A device or account counts what it sent; a thread counts what it received and wrote. */
 export function binRow(row: WeaveRow, data: WeaveData, minutes: MinuteStore, edges: number[], binMs: number): Float64Array {
   const out = new Float64Array(Math.max(0, edges.length - 1))
   if (!out.length) return out
-  const { byId, appTimes } = indexOf(data)
+  const { byId, sentAt } = indexOf(data)
   const end = edges[edges.length - 1]
-  if (row.kind === "app") {
-    const times = appTimes.get(String(row.id)) ?? []
+  if (row.kind === "source") {
+    const times = sentAt.get(String(row.id)) ?? []
     for (let i = upper(times, edges[0] - 1); i < times.length && times[i] < end; i++) out[upper(edges, times[i]) - 1]++
     return out
   }

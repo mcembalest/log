@@ -10,7 +10,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react"
-import { Dna, Info, Pause, Play, RefreshCw, RotateCcw, Shield, ShieldOff } from "lucide-react"
+import { Dna, Info, Orbit, Pause, Play, RefreshCw, RotateCcw, Shield, ShieldOff } from "lucide-react"
 import { openArtifact } from "@/components/ArtifactCard"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -19,17 +19,20 @@ import {
   type BondHitPoint,
   type DayLinkEntry,
   type HitPoint,
+  type SourceHitPoint,
 } from "@/components/explorer/timewire-canvas"
 import { useTimewireData } from "@/components/explorer/timewire-data"
 import { TimewireDrilldown } from "@/components/explorer/TimewireDrilldown"
 import {
   buildBondsByDay,
   buildCableGeometry,
+  buildSourceWires,
   computeStrandAnalysis,
   formatIsoDay,
   formatMomentLabel,
   groupHueRgb,
   rawCountAt,
+  sharesOf,
   SHELL_SHIELD_COLOR_DARK,
   SHELL_SHIELD_COLOR_LIGHT,
   SHIELD_COLOR_DARK,
@@ -38,11 +41,16 @@ import {
   shieldJobsSummary,
   type DayBond,
   type PlacedFiber,
+  type SourceWire,
   type TimewireLink,
 } from "@/components/explorer/timewire-model"
+import { useTopos } from "@/components/explorer/topos-data"
+import { threadTally } from "@/components/explorer/topos-ring"
 import { MAIN } from "@/lib/instance"
 import { closeAll } from "@/lib/modals"
 import { cn } from "@/lib/utils"
+import { useVisualIdentity } from "@/lib/visual"
+import "@/components/explorer/mesh-styles.css"
 
 export type SharedTimeFocus = {
   dayIso?: string | null
@@ -50,6 +58,13 @@ export type SharedTimeFocus = {
 }
 
 type SlicePreset = "whole" | "14" | "3"
+
+const SIDE_VIEW = { yaw: 48, pitch: 16 }
+/** Straight down the cable from its cut end, where the face reads as the Organigram. */
+const FROM_ABOVE = { yaw: 90, pitch: 0 }
+const CAMERA_MS = 700
+
+const STATUS_TEXT = { active: "connected, nothing sent yet", host: "serves the models", unconnected: "not connected", past: "no longer connected" } as const
 
 const openThreadOrMain = (id: number, root = MAIN) => {
   if (id === root || id === MAIN) closeAll()
@@ -78,14 +93,17 @@ export function TimewireView({
   const D = Math.max(1, data?.days.length ?? 1)
   const maxDay = Math.max(0, D - 1)
 
-  const geom = useMemo(() => (data ? buildCableGeometry(data) : null), [data])
+  const topos = useTopos()
+  const order = useVisualIdentity().organigram.order
+  const geom = useMemo(() => (data && topos ? buildCableGeometry(data, topos, order) : null), [data, topos, order])
+  const wires = useMemo(() => (data && topos ? buildSourceWires(data, topos) : []), [data, topos])
   const moments = useMemo(() => data?.moments ?? [], [data])
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const cutRef = useRef<number>(reducedMotion ? maxDay + 0.9 : 0)
   const playRef = useRef<boolean>(!reducedMotion)
-  const yawRef = useRef<number>(48)
-  const pitchRef = useRef<number>(16)
+  const yawRef = useRef<number>(SIDE_VIEW.yaw)
+  const pitchRef = useRef<number>(SIDE_VIEW.pitch)
   const layRef = useRef<number>(0.6)
   const shieldRef = useRef<boolean>(true)
   const bondsRef = useRef<boolean>(true)
@@ -95,6 +113,9 @@ export function TimewireView({
   const hoveredRef = useRef<PlacedFiber | null>(null)
   const pinnedRef = useRef<PlacedFiber | null>(null)
   const partnerRef = useRef<PlacedFiber | null>(null)
+  const wireRef = useRef<string | null>(null)
+  const hoveredWireRef = useRef<string | null>(null)
+  const wireHitsRef = useRef<SourceHitPoint[]>([])
   const isolatedGroupRef = useRef<number | null>(null)
   const hitPointsRef = useRef<HitPoint[]>([])
   const bondHitsRef = useRef<BondHitPoint[]>([])
@@ -111,8 +132,8 @@ export function TimewireView({
   const [playing, setPlaying] = useState<boolean>(!reducedMotion)
   const [cutDay, setCutDay] = useState<number>(reducedMotion ? maxDay : 0)
   const [layPct, setLayPct] = useState<number>(60)
-  const [yawDeg, setYawDeg] = useState<number>(48)
-  const [pitchDeg, setPitchDeg] = useState<number>(16)
+  const [yawDeg, setYawDeg] = useState<number>(SIDE_VIEW.yaw)
+  const [pitchDeg, setPitchDeg] = useState<number>(SIDE_VIEW.pitch)
   const [shieldOn, setShieldOn] = useState<boolean>(true)
   const [bondsOn, setBondsOn] = useState<boolean>(true)
   const [helixMode, setHelixMode] = useState<boolean>(false)
@@ -121,11 +142,26 @@ export function TimewireView({
   const [hoveredBond, setHoveredBond] = useState<DayBond | null>(null)
   const [pinnedFiber, setPinnedFiber] = useState<PlacedFiber | null>(null)
   const [partnerFiber, setPartnerFiber] = useState<PlacedFiber | null>(null)
+  const [chosenWire, setChosenWire] = useState<string | null>(null)
+  const [hoveredWire, setHoveredWire] = useState<string | null>(null)
+  const [above, setAbove] = useState<boolean>(false)
   const [isolatedGroup, setIsolatedGroup] = useState<number | null>(null)
   const [themeTick, setThemeTick] = useState<number>(0)
 
+  // A refresh rebuilds the geometry; what was chosen stays chosen on the new one.
   useEffect(() => {
-    if (!data) return
+    if (!geom) return
+    const again = (f: PlacedFiber | null) => (f ? (geom.fiberById.get(f.thread.id) ?? null) : null)
+    pinnedRef.current = again(pinnedRef.current)
+    partnerRef.current = again(partnerRef.current)
+    hoveredRef.current = again(hoveredRef.current)
+    setPinnedFiber(pinnedRef.current)
+    setPartnerFiber(partnerRef.current)
+    setHoveredFiber(hoveredRef.current)
+  }, [geom])
+
+  useEffect(() => {
+    if (!data || !geom) return
     const nextD = Math.max(1, data.days.length)
     const nextMax = Math.max(0, nextD - 1)
     if (!initializedRef.current) {
@@ -239,6 +275,8 @@ export function TimewireView({
       geom,
       linksByDay,
       bondsByDay,
+      wires,
+      wire: wires.find((w) => w.source.key === (hoveredWireRef.current ?? wireRef.current)) ?? null,
       cutT: cutRef.current,
       win: winRef.current,
       yawDeg: yawRef.current,
@@ -255,7 +293,8 @@ export function TimewireView({
     })
     hitPointsRef.current = result.fibers
     bondHitsRef.current = result.bonds
-  }, [data, geom, linksByDay, bondsByDay])
+    wireHitsRef.current = result.sources
+  }, [data, geom, linksByDay, bondsByDay, wires])
 
   useEffect(() => {
     drawFrame()
@@ -270,7 +309,7 @@ export function TimewireView({
   }, [drawFrame])
 
   useEffect(() => {
-    if (!playing || !data) return
+    if (!playing || !data || !geom) return
     const totalDays = Math.max(1, data.days.length)
     const endT = Math.max(0.9, totalDays - 0.1)
     let rafId = 0
@@ -293,7 +332,7 @@ export function TimewireView({
     }
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [playing, data, drawFrame])
+  }, [playing, data, geom, drawFrame])
 
   const easeWinRafRef = useRef<number | null>(null)
   const animateSliceTo = useCallback(
@@ -326,6 +365,64 @@ export function TimewireView({
       if (easeWinRafRef.current != null) cancelAnimationFrame(easeWinRafRef.current)
     }
   }, [])
+
+  const sideView = useRef(SIDE_VIEW)
+  const cameraRun = useRef<{ raf: number; land: number } | null>(null)
+  const stopCamera = () => {
+    if (!cameraRun.current) return
+    cancelAnimationFrame(cameraRun.current.raf)
+    window.clearTimeout(cameraRun.current.land)
+    cameraRun.current = null
+  }
+  useEffect(() => stopCamera, [])
+  const turnCamera = (to: { yaw: number; pitch: number }) => {
+    stopCamera()
+    const from = { yaw: yawRef.current, pitch: pitchRef.current }
+    const turn = ((to.yaw - from.yaw + 540) % 360) - 180
+    const put = (u: number) => {
+      yawRef.current = u >= 1 ? to.yaw : (from.yaw + turn * u + 360) % 360
+      pitchRef.current = from.pitch + (to.pitch - from.pitch) * u
+      drawFrame()
+    }
+    const land = () => {
+      stopCamera()
+      put(1)
+      setYawDeg(Math.round(to.yaw))
+      setPitchDeg(Math.round(to.pitch))
+    }
+    if (reducedMotion) return land()
+    const t0 = performance.now()
+    const step = (now: number) => {
+      const u = Math.max(0, (now - t0) / CAMERA_MS)
+      if (u >= 1) return land()
+      put(u * u * (3 - 2 * u))
+      cameraRun.current!.raf = requestAnimationFrame(step)
+    }
+    // A page in the background gets no frames; the camera must still arrive.
+    cameraRun.current = { raf: requestAnimationFrame(step), land: window.setTimeout(land, CAMERA_MS + 200) }
+  }
+  const lookFromAbove = (on: boolean) => {
+    if (on) sideView.current = { yaw: yawRef.current, pitch: pitchRef.current }
+    setAbove(on)
+    turnCamera(on ? FROM_ABOVE : sideView.current)
+  }
+
+  const pickWire = (clientX: number, clientY: number): SourceWire | null => {
+    const rect = canvasRef.current?.getBoundingClientRect()
+    if (!rect) return null
+    let best: SourceHitPoint | null = null
+    for (const pt of wireHitsRef.current) {
+      const near = Math.abs(pt.x - (clientX - rect.left)) < pt.radius && Math.abs(pt.y - (clientY - rect.top)) < Math.min(pt.radius, 12)
+      if (near && (!best || pt.z > best.z)) best = pt
+    }
+    return best?.wire ?? null
+  }
+  const chooseWire = (key: string | null) => {
+    wireRef.current = key
+    setChosenWire(key)
+    if (key) selectStrandForAnalysis(null, null, false)
+    else if (!playRef.current) drawFrame()
+  }
 
   const pickHit = (clientX: number, clientY: number): PlacedFiber | null => {
     const canvas = canvasRef.current
@@ -363,6 +460,10 @@ export function TimewireView({
 
   const selectStrandForAnalysis = useCallback(
     (fiber: PlacedFiber | null, partner: PlacedFiber | null = null, nextHelix = false) => {
+      if (fiber) {
+        wireRef.current = null
+        setChosenWire(null)
+      }
       pinnedRef.current = fiber
       partnerRef.current = partner
       helixRef.current = !!(fiber && partner && nextHelix)
@@ -381,6 +482,7 @@ export function TimewireView({
   const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return
     e.currentTarget.setPointerCapture(e.pointerId)
+    stopCamera()
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -398,6 +500,7 @@ export function TimewireView({
       const dy = e.clientY - drag.startY
       if (Math.hypot(dx, dy) >= 5) drag.moved = true
       if (drag.moved) {
+        setAbove(false)
         const nextYaw = (drag.yaw0 - dx * 0.4 + 720) % 360
         const nextPitch = Math.max(-70, Math.min(70, drag.pitch0 + dy * 0.3))
         yawRef.current = nextYaw
@@ -408,13 +511,19 @@ export function TimewireView({
       }
       return
     }
-    const hit = pickHit(e.clientX, e.clientY)
+    const onWire = pickWire(e.clientX, e.clientY)?.source.key ?? null
+    if (onWire !== hoveredWireRef.current) {
+      hoveredWireRef.current = onWire
+      setHoveredWire(onWire)
+      if (!playRef.current) drawFrame()
+    }
+    const hit = onWire ? null : pickHit(e.clientX, e.clientY)
     if (hit !== hoveredRef.current) {
       hoveredRef.current = hit
       setHoveredFiber(hit)
       if (!playRef.current) drawFrame()
     }
-    const bHit = hit ? null : pickBondHit(e.clientX, e.clientY)
+    const bHit = hit || onWire ? null : pickBondHit(e.clientX, e.clientY)
     setHoveredBond((prev) =>
       prev && bHit && prev.a === bHit.a && prev.b === bHit.b && prev.day === bHit.day ? prev : bHit,
     )
@@ -430,6 +539,8 @@ export function TimewireView({
     }
     dragRef.current = null
     if (!drag.moved) {
+      const onWire = pickWire(e.clientX, e.clientY)
+      if (onWire) return chooseWire(wireRef.current === onWire.source.key ? null : onWire.source.key)
       const hit = pickHit(e.clientX, e.clientY)
       if (hit) {
         // Click drills down on analysis in place — never transports away to artifacts.
@@ -464,6 +575,7 @@ export function TimewireView({
           return
         }
       }
+      if (wireRef.current) chooseWire(null)
       if (pinnedRef.current) {
         selectStrandForAnalysis(null, null, false)
       }
@@ -475,6 +587,11 @@ export function TimewireView({
   }
 
   const onPointerLeave = () => {
+    if (hoveredWireRef.current) {
+      hoveredWireRef.current = null
+      setHoveredWire(null)
+      if (!playRef.current) drawFrame()
+    }
     if (hoveredRef.current) {
       hoveredRef.current = null
       setHoveredFiber(null)
@@ -508,13 +625,10 @@ export function TimewireView({
   }
 
   const resetCamera = () => {
-    yawRef.current = 48
-    pitchRef.current = 16
     layRef.current = 0.6
-    setYawDeg(48)
-    setPitchDeg(16)
     setLayPct(60)
-    if (!playRef.current) drawFrame()
+    setAbove(false)
+    turnCamera(SIDE_VIEW)
   }
 
   const toggleGroupIsolate = (groupIndex: number) => {
@@ -534,6 +648,13 @@ export function TimewireView({
   const activeFiberCount = activeFiber ? rawCountAt(activeFiber.thread, activeDay) : 0
   const activeFiberGroup = activeFiber && geom ? geom.groups[activeFiber.groupIndex]?.title : undefined
 
+  const shownWire = wires.find((w) => w.source.key === (hoveredWire ?? chosenWire)) ?? null
+  const writers = wires.filter((w) => w.total > 0)
+  const silent = wires.filter((w) => w.total === 0)
+  const dayCounts = writers.map((w) => rawCountAt(w, activeDay))
+  const dayShares = sharesOf(dayCounts)
+  const allShares = sharesOf(writers.map((w) => w.total))
+
   const isDark =
     typeof document !== "undefined" && document.documentElement.classList.contains("dark")
 
@@ -542,7 +663,7 @@ export function TimewireView({
     : "Timewire braided cable visualization of Log history"
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-timewire>
+    <div className="log-mesh flex min-h-0 flex-1 flex-col overflow-hidden" data-timewire>
       {/* Top control strip matching Timeweave toolbar height */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1 sm:gap-2 sm:px-5 sm:py-1.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -571,7 +692,24 @@ export function TimewireView({
           </ToggleGroup>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => lookFromAbove(!above)}
+            aria-pressed={above}
+            title="Look straight down the cable: the cut face is the Organigram on that day"
+            data-timewire-above
+            className={cn(
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-meta font-medium transition-colors sm:px-2.5 sm:text-xs",
+              above
+                ? "border-foreground/40 bg-muted/60 text-foreground"
+                : "border-border text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Orbit className="size-3.5 shrink-0" />
+            <span>From above</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -645,7 +783,7 @@ export function TimewireView({
             </div>
           )}
 
-          {loading && !data ? (
+          {!error && (loading || data) && !(data && geom) ? (
             <div className="space-y-3 py-4">
               <Skeleton className="h-5 w-2/3" />
               <Skeleton className="h-[360px] w-full rounded-lg" />
@@ -655,9 +793,9 @@ export function TimewireView({
             <>
               {/* Legend + honest missing-data note */}
               <div className="flex flex-col gap-1.5">
-                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-muted-foreground" data-timewire-legend>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-meta text-muted-foreground sm:gap-x-3.5 sm:gap-y-1 sm:text-xs" data-timewire-legend>
                   {geom.groups.map((g, idx) => {
-                    const rgb = groupHueRgb(g, idx, isDark)
+                    const rgb = groupHueRgb(g, isDark)
                     const color = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`
                     const active = isolatedGroup === idx
                     return (
@@ -721,9 +859,22 @@ export function TimewireView({
                   onPointerLeave={onPointerLeave}
                   className={cn(
                     "block h-[min(320px,82vw)] w-full select-none touch-pan-y sm:h-[min(460px,52vh)]",
-                    hoveredFiber || hoveredBond ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
+                    hoveredFiber || hoveredBond || hoveredWire ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
                   )}
                 />
+                {shownWire && !hoveredFiber ? (
+                  <div
+                    className="pointer-events-none absolute top-2 left-2 inline-flex max-w-[min(320px,88%)] items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground"
+                    data-timewire-source-pill
+                  >
+                    <span className="truncate font-medium">{shownWire.source.label}</span>
+                    <span className="shrink-0 font-mono text-meta text-muted-foreground tabular-nums">
+                      {shownWire.total
+                        ? `${rawCountAt(shownWire, activeDay)} on ${dayLabel}, ${shownWire.total.toLocaleString("en-US")} in all`
+                        : STATUS_TEXT[shownWire.source.status]}
+                    </span>
+                  </div>
+                ) : null}
                 {hoveredBond && !hoveredFiber ? (
                   <div
                     className="pointer-events-none absolute top-2 right-2 inline-flex max-w-[min(320px,88%)] items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground shadow-xs backdrop-blur-xs"
@@ -838,6 +989,53 @@ export function TimewireView({
                 </div>
               </div>
 
+              {/* Who wrote to Log: each device's and account's share of that day and of the whole history */}
+              {wires.length > 0 && (
+                <div className="text-meta text-muted-foreground" data-timewire-shares>
+                  <p>
+                    Messages into Log by device and account: {dayLabel} (top bar) and the whole history (lower bar)
+                  </p>
+                  <div className="mt-1 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-1.5">
+                    {writers.map((w, i) => (
+                      <button
+                        key={w.source.key}
+                        type="button"
+                        onClick={() => chooseWire(chosenWire === w.source.key ? null : w.source.key)}
+                        aria-pressed={chosenWire === w.source.key}
+                        className="min-w-0 cursor-pointer text-left hover:text-foreground aria-pressed:text-foreground"
+                      >
+                        <span className="flex items-baseline justify-between gap-1.5">
+                          <span className="truncate font-medium text-foreground">{w.source.label}</span>
+                          <span className="shrink-0 font-mono tabular-nums">
+                            {dayCounts[i]} / {w.total.toLocaleString("en-US")}
+                          </span>
+                        </span>
+                        {[dayShares[i], allShares[i]].map((share, k) => (
+                          <span key={k} className="mt-0.5 flex items-center gap-1.5">
+                            <span className="h-[3px] min-w-0 flex-1 bg-muted">
+                              <span
+                                className="block h-full"
+                                style={{
+                                  width: `${share}%`,
+                                  background: w.source.kind === "account" ? "var(--mesh-accent)" : "var(--mesh-scope)",
+                                  opacity: k ? 0.45 : 1,
+                                }}
+                              />
+                            </span>
+                            <span className="w-7 shrink-0 text-right font-mono leading-none tabular-nums">{share}%</span>
+                          </span>
+                        ))}
+                      </button>
+                    ))}
+                  </div>
+                  {silent.length > 0 && (
+                    <p className="mt-1">
+                      No messages: {silent.map((w) => `${w.source.label} (${STATUS_TEXT[w.source.status]})`).join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Play + Cut-at scrubber */}
               <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
                 <button
@@ -898,6 +1096,8 @@ export function TimewireView({
                     value={yawDeg}
                     onChange={(e) => {
                       const v = Number(e.target.value)
+                      stopCamera()
+                      setAbove(false)
                       yawRef.current = v
                       setYawDeg(v)
                       if (!playRef.current) drawFrame()
@@ -918,6 +1118,8 @@ export function TimewireView({
                     value={pitchDeg}
                     onChange={(e) => {
                       const v = Number(e.target.value)
+                      stopCamera()
+                      setAbove(false)
                       pitchRef.current = v
                       setPitchDeg(v)
                       if (!playRef.current) drawFrame()
@@ -953,7 +1155,8 @@ export function TimewireView({
               )}
 
               <p className="text-meta text-muted-foreground">
-                Showing {geom.fibers.length} busiest threads of {data.threads.length} across {data.days.length} days ({formatIsoDay(data.days[0])} – {formatIsoDay(data.days[data.days.length - 1])}). Drag to orbit; click any strand or base-pair rung to drill into its interactions in place.
+                {topos ? threadTally(topos.threads) : ""} {data.days.length} days, {formatIsoDay(data.days[0])} to{" "}
+                {formatIsoDay(data.days[data.days.length - 1])}. Drag to orbit. Click a strand, a rung, a device or an account to follow it.
               </p>
             </>
           ) : (

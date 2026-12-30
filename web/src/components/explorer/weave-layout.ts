@@ -6,6 +6,8 @@ export const LENS_PX = 52
 export const NEAR_ROWS = 4
 const NEAR_PX = 15
 const MIN_ROW = 3
+/** Rows get this thin before the list has to scroll. */
+const THIN_ROW = 2
 const MAX_ROW = 26
 const GROUP_GAP = 5
 const NARROW_PX = 640
@@ -27,33 +29,45 @@ export interface WeaveLayout {
   scrolls: boolean
 }
 
-export function buildWeaveLayout(rows: readonly Pick<WeaveRow, "group">[], width: number, viewH: number, focus: number, weights: ArrayLike<number> = []): WeaveLayout {
+/** Devices and accounts keep a height their name fits in, so they can always be told apart. */
+const SOURCE_PX = 13
+
+export function buildWeaveLayout(rows: readonly (Pick<WeaveRow, "group"> & { kind?: WeaveRow["kind"] })[], width: number, viewH: number, focus: number, weights: ArrayLike<number> = []): WeaveLayout {
   const narrow = width < NARROW_PX
   const roomW = narrow ? 0 : Math.min(116, Math.max(84, width * 0.1))
   const x0 = narrow ? 108 : roomW + Math.min(190, Math.max(128, width * 0.15))
   const totalsW = narrow ? 46 : 54
   const railW = narrow ? 30 : 26
   const n = rows.length
-  const gap = (n > 60 ? GROUP_GAP - 2 : GROUP_GAP)
+  const gap = n > 60 ? 2 : GROUP_GAP
   const breaks = rows.reduce((k, r, i) => k + Number(i > 0 && r.group !== rows[i - 1].group), 0)
   const room = viewH - breaks * gap - 4
   // One height for all when that is readable. Otherwise rows away from the chosen one share what is left by weight: how
   // busy a thread has been over the whole history, so heights stay put while the window moves.
   const even = (room - (focus >= 0 ? LENS_PX : 0)) / Math.max(1, n - Number(focus >= 0))
-  const near = focus >= 0 && even < NEAR_PX ? Math.min(n - 1, focus + NEAR_ROWS) - Math.max(0, focus - NEAR_ROWS) : 0
-  const far = n - Number(focus >= 0) - near
-  const isNear = (i: number) => near > 0 && Math.abs(i - focus) <= NEAR_ROWS
-  const spare = Math.max(0, room - LENS_PX - near * NEAR_PX - far * MIN_ROW)
+  const isSource = (i: number) => i !== focus && rows[i].kind === "source"
+  const crowded = focus >= 0 && even < NEAR_PX
+  const isNear = (i: number) => crowded && i !== focus && Math.abs(i - focus) <= NEAR_ROWS
+  const silent = (i: number) => weights[i] === 0
+  const least = (i: number, quiet: number, thin: number) =>
+    i === focus ? LENS_PX : isNear(i) ? NEAR_PX : isSource(i) ? (silent(i) ? quiet : SOURCE_PX) : thin
+  const sumOf = (quiet: number, thin: number) => rows.reduce((sum, _, i) => sum + least(i, quiet, thin), 0)
+  // To keep everything on one screen, quiet threads thin out first, then sources that never wrote give up their names.
+  // Once the list must scroll anyway, nothing is squeezed.
+  const [quiet, thin] =
+    ([[SOURCE_PX, MIN_ROW], [SOURCE_PX, THIN_ROW], [THIN_ROW, THIN_ROW]] as const).find(([q, t]) => sumOf(q, t) <= room) ?? [SOURCE_PX, MIN_ROW]
+  const spare = Math.max(0, room - sumOf(quiet, thin))
+  const grows = (i: number) => i !== focus && !isNear(i) && !isSource(i)
   let weight = 0
-  for (let i = 0; i < n; i++) if (i !== focus && !isNear(i)) weight += weights[i] ?? 1
-  const share = near ? spare / Math.max(1e-9, weight) : 0
+  for (let i = 0; i < n; i++) if (grows(i)) weight += weights[i] ?? 1
+  const share = spare / Math.max(1e-9, weight)
   const baseH = Math.max(MIN_ROW, Math.min(MAX_ROW, even))
   const rowY: number[] = []
   const rowH: number[] = []
   let y = 2
   rows.forEach((r, i) => {
     if (i > 0 && r.group !== rows[i - 1].group) y += gap
-    const h = i === focus ? LENS_PX : isNear(i) ? NEAR_PX : near ? MIN_ROW + share * (weights[i] ?? 1) : baseH
+    const h = !crowded ? (i === focus ? LENS_PX : baseH) : least(i, quiet, thin) + (grows(i) ? share * (weights[i] ?? 1) : 0)
     rowY.push(y)
     rowH.push(h)
     y += h

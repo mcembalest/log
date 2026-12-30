@@ -428,6 +428,13 @@
   outline: none;
 }
 
+/* One column on a phone holds both headings, so they give up their tracking. */
+.log-mesh[data-compact] .mesh-zone-title,
+.log-mesh[data-compact] .mesh-rail-sub {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 /* Small circles: a halo keeps a long name readable where it meets the edge. */
 .log-mesh[data-compact] .mesh-node-label {
   paint-order: stroke;
@@ -642,53 +649,18 @@
   fill: var(--mesh-alert);
 }
 
-/* Compact 390px phone membrane boundary strip (Devices x Accounts) */
+/* A month of messages, standing on the edge of a device or account */
 
-.mesh-membrane-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  padding: 6px 10px;
-  border-bottom: var(--mesh-hairline) solid var(--mesh-border);
-  background: var(--mesh-surface-2);
-  flex-shrink: 0;
+.mesh-spark {
+  fill: var(--mesh-accent);
+  opacity: 0.28;
+  pointer-events: none;
 }
 
-.mesh-membrane-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: var(--mesh-hairline) solid var(--mesh-border);
-  background: var(--mesh-surface);
-  color: var(--mesh-ink);
-  font: 500 var(--text-meta)/1.2 var(--mesh-font-mono);
-  cursor: pointer;
-}
-
-.mesh-membrane-chip[data-status="active"] {
-  border-color: var(--mesh-accent-border);
-  color: var(--mesh-accent);
-}
-
-.mesh-membrane-chip[data-status="readonly"] {
-  border-style: dashed;
-  color: var(--mesh-muted);
-}
-
-.mesh-membrane-chip[data-status="historical"] {
-  border-style: dotted;
-  color: var(--mesh-muted);
-}
-
-.mesh-membrane-chip[data-status="unconnected"] {
-  border-style: dashed;
-  opacity: 0.65;
-  color: var(--mesh-muted);
+.mesh-node[data-volume] :is(.mesh-node-label, .mesh-node-sub) {
+  paint-order: stroke;
+  stroke: var(--mesh-surface);
+  stroke-width: 3px;
 }
 
 /* Obligations x Organs Matrix drawer */

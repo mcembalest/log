@@ -5,20 +5,20 @@ import {
   toggleQueryToken,
   type ParsedTimelineQuery,
 } from "@/components/explorer/sheaf-query"
+import type { ToposSource } from "@/components/explorer/topos-types"
 import { cn } from "@/lib/utils"
 
 const QUICK_FILTERS: { label: string; key: string; value: string }[] = [
   { label: "Request", key: "kind", value: "request" },
   { label: "Support", key: "kind", value: "support" },
   { label: "Workers", key: "has", value: "workers" },
-  { label: "ChatGPT", key: "app", value: "chatgpt" },
-  { label: "Claude", key: "app", value: "claude" },
 ]
 
 export function TimeweaveQueryBar({
   query,
   setQuery,
   parsed,
+  sources,
   note,
   roomScope,
   onClearRoom,
@@ -26,11 +26,14 @@ export function TimeweaveQueryBar({
   query: string
   setQuery: (next: string) => void
   parsed: ParsedTimelineQuery
+  /** The devices and accounts every Topos view shows. Accounts that wrote something become filters; devices are rows to choose. */
+  sources: readonly ToposSource[]
   /** What one bar stands for right now. */
   note: string
   roomScope: string | null
   onClearRoom: () => void
 }) {
+  const filters = [...QUICK_FILTERS, ...sources.filter((x) => x.kind === "account" && x.total > 0).map((x) => ({ label: x.label, key: "app", value: x.key.replace(/^\w+:/, "").toLowerCase() }))]
   const chipClass =
     "inline-flex cursor-pointer items-center gap-1 rounded border border-foreground/40 bg-foreground/10 px-1.5 py-0.5 font-mono text-meta text-foreground"
   return (
@@ -46,7 +49,7 @@ export function TimeweaveQueryBar({
             <X className="size-2.5" />
           </button>
         )}
-        {QUICK_FILTERS.map((qf) => {
+        {filters.map((qf) => {
           const on = parsed.chips.some((c) => c.key === qf.key && c.value.toLowerCase() === qf.value)
           return (
             <button
@@ -67,7 +70,7 @@ export function TimeweaveQueryBar({
           )
         })}
         {parsed.chips
-          .filter((ch) => !QUICK_FILTERS.some((qf) => qf.key === ch.key && qf.value === ch.value.toLowerCase()))
+          .filter((ch) => !filters.some((qf) => qf.key === ch.key && qf.value === ch.value.toLowerCase()))
           .map((ch) => (
               <button
                 key={ch.raw}

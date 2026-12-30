@@ -4,13 +4,15 @@
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-const SCHEMA = 1;
+const SCHEMA = 2;
 /** Entry ids read per transaction; Log answers other requests between pages. */
 const PAGE_IDS = 2_000;
 /** 2000-01-01: ignores corrupt and epoch-0 timestamps. */
 export const MIN_VALID_MS = 946_684_800_000;
 export const HOUR_MS = 3_600_000;
 export const ASSISTANT = 2;
+/** Prefix of a sender that is one of the user's devices: the name it sent, as recorded. */
+export const DEVICE_REF = "dev:";
 const KINDS = ["log.user", "pi.user", "pi.assistant", "log.third", "log.event"];
 
 const ART_BY_RE = /^(?:artifact|room)\s+(\d+)/;
@@ -78,6 +80,8 @@ const lettersOf = (raw: string | null): Letter[] => {
 };
 
 const linksOf = (r: EntryRow, at: number, root: number): LinkRow[] => {
+	if (r.kind === "log.user") return [{ at, from: `${DEVICE_REF}${typeof r.from_id === "string" ? r.from_id : ""}`, kind: "direct", preview: cleanPreview(r.txt), bb: null }];
+	if (r.kind !== "log.third") return [];
 	const row = (w: Writer, kind: unknown, text: unknown, bb: unknown): LinkRow[] =>
 		"thread" in w && w.thread === r.thread
 			? []
@@ -95,7 +99,7 @@ const READ_PAGE = `SELECT id, conversation_id AS thread, commit_seq AS seq,
 		json_extract(record, '$.data.by') AS by_str,
 		json_extract(record, '$.data.kind') AS data_kind,
 		CASE WHEN json_extract(record, '$.kind') = 'log.third' THEN json_extract(record, '$.data.letters') END AS letters,
-		CASE WHEN json_extract(record, '$.kind') = 'log.third' THEN json_extract(record, '$.data.text') END AS txt
+		CASE WHEN json_extract(record, '$.kind') IN ('log.third', 'log.user') THEN json_extract(record, '$.data.text') END AS txt
 	FROM entries
 	WHERE id > ? AND id <= ? AND json_extract(record, '$.kind') IN (${KINDS.map((k) => `'${k}'`).join(",")})
 	ORDER BY id`;
@@ -184,7 +188,7 @@ export class EventIndex {
 						const out = kind === ASSISTANT ? 1 : 0;
 						hour.run(r.thread, Math.floor(at / HOUR_MS), 1 - out, out);
 						if (out) wrote.run(r.thread, r.seq);
-						if (r.kind === "log.third") linksOf(r, at, this.root).forEach((l, n) => link.run(r.id, n, l.at, l.from, r.thread, l.kind, l.preview, r.seq, l.bb));
+						linksOf(r, at, this.root).forEach((l, n) => link.run(r.id, n, l.at, l.from, r.thread, l.kind, l.preview, r.seq, l.bb));
 					}
 					// Another process may already be further along.
 					if (end > Number(this.meta("last") ?? 0)) {

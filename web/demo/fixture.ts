@@ -1,5 +1,6 @@
 // Deterministic, zero-private-data fixture for the static demo build and local UI preview loop.
 // Every timestamp is pinned relative to NOW so snapshots, layouts, and tests stay reproducible.
+import type { ToposEntities } from "@/components/explorer/topos-types"
 import type { WeaveCells, WeaveData, WeaveMinutes } from "@/components/explorer/weave-types"
 import { BUILTIN_SCHEMES, DEFAULT_VISUAL_IDENTITY, renderVisualCss } from "@/lib/visual-tokens"
 
@@ -560,3 +561,17 @@ export const buildWeaveMinutes = (since: number, until: number): WeaveMinutes =>
     ]),
   ),
 })
+
+/** The one list Organigram, Timeweave and Timewire share. The demo has no devices or accounts of its own. */
+export const buildTopos = (): ToposEntities => {
+  const { threads, root, now } = buildWeave()
+  return {
+    at: now,
+    root,
+    sources: [],
+    organs: [],
+    threads: threads.map(({ id, title, home, room, hours }) => ({
+      id, title, home, room, total: hours.reduce((n, v, i) => (i % 3 ? n + v : n), 0),
+    })),
+  }
+}
