@@ -126,20 +126,22 @@ export const describe = (addr, formula, { cwd, name, brief, todo } = {}) => {
 export const OK = new Set(["DONE", "VERIFIED"]);
 export const FAIL = new Set(["FAILED", "lease expired", "exited", "ended", "closed"]);
 
+export const readJobFile = (home: string, id: string) => {
+	try {
+		const j = JSON.parse(readFileSync(join(home, "jobs", `${id}.json`), "utf8"));
+		if (j.usage !== undefined) j.usage = readUsage(j.usage);
+		return j;
+	} catch {
+		return undefined;
+	}
+};
+
 export const openStore = (home) => {
 	const dir = join(home, "jobs");
 	mkdirSync(dir, { recursive: true });
 	let cache = { key: "", jobs: [] };
 	const file = (id) => join(dir, `${id}.json`);
-	const read = (id) => {
-		try {
-			const j = JSON.parse(readFileSync(file(id), "utf8"));
-			if (j.usage !== undefined) j.usage = readUsage(j.usage);
-			return j;
-		} catch {
-			return undefined;
-		}
-	};
+	const read = (id: string) => readJobFile(home, id);
 	// Every record, oldest first; cached until the folder changes (every write is a rename into it, which changes its
 	// mtime) or this process writes one.
 	let writes = 0;

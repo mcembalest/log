@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -10,10 +10,11 @@ import { DatabaseSync } from "node:sqlite";
 import { Todos, type TodosDoc } from "../todos/todos.ts";
 import { AP_KEY_ITEM, kickDependents, startRun, stopRun, sweepRuns, waitRun, replyRun, type RunRecord, type StartRunOptions } from "../workers/runner.ts";
 import { createSignalBroker } from "../harness/signals.ts";
+import { openStore } from "../workers/jobs-store.ts";
 import { noticeJob } from "../workers/job-notify.ts";
 import { query } from "./blackboard.ts";
 import { jobKey, redact } from "./mcp-jobs.ts";
-import { listRuns, readRun } from "./runs.ts";
+import { claimWaiting, listRuns, putJobRun, readRun } from "./runs.ts";
 import { listener } from "./scoped-mcp.ts";
 import { secretEnvName } from "./secrets.ts";
 import { set, stateDb } from "./state.ts";
@@ -165,6 +166,92 @@ test("a direct job runs from admission to a result with no thread turn, and repo
 	assert.deepEqual(n.wakes, []);
 	const rows = n.receipts();
 	assert.deepEqual(rows.map((x) => [x.key, x.fromThread, x.toThread, x.status, x.payload]), [[`${first.id}:${readRun(first.id, r.home)!.record.end}`, 2, null, "plugged", { outcome: "DONE", notify: "passive", needsAttention: false }]]);
+});
+
+test("exact receipts follow a published result while the SQLite mirror is blocked, even across writer death", async t => {
+	const r = await rig(t, { maxActive: 1 }, { kick: false });
+	const { id } = await r.call("job_submit", ask());
+	const store = openStore(r.home);
+	const start = Date.now();
+	const running = { ...store.read(id), outcome: "running", start, runs: [{ start }] };
+	store.write(running);
+	// A second process reaches the real rename, then blocks in putJobRun. waitRun is the publication barrier.
+	const lock = new DatabaseSync(join(r.home, "log.sqlite"));
+	lock.exec("BEGIN IMMEDIATE");
+	const writer = spawn(process.execPath, ["--input-type=module", "-e", `
+		import { openStore } from ${JSON.stringify(join(import.meta.dirname, "../workers/jobs-store.ts"))};
+		import { stateDb } from ${JSON.stringify(join(import.meta.dirname, "state.ts"))};
+		const [home, id] = process.argv.slice(1);
+		const store = openStore(home);
+		stateDb(home).exec("PRAGMA busy_timeout=30000");
+		const end = Date.now();
+		store.write({ ...store.read(id), end, closed: end, outcome: "DONE", result: "published" });
+	`, r.home, id]);
+	const exit = once(writer, "exit");
+	try {
+		const terminal = await waitRun(id, r.home, { timeoutMs: 10000 });
+		assert.equal(terminal.outcome, "DONE");
+		assert.equal(readRun(id, r.home)?.status, "running");
+		const byId = await r.call("job_receipt", { id });
+		const byNonce = await r.call("job_receipt", { nonce: "n1" });
+		const replay = await r.call("job_submit", ask());
+		t.diagnostic(`waitRun=${terminal.outcome} SQLite=${readRun(id, r.home)?.status} id=${byId.state} nonce=${byNonce.state} replay=${replay.state}`);
+		for (const x of [byId, byNonce, replay])
+			assert.deepEqual([x.id, x.state, x.outcome, x.reported], [id, "completed", "DONE", "published"]);
+		assert.equal(replay.replayed, true);
+		assert.equal(readRun(id, r.home)?.status, "running", "reads did not repair or release the reservation");
+	} finally {
+		writer.kill("SIGKILL");
+		try { await exit; } finally { lock.close(); }
+	}
+	assert.deepEqual(await exit, [null, "SIGKILL"]);
+	assert.equal((await r.call("job_receipt", { id })).state, "completed");
+	assert.equal(readRun(id, r.home)?.status, "running");
+	assert.match((await r.call("job_submit", ask({ todo: "two", nonce: "other" }))).error, /^conflict: .*in flight/);
+	const n = settle(r.home);
+	await n.sweep();
+	await n.sweep();
+	assert.equal(readRun(id, r.home)?.status, "DONE");
+	assert.equal(n.receipts().length, 1);
+	assert.deepEqual(n.wakes, []);
+	assert.equal(starts(r.home), 0);
+	assert.equal(r.turns(), 0);
+});
+
+test("a resumed attempt hides the previous result without changing admission or trusting a different job", async t => {
+	const r = await rig(t, {}, { kick: false });
+	const { id } = await r.call("job_submit", ask());
+	const store = openStore(r.home);
+	const receipt = () => r.call("job_receipt", { id });
+	assert.ok(claimWaiting(id, false, r.home));
+	assert.equal((await receipt()).state, "queued", "SQLite owns the launch reservation");
+	const job = store.read(id);
+	const start = job.set + 1, end = start + 1;
+	const done = { ...job, start, end, outcome: "DONE", result: "first", runs: [{ start, end }],
+		events: [...job.events, { kind: "closed", at: end }] };
+	store.write(done);
+	const resumed = { ...done, end: undefined, result: undefined, outcome: "queued",
+		events: [...done.events, { kind: "reply", at: end + 1 }] };
+	store.write(resumed);
+	putJobRun(done, r.home); // Old mirror finishes late, after the next attempt's rename.
+	const current = await receipt();
+	assert.deepEqual([current.state, current.outcome, current.reported, current.times.ended], ["queued", undefined, undefined, undefined]);
+	assert.equal((await r.call("job_submit", ask())).state, "queued");
+	assert.equal(readRun(id, r.home)?.status, "DONE", "the receipt cannot rewrite a concurrent admission");
+
+	putJobRun(resumed, r.home);
+	const path = join(store.dir, id + ".json");
+	for (const invalid of [done,
+		{ ...done, events: [...done.events, { kind: "retried-delivery", at: end + 1 }] },
+		{ ...done, events: resumed.events, via: "mcp:other" },
+		{ ...done, events: resumed.events, requestDigest: sha("different") }]) {
+		writeFileSync(path, JSON.stringify(invalid));
+		assert.equal((await receipt()).state, "queued");
+	}
+	rmSync(path);
+	assert.equal((await receipt()).state, "queued");
+	assert.equal(r.started.length, 1);
+	assert.equal(r.turns(), 0);
 });
 
 test("a retry never starts a second job, at once or later, and other arguments conflict", async (t) => {

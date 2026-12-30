@@ -17,6 +17,7 @@ import { WORKER_MODELS } from "../harness/model-catalog.ts";
 import { isGeminiWorkerModel } from "../harness/drivers.ts";
 import type { TodoItem, TodosDoc } from "../todos/todos.ts";
 import { toplevel } from "../workers/jobs-lifecycle.ts";
+import { readJobFile } from "../workers/jobs-store.ts";
 import { containerName } from "../workers/jobs-shared.ts";
 import { dataCwd } from "../workers/jobs-worktree.ts";
 import { JOB_NOTIFY } from "../workers/job-notify.ts";
@@ -97,10 +98,27 @@ const digestOf = (a: JobSubmit): string =>
 
 export type JobState = "admitted" | "queued" | "running" | "asking" | "completed";
 
+// SQLite binds the request, permissions and admission. waitRun observes the atomic file rename,
+// which can precede the runs mirror by a lock or a crash. Sample that same file once, including
+// on nonce replay. Never repair from a read: a resume can already own the next attempt.
+function receiptProgress(job: RunRecord, home: string): RunRecord {
+	if (!JOB_ID.test(job.id) || !job.requestKey || !job.requestDigest) return job;
+	const file = readJobFile(home, job.id) as RunRecord | undefined;
+	if (!file || file.id !== job.id || file.set !== job.set || file.via !== job.via || file.from !== job.from ||
+		file.requestKey !== job.requestKey || file.requestDigest !== job.requestDigest || !directJobOrigin(file, job.id) ||
+		!Array.isArray(file.runs) || !Array.isArray(file.events) || typeof file.outcome !== "string") return job;
+	// Runs and events append. A reply starts a new attempt before its runner adds a run.
+	if (job.runs.some((r, i) => file.runs[i]?.start !== r.start) ||
+		job.events.some((e, i) => file.events[i]?.kind !== e.kind || file.events[i]?.at !== e.at)) return job;
+	const { events, runs, start, end, outcome, result, usage } = file;
+	return { ...job, events, runs, start, end, outcome, result, usage };
+}
+
 /** What a caller may know of a job. Never its prompt, command, paths or environment.
  * It reports what Log knows, and labels the rest: `requested` is what was asked for, `credential` the kind of sign-in it
  * runs on (not proof of a charge), `reported` the agent's own unchecked words, `reportedUsd` its CLI's own figure. */
 export function receiptOf(job: RunRecord, home: string, extra: { replayed?: boolean; nonce?: string } = {}) {
+	job = receiptProgress(job, home);
 	const status = job.outcome === "waiting" ? (readRun(job.id, home)?.status ?? "waiting") : job.outcome;
 	const ended = job.end !== undefined;
 	const state: JobState = job.outcome === "asking" ? "asking" : ended ? "completed" : status === "running" ? "running" : status === "waiting" ? "admitted" : "queued";
