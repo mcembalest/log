@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { readQuotaPressure } from "../workers/capacity.ts";
 import { readSnapshots, usageReport } from "../usage/cost.ts";
 import { conf, type Group, type Path } from "./config.ts";
+import { configHttp } from "./config-http.ts";
 import { readMcpClients } from "./mesh-stream.ts";
 import { getDoc, setDoc } from "./state.ts";
 
@@ -330,7 +331,7 @@ const deriveUsageFromSnapshots = (home: string, windowDays: number, now: number)
 
 export const buildConfigEvidence = ({
 	home,
-	days = 7,
+	days = configHttp.window.default,
 	now = Date.now(),
 	usage,
 	stalls,
@@ -341,7 +342,7 @@ export const buildConfigEvidence = ({
 	usage?: EvidenceUsageInput;
 	stalls?: EvidenceStallsInput;
 }): ConfigEvidenceSnapshot => {
-	const windowDays = Math.max(1, Math.min(30, Math.round(days)));
+	const windowDays = Math.max(1, Math.min(configHttp.window.max, Math.round(days)));
 	const cutoff = now - windowDays * 86_400_000;
 
 	// 1. Viewport telemetry summary

@@ -55,7 +55,7 @@ const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import(
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
 const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
 const { modules: vocabulary } = await import("../web/src/lib/vocabulary.ts");
-const { meshReference } = await import("./docs/http.ts");
+const { configReference, meshReference } = await import("./docs/http.ts");
 const { compileReference } = await import("./docs/module-reference.ts");
 const { GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
@@ -477,13 +477,26 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"server/scoped-mcp.ts",
 	);
 	const http = meshReference(refs);
+	const cfg = configReference(refs);
 	page(
 		modules,
 		"http-reference",
 		"HTTP API",
 		`
- <p class="lead">Read the current Mesh or follow changes as they happen.</p>
- <p>Both requests use the web interface’s private origin. Neither takes a body or query parameters. Access follows the web server’s network boundary. Scoped MCP grants do not filter these responses.</p>
+ <p class="lead">Read configuration and follow Mesh activity from the private web interface.</p>
+ <p>These requests take no body. Access follows the web server’s network boundary. Scoped MCP grants do not filter these responses. Treat paths, account labels and history as private.</p>
+ ${heading("http-config", cfg.method + " " + cfg.view)}
+ <p><code>200 application/json</code> returns current settings and up to ${cfg.generations} recent generations. Compare <code>sync.desired</code> with <code>sync.applied</code> and check <code>sync.pendingRestart</code>. The model picker can refresh account metadata.</p>
+ <details><summary>Settings and sync state</summary>${block("Response", cfg.viewType)}</details>
+ ${heading("http-config-file", cfg.method + " " + cfg.file)}
+ <p><code>200 application/json</code> exports live settings that differ from defaults. Append <code>?${cfg.full.join("=")}</code> to include defaults or <code>?${cfg.omitSource.join("=")}</code> to omit <code>$ir</code>. Use <code>?${cfg.full.join("=")}&amp;${cfg.omitSource.join("=")}</code> for a complete settings object without metadata.</p>
+ <p>The settings view calls this metadata <code>ir</code>. Reading it can execute the configured source module. Check <code>errors</code> before interpreting <code>drift</code>, which compares authored values with live overrides. Neither read applies or bakes changes.</p>
+ ${block("Export", cfg.fileType)}
+ <details><summary>Source, constraints and drift</summary>${block("ConfigIR metadata", cfg.sourceTypes)}</details>
+ ${heading("http-config-evidence", cfg.method + " " + cfg.evidence)}
+ <p><code>200 application/json</code> returns viewport, usage and stalled-work summaries with proposed settings. <code>?${cfg.window.param}=${cfg.window.default}</code> selects the default window. Log rounds values of at least one to the nearest day and caps them at ${cfg.window.max}. Smaller or nonnumeric values use the default.</p>
+ <details><summary>Evidence and proposals</summary>${block("Response", cfg.evidenceType)}</details>
+ ${related('<a href="#settings">Settings schema</a>', '<a href="#server/config-api.ts">Configuration handler</a>', '<a href="#server/define-log.ts">Source evaluation</a>')}
  ${heading("http-mesh-snapshot", http.method + " " + http.snapshot)}
  <p><code>200 application/json</code> returns the current topology and up to ${http.recent} recent events, oldest first. The event list can be incomplete if history is unavailable.</p>
  ${block("Response", http.snapshotType)}
@@ -494,7 +507,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <p>Ignore keepalive comments every ${http.heartbeatMs / 1000} seconds. Live updates can lack an <code>entryId</code>. <code>lastEntryId</code> records the highest entry ID observed at snapshot time.</p>
  ${block("Events", http.eventTypes)}
  ${related('<a href="#server/mesh-stream.ts">Handler and types</a>', '<a href="#server/origin.ts">Web access rules</a>')}`,
-		"server/mesh-stream.ts",
+		"log.ts",
 	);
 	page(
 		modules,
@@ -884,6 +897,7 @@ function readmeProblems(): string[] {
 const REQUIRED_ANCHORS = [
 	"introduction", "system-map", "quickstart", "architecture", "codemode", "activity", "models",
 	"http-reference", "http-mesh-snapshot", "http-mesh-stream",
+	"http-config", "http-config-file", "http-config-evidence",
 	"view-room-artifact", "view-thread-worker", "view-pi-vs-durable", "view-mcp-rex-tailscale",
 	"codemode-context-boundary", "codemode-parallel", "codemode-sql", "codemode-system-one", "classify", "codemode-branch",
 	"codemode-recursive", "codemode-replay", "codemode-pilot", "codemode-live-wiring", "pilot-whole", "pilot-codemode",

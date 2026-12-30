@@ -47,6 +47,8 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		assert.ok(http);
 		for (const word of ["GET /api/mesh/snapshot", "GET /api/mesh/stream", "mesh:snapshot", "mesh:event", "lastEntryId: number", "live?: boolean", "entryId?: number", "MeshClientGrant"])
 			assert.ok(http.includes(word), word);
+		for (const word of ["GET /api/config</a>", "GET /api/config/file", "GET /api/config/evidence", "?all=1", "?ir=0", "?days=7", "ir: ConfigSourceMeta", "pendingRestart: Path[]", "drift: Change[]", "windowDays: number"])
+			assert.ok(http.includes(word), word);
 		assert.doesNotMatch(http, /\[(type omitted|unresolved)\]/);
 		const modules = new Map([...text.matchAll(/<script type="application\/json" data-module="([^"]+)">([^<]*)<\/script>/g)].map(m => [m[1], JSON.parse(m[2])]));
 		const aliases = JSON.parse(text.match(/<script type="application\/json" id="module-aliases">([^<]*)<\/script>/)[1]);
