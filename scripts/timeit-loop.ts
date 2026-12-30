@@ -70,21 +70,28 @@ export function baseCommit(root: string, head: string): string {
 	return git(root, "rev-parse", "--verify", "-q", head + "^") ?? head;
 }
 
-/** Runs TypeScript the way the repo does: bun where installed, else Node's type stripping. */
-export function tsRunner(bun = has("bun")): string[] {
-	return bun ? ["bun"] : [process.execPath, "--experimental-strip-types", "--no-warnings"];
+/** The Node to run Node-only commands with: this process's own, or the one on PATH under Bun, whose execPath is bun itself. */
+export function nodeBinary(versions: Readonly<Record<string, string | undefined>> = process.versions, execPath = process.execPath, onPath: (cmd: string) => boolean = has): string | undefined {
+	if (!("bun" in versions)) return execPath;
+	return onPath("node") ? "node" : undefined;
 }
 
-export function phases(opts: { root: string; base: string; head: string; bun: boolean; webModules: boolean }): Phase[] {
-	const node = [process.execPath, "--experimental-strip-types", "--no-warnings"];
-	const nodeTest = (file: string): Phase => ({ name: file, steps: [[...node, "--test", file]] });
+/** Runs TypeScript the way the repo does: bun where installed, else Node's type stripping. */
+export function tsRunner(bun = has("bun"), node = nodeBinary() ?? "node"): string[] {
+	return bun ? ["bun"] : [node, "--experimental-strip-types", "--no-warnings"];
+}
+
+export function phases(opts: { root: string; base: string; head: string; bun: boolean; node: string | undefined; webModules: boolean }): Phase[] {
+	const node = opts.node ?? "node";
+	const noNode = opts.node ? undefined : "node is not installed";
+	const nodeTest = (file: string): Phase => ({ name: file, steps: [[node, "--experimental-strip-types", "--no-warnings", "--test", file]], missing: noNode });
 	return [
-		{ name: "change-scope", steps: [[...tsRunner(opts.bun), "scripts/change-scope.ts", "--base", opts.base, "--head", opts.head, "--json"]] },
+		{ name: "change-scope", steps: [[...tsRunner(opts.bun, node), "scripts/change-scope.ts", "--base", opts.base, "--head", opts.head, "--json"]] },
 		{
 			// package.json's docs:check, step by step. --check writes nothing: it compares the render with the checkout.
 			name: "docs:check",
-			steps: [["bun", "scripts/build-docs.ts", "--check"], [process.execPath, "--check", "scripts/docs/client.js"], [process.execPath, "--check", "scripts/docs/dev.mjs"]],
-			missing: !opts.bun ? "bun is not installed" : !opts.webModules ? "web/node_modules is not installed" : undefined,
+			steps: [["bun", "scripts/build-docs.ts", "--check"], [node, "--check", "scripts/docs/client.js"], [node, "--check", "scripts/docs/dev.mjs"]],
+			missing: !opts.bun ? "bun is not installed" : !opts.webModules ? "web/node_modules is not installed" : noNode,
 		},
 		// The test inventory runs scripts/ suites under node.
 		nodeTest("scripts/docs/data.test.ts"),
@@ -147,7 +154,7 @@ export function timeLoop(opts: { root?: string; runs?: number; only?: readonly s
 	const head = git(root, "rev-parse", "HEAD") ?? "";
 	const base = head ? baseCommit(root, head) : "";
 	const bun = has("bun");
-	const all = phases({ root, base, head, bun, webModules: existsSync(join(root, "web/node_modules/typescript/lib/typescript.js")) });
+	const all = phases({ root, base, head, bun, node: nodeBinary(), webModules: existsSync(join(root, "web/node_modules/typescript/lib/typescript.js")) });
 	const chosen = opts.only?.length ? all.filter((p) => opts.only!.includes(p.name)) : all;
 	const home = mkdtempSync(join(tmpdir(), "timeit-loop-"));
 	const env = { ...process.env, ...READ_ENV, LOG_HOME: home, REXCEL_HOME: home, LOG_INSTANCE: join(home, "instance") };
@@ -203,7 +210,7 @@ if (isMain) {
 	}
 	if (args.list) {
 		const head = git(ROOT, "rev-parse", "HEAD") ?? "";
-		const list = phases({ root: ROOT, base: head ? baseCommit(ROOT, head) : "", head, bun: has("bun"), webModules: existsSync(join(ROOT, "web/node_modules/typescript/lib/typescript.js")) })
+		const list = phases({ root: ROOT, base: head ? baseCommit(ROOT, head) : "", head, bun: has("bun"), node: nodeBinary(), webModules: existsSync(join(ROOT, "web/node_modules/typescript/lib/typescript.js")) })
 			.filter((p) => !args.only.length || args.only.includes(p.name))
 			.map((p) => ({ name: p.name, commands: p.steps.map((s) => s.join(" ")), ...(p.missing ? { skipped: p.missing } : {}) }));
 		console.log(args.json ? JSON.stringify(list) : list.map((p) => `${p.name}${p.skipped ? ` (skipped: ${p.skipped})` : ""}\n  ${p.commands.join("\n  ")}`).join("\n"));
