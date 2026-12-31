@@ -205,7 +205,7 @@ describe("Multiplexer (id plex): the workers' own sidebar surface", () => {
     expect(p.label).toBe("Multiplexer")
     expect(p.aliases[0]).toBe("multiplexer")
     expect(p.icon).toBe("plex")
-    expect(p.hint).toBe("Workers, Rexcel jobs and Rex terminals")
+    expect(p.hint).toBe("Workers, jobs and Rex terminals")
     for (const a of ["multiplexer", "plex", "workers", "rex", "rexcel", "cels", "jobs", "terminals"]) expect(p.aliases).toContain(a)
     expect(SIDEBAR_PRESETS.find((x) => x.id === "system")!.hint).toBe("Settings, memory and Design Kit")
     expect(presetItem("workers")).toEqual({ id: "plex", label: "Multiplexer", icon: "plex", target: { kind: "plex" } })

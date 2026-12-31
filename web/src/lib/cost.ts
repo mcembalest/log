@@ -36,7 +36,7 @@ export const niceTicks = (max: number, n = 4) => {
 }
 export const axisUsd = (v: number) => (v === 0 ? "$0" : v >= 1 ? `$${+v.toFixed(v >= 10 ? 0 : 1)}` : `$${+v.toFixed(v >= 0.1 ? 2 : 3)}`)
 
-// Overall cost: log's own calls plus Claude Code's (Rexcel workers and every other session), for any bucket, day or
+// Overall cost: log's own calls plus Claude Code's (Workers and every other session), for any bucket, day or
 // window of /api/cost/daily. The one figure every cost view shows; the split stays inside "What it was spent on".
 export const overall = (b?: { total: number; claudeCode?: { total: number } | null } | null) => (b ? b.total + (b.claudeCode?.total ?? 0) : 0)
 // Tokens (fresh in, cache read and write, out) of the same bucket, log's plus Claude Code's.

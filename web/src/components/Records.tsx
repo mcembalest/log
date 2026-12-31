@@ -100,7 +100,7 @@ export default function Records({ name, day, args, onClose }: { name: string; da
     fetchQ(name, day, true, args).then(setQ, () => setQ(null))
   }, [name, day, args])
   // A row names its entry as entry, e, or id with kind "turn" (cost-items); a job's row shows itself (its record is a
-  // file in ~/.rexcel/jobs, already flattened into the row).
+  // file in ~/.log-server/jobs, already flattened into the row).
   const entryOf = (r: Row) =>
     typeof r.entry === "number" ? r.entry : typeof r.e === "number" ? r.e : r.kind === "turn" && typeof r.id === "number" ? r.id : undefined
   return (

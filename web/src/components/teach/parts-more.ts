@@ -24,7 +24,7 @@ export const MORE: Part[] = [
     sub: "every minute",
     lines: [
       "It asks /api/health each minute and pushes the user after two misses, and beats to a dead-man on Cloudflare that pushes them when the mini itself goes quiet for 15 minutes.",
-      "The device custodian reads host pressure, reaps verified orphaned test runners, and reports worktrees or contained folders gone a week stale; only with the operator's custodian.scheduledTidy opt-in (off by default) does it run rexcel tidy's passes, at most daily, while Log is healthy and the host nominal. Scratch is only reported.",
+      "The device custodian reads host pressure, reaps verified orphaned test runners, and reports worktrees or contained folders gone a week stale; only with the operator's custodian.scheduledTidy opt-in (off by default) does it run job tidy, at most daily, while Log is healthy and the host nominal. Scratch is only reported.",
     ],
     links: [{ file: "server/watchdog.ts", sym: "push", does: "the push" }, { file: "deadman/worker.ts", sym: "LATE", does: "the dead-man" }, { file: "server/custodian.ts", sym: "reapCustodian", does: "orphan reaper & host vitals" }],
   },

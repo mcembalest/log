@@ -1,4 +1,4 @@
-// Plex: where the workers live. The live Rexcel sheet (components/Sheet): every cel, job and background run, and
+// Plex: where the workers live. The live Workers sheet (components/Sheet): every cel, job and background run, and
 // each one's Rex terminal. Opens at #plex and #plex/<cel>; the legacy #sheet, #workers and #system/workers land here
 // too (lib/modals). How the workers are set up (models, accounts, limits: config Nix defines) stays in System /
 // Settings, one click away from the header, so the line between the config and the live runtime is plain.
