@@ -14,6 +14,7 @@ import { useMobile } from "@/lib/mobile"
 import { postQueueAction, threadEndpoints, type QueueActionResult, type QueueActions, type SendMode } from "@/lib/send"
 import type { ReplyTo, Queued, Message } from "@/lib/chat-types"
 import { hasLive, hasWide, Prose } from "@/components/Prose"
+import { inLiveBlock } from "@/lib/liveSend"
 import { toast } from "sonner"
 
 // How wide a bubble may grow. Plain text keeps a readable measure: 78% of the column, and never past about 90
@@ -102,7 +103,8 @@ function useGestures(onReply: () => void, onMenu: (x: number, y: number) => void
   }
   const handlers = {
     onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType !== "touch") return
+      // A touch on a live block (dragging its controls, its Expand) is the block's, never a swipe or a long press.
+      if (e.pointerType !== "touch" || inLiveBlock(e.target)) return
       const { clientX: x, clientY: y } = e
       touch.current = {
         x, y, id: e.pointerId,

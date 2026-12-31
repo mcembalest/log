@@ -77,6 +77,18 @@ export const liveHeight = (asked: number, mobile = false, maxH?: number) => {
   }
   return `min(${capped}px, ${LIVE_CAP * 100}${mobile ? "dvh" : "vh"})`
 }
+// Whether a block asks for more height than its slot gives it (the same cap liveHeight draws with), so the rest scrolls
+// inside the frame and the view says there is more below.
+export const liveOverflows = (asked: number, maxH: number | undefined, viewport: number): boolean => {
+  const cap = typeof maxH === "number" && Number.isFinite(maxH) && maxH > 0 ? maxH : LIVE_CAP * viewport
+  return Number.isFinite(asked) && Math.ceil(asked) > Math.round(cap) + 1
+}
+
+// A pointer event that starts inside a live block (LiveBlock's data-live-block wrapper) is the block's own: the bubble's
+// swipe-to-reply and long-press menu leave it alone (Message.tsx useGestures).
+export const inLiveBlock = (target: unknown): boolean =>
+  !!target && typeof (target as Element).closest === "function" && !!(target as Element).closest("[data-live-block]")
+
 export const liveHeightPx = (asked: number, viewport: number) => Math.min(Math.max(0, Math.ceil(asked)), Math.floor(LIVE_CAP * viewport))
 
 // Injected ahead of every ```live block: Log's light/dark design tokens plus every coexisting `[data-scheme="<id>"]`
@@ -87,6 +99,52 @@ export const liveHeightPx = (asked: number, viewport: number) => Math.min(Math.m
 import type { LogLayoutSnapshot } from "./log-layout-ir.ts"
 import { MEDIA_OBSERVER_SCRIPT } from "./media-use.ts"
 import { BUILTIN_SCHEMES, DEFAULT_VISUAL_IDENTITY, renderVisualCss, SAFE_SCHEME_ID_RE } from "./visual-tokens.ts"
+
+// A block written without a viewport meta lays out at a phone's 980px default on some engines; give it one unless it has
+// its own.
+export const LIVE_VIEWPORT_META = `<meta name="viewport" content="width=device-width,initial-scale=1">`
+const HAS_VIEWPORT = /<meta\b[^>]*\bname\s*=\s*["']?viewport\b/i
+export const withViewportMeta = (html: string): string => (HAS_VIEWPORT.test(html) ? "" : LIVE_VIEWPORT_META)
+
+// The whole srcdoc of a block: its doctype first (if any), a viewport meta when it has none, the bridge, then its own HTML.
+export function liveSrcDoc(html: string, opts: Parameters<typeof buildLiveBridge>[0] = {}): string {
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? ""
+  return doctype + withViewportMeta(html) + buildLiveBridge(opts) + html.slice(doctype.length)
+}
+
+// A narrow frame (a phone, or any frame this wide or less) fits a block wider than itself to its width by scaling, never
+// below FIT_MIN; expanded over the whole view it draws 1:1.
+export const FIT_MAX_W = 560
+export const FIT_MIN = 0.45
+
+// Pure helpers the bridge runs inside the frame (as source, so a test can run the very same code: live-mobile-fit.test.ts).
+// - liveFitScale: the scale that fits natural width natW into availW (1 when it already fits, within 2px).
+// - liveScaledHeight: the visual height of natH at scale s, what the frame reports while scaled.
+// - measureLiveContentHeight: how tall the block's content is, from layout (offset*) values so a fit transform doesn't
+//   change it, and from body's own box and its children's bottoms, never documentElement.scrollHeight (which never
+//   drops below the frame's own height, so a block could only grow). A block whose roots are height: 100% measures as
+//   the frame, and keeps its height.
+export const LIVE_FIT_JS = String.raw`
+const liveFitScale = (natW, availW, min = ${FIT_MIN}) =>
+  natW > 0 && availW > 0 && natW > availW + 2 ? Math.max(min, availW / natW) : 1;
+const liveScaledHeight = (natH, s) => Math.ceil(Math.max(0, natH) * (s > 0 && s < 1 ? s : 1));
+const measureLiveContentHeight = (doc) => {
+  const root = doc.documentElement, body = doc.body, view = doc.defaultView;
+  if (!body) return Math.ceil(root ? root.getBoundingClientRect().height : 0);
+  const px = (v) => parseFloat(v) || 0;
+  const bs = view.getComputedStyle(body);
+  let h = px(bs.marginTop) + body.offsetHeight + px(bs.marginBottom);
+  const tail = px(bs.paddingBottom) + px(bs.borderBottomWidth) + px(bs.marginBottom);
+  for (const el of body.children) {
+    const cs = view.getComputedStyle(el);
+    if (cs.display === "none" || cs.position === "fixed") continue;
+    const top = typeof el.offsetTop === "number" ? el.offsetTop : el.getBoundingClientRect().top + view.scrollY;
+    const height = typeof el.offsetHeight === "number" ? el.offsetHeight : el.getBoundingClientRect().height;
+    h = Math.max(h, top + height + px(cs.marginBottom) + tail);
+  }
+  return Math.ceil(h);
+};
+`
 
 export function buildLiveBridge({
   dark = false,
@@ -126,15 +184,25 @@ export function buildLiveBridge({
 :where(*,*::before,*::after){box-sizing:border-box}
 :where(html){background:transparent;color:var(--fg);font:14px/1.4 var(--font-sans);-webkit-font-smoothing:antialiased}
 html{overscroll-behavior:auto}
-:where(body){margin:0;background:transparent;color:var(--fg)}
+:where(body){margin:0;background:transparent;color:var(--fg);overflow-wrap:anywhere}
 :where(svg){max-width:100%;height:auto}
+:where(canvas,img,video){max-width:100%;height:auto}
+:where(pre,table){max-width:100%;overflow-x:auto}
+html.log-fit-w{overflow-x:hidden}
+html.log-fit-pan{overflow-x:auto}
+html.log-fit-w body{width:var(--log-fit-w)!important;max-width:none!important}
+html.log-fit body{transform:scale(var(--log-fit-s));transform-origin:0 0;margin-bottom:var(--log-fit-mb,0px)!important}
+html.log-fit-fill body{height:var(--log-fit-h)!important}
 :where(button,input,select){font:inherit;color:inherit}
 :where([data-drag],[data-interactive]){touch-action:none;user-select:none;-webkit-user-select:none}
 .log-live-err{margin:8px 0 0;padding:6px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--viz-2) 35%,transparent);background:color-mix(in srgb,var(--viz-2) 10%,transparent);color:var(--fg);font:12px/1.35 var(--font-mono)}
 </style>
 <script>
 (() => {
+${LIVE_FIT_JS}
   const root = document.documentElement;
+  let fitS = 1; // the scale the block is drawn at to fit a narrow frame (1: native)
+  let expanded = false;
   const listeners = new Set();
   const layoutListeners = new Set();
   let theme = ${JSON.stringify(initTheme)};
@@ -161,7 +229,8 @@ html{overscroll-behavior:auto}
   addEventListener("message", (e) => {
     const m = e.data;
     if (!m || typeof m !== "object") return;
-    if (m.type === "log:theme") applyTheme(m.dark ? "dark" : "light", typeof m.mobile === "boolean" ? m.mobile : isMobile);
+    if (m.type === "log:theme") { applyTheme(m.dark ? "dark" : "light", typeof m.mobile === "boolean" ? m.mobile : isMobile); schedule(); }
+    else if (m.type === "log:expand-state") { expanded = !!m.expanded; schedule(); }
     else if (m.type === "log:visual") {
       if (typeof m.css === "string") {
         const s = document.getElementById("log-visual-tokens");
@@ -176,6 +245,7 @@ html{overscroll-behavior:auto}
         if (typeof m.geometry.mobile === "boolean") {
           isMobile = m.geometry.mobile;
           root.dataset.mobile = isMobile ? "1" : "0";
+          schedule();
         }
         for (const fn of layoutListeners) { try { fn(layoutSnap); } catch {} }
       }
@@ -222,9 +292,10 @@ html{overscroll-behavior:auto}
   const onResizeEl = (el, fn) => {
     if (!el || typeof fn !== "function") return () => {};
     const notify = () => {
+      // In layout px: a fit scale on body shrinks the rect, not the element's own drawing space.
       const rect = el.getBoundingClientRect();
-      const w = rect.width || el.clientWidth || 0;
-      const h = rect.height || el.clientHeight || 0;
+      const w = rect.width / fitS || el.clientWidth || 0;
+      const h = rect.height / fitS || el.clientHeight || 0;
       if (w < 1 || h < 1) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       if (el.tagName === "CANVAS") {
@@ -246,9 +317,10 @@ html{overscroll-behavior:auto}
     let state = null;
     const pt = (e) => {
       const rect = el.getBoundingClientRect();
-      const x = e.clientX - rect.left, y = e.clientY - rect.top;
-      const nx = rect.width > 0 ? Math.max(0, Math.min(1, x / rect.width)) : 0;
-      const ny = rect.height > 0 ? Math.max(0, Math.min(1, y / rect.height)) : 0;
+      // x, y in the element's own layout px (exact under a fit scale too); nx, ny as fractions of it.
+      const x = (e.clientX - rect.left) / fitS, y = (e.clientY - rect.top) / fitS;
+      const nx = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
+      const ny = rect.height > 0 ? Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)) : 0;
       return { x, y, nx, ny, rect, pointerType: e.pointerType || "mouse", event: e };
     };
     const down = (e) => {
@@ -308,7 +380,12 @@ html{overscroll-behavior:auto}
     send: (text) => parent.postMessage({ type: "log:send", text: String(text), act: act() }, "*"),
     open: (href) => parent.postMessage({ type: "log:open", href: String(href), act: act() }, "*"),
     expand: (on = true) => parent.postMessage({ type: "log:expand", on: !!on, act: act() }, "*"),
-    resize: (height) => parent.postMessage({ type: "log:resize", height }, "*"),
+    // resize(h): this tall (in the block's own px; scaled with it when fit). resize(): measure the content now and size
+    // to it, going back to auto-sizing.
+    resize: (height) => {
+      if (typeof height === "number" && Number.isFinite(height)) parent.postMessage({ type: "log:resize", height: Math.ceil(height * fitS) }, "*");
+      else update(true);
+    },
   };
   const showErr = (msg) => {
     const mount = () => {
@@ -320,10 +397,70 @@ html{overscroll-behavior:auto}
     };
     if (document.body) mount(); else addEventListener("DOMContentLoaded", mount, { once: true });
   };
+  // Auto-sizing and fit-to-width, once a frame after a load, a resize (of the frame, body, or a top-level child) or a DOM
+  // change. Each pass first drops any fit, so it measures the block's natural width and height; reports only changes.
+  let lastSent = -1, lastS = 1, raf = 0;
+  const update = (reset) => {
+    raf = 0;
+    const body = document.body;
+    if (!body) return;
+    root.classList.remove("log-fit", "log-fit-w", "log-fit-fill", "log-fit-pan");
+    const availW = root.clientWidth || innerWidth;
+    let s = 1;
+    if (!expanded && (innerWidth <= ${FIT_MAX_W} || isMobile)) {
+      const natW = Math.max(body.scrollWidth, root.scrollWidth);
+      s = liveFitScale(natW, availW);
+      if (s < 1) {
+        root.style.setProperty("--log-fit-w", natW + "px");
+        root.classList.add("log-fit-w");
+        // Still too wide at the smallest scale: let the rest be panned to, not clipped.
+        if (natW * s > availW + 2) root.classList.add("log-fit-pan");
+      }
+    }
+    const natH = measureLiveContentHeight(document);
+    let h = natH;
+    if (s < 1) {
+      // Content that follows the frame's height (height: 100% roots, 100vh) would shrink by s on every pass; once it is
+      // seen tracking the height it was given, fill the frame with it instead of resizing the frame again.
+      const tied = lastS < 1 && Math.abs(natH - innerHeight) <= 1 && Math.abs(lastSent - innerHeight) <= 1;
+      if (tied) {
+        root.style.setProperty("--log-fit-h", innerHeight / s + "px");
+        root.classList.add("log-fit-fill");
+        h = innerHeight;
+      } else h = liveScaledHeight(natH, s);
+      root.style.setProperty("--log-fit-s", String(s));
+      root.style.setProperty("--log-fit-mb", (tied ? innerHeight / s : natH) * (s - 1) + "px");
+      root.classList.add("log-fit");
+    }
+    fitS = s;
+    lastS = s;
+    if (reset || Math.abs(h - lastSent) >= 1) {
+      lastSent = h;
+      parent.postMessage({ type: "log:resize", height: h, auto: true, reset: !!reset }, "*");
+    }
+  };
+  const schedule = () => { if (!raf) raf = requestAnimationFrame(() => update(false)); };
+  const ro = new ResizeObserver(schedule);
+  ro.observe(root);
+  const watchBody = () => {
+    if (!document.body) return;
+    ro.observe(document.body);
+    for (const el of document.body.children) ro.observe(el);
+  };
+  // Attributes on html are ours (fit classes and properties, theme, scheme): not the block changing, and watching them
+  // would make every pass schedule the next.
+  new MutationObserver((records) => {
+    if (records.every((r) => r.type === "attributes" && r.target === root)) return;
+    if (records.some((r) => r.type === "childList" && r.target === document.body)) watchBody();
+    schedule();
+  }).observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
+  addEventListener("DOMContentLoaded", () => { watchBody(); schedule(); });
+  addEventListener("load", schedule);
+  document.addEventListener("load", schedule, true); // an image or other element inside it loaded
+  addEventListener("resize", schedule);
   addEventListener("error", (e) => showErr(e.message || (e.error && e.error.message)));
   addEventListener("unhandledrejection", (e) => showErr(e.reason && (e.reason.message || e.reason)));
 })();
-new ResizeObserver(() => parent.postMessage({ type: "log:resize", height: Math.ceil(document.documentElement.getBoundingClientRect().height), auto: true }, "*")).observe(document.documentElement);
 addEventListener("keydown", (e) => { if (e.key === "Escape") setTimeout(() => e.defaultPrevented || parent.postMessage({ type: "log:escape" }, "*")); });
 </script>
 ${MEDIA_OBSERVER_SCRIPT}

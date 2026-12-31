@@ -246,6 +246,15 @@
     background: var(--background);
 }
 
+/* A block taller than its slot fades out at the bottom (its frame scrolls), into the bubble's tone, or the page's in a viewer. */
+.live-more {
+    background: linear-gradient(to top, var(--live-more-bg, var(--muted)), transparent);
+    opacity: 0.85;
+}
+.typeset-docs .live-more {
+    --live-more-bg: var(--background);
+}
+
 /* The phone layout (see useMobile): no page bounce behind the app, overlays clear of the notch and home bar. */
 html[data-mobile],
 html[data-mobile] body {
