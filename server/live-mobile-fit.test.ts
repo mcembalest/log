@@ -263,3 +263,15 @@ test("the more-below indicator uses the same cap liveHeight draws with", () => {
 	assert.equal(liveOverflows(600, undefined, 844), true);
 	assert.equal(liveOverflows(500, undefined, 844), false);
 });
+
+test("a block too wide even at the smallest scale can be panned to, not clipped", () => {
+	const floored = fakeFrame({ innerWidth: 354, natW: 1200, body: { offsetHeight: 100 }, children: [child(0, 100)] });
+	floored.load();
+	floored.flush();
+	assert.equal(floored.props["--log-fit-s"], String(FIT_MIN));
+	assert.ok(floored.classes.has("log-fit-pan"));
+	const fits = fakeFrame({ innerWidth: 354, natW: 600, body: { offsetHeight: 100 }, children: [child(0, 100)] });
+	fits.load();
+	fits.flush();
+	assert.ok(!fits.classes.has("log-fit-pan"));
+});

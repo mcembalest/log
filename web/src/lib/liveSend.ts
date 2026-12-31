@@ -189,6 +189,7 @@ html{overscroll-behavior:auto}
 :where(canvas,img,video){max-width:100%;height:auto}
 :where(pre,table){max-width:100%;overflow-x:auto}
 html.log-fit-w{overflow-x:hidden}
+html.log-fit-pan{overflow-x:auto}
 html.log-fit-w body{width:var(--log-fit-w)!important;max-width:none!important}
 html.log-fit body{transform:scale(var(--log-fit-s));transform-origin:0 0;margin-bottom:var(--log-fit-mb,0px)!important}
 html.log-fit-fill body{height:var(--log-fit-h)!important}
@@ -403,7 +404,7 @@ ${LIVE_FIT_JS}
     raf = 0;
     const body = document.body;
     if (!body) return;
-    root.classList.remove("log-fit", "log-fit-w", "log-fit-fill");
+    root.classList.remove("log-fit", "log-fit-w", "log-fit-fill", "log-fit-pan");
     const availW = root.clientWidth || innerWidth;
     let s = 1;
     if (!expanded && (innerWidth <= ${FIT_MAX_W} || isMobile)) {
@@ -412,6 +413,8 @@ ${LIVE_FIT_JS}
       if (s < 1) {
         root.style.setProperty("--log-fit-w", natW + "px");
         root.classList.add("log-fit-w");
+        // Still too wide at the smallest scale: let the rest be panned to, not clipped.
+        if (natW * s > availW + 2) root.classList.add("log-fit-pan");
       }
     }
     const natH = measureLiveContentHeight(document);
