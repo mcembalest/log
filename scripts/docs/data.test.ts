@@ -142,7 +142,20 @@ describe("docs data modules", () => {
 		const home = page("introduction");
 		assert.match(home, /long-term goals[\s\S]*<figure class="hero-figure"><img[\s\S]*id="quickstart"[\s\S]*class="file-versions" data-roles="diagram" href="#files-artifacts"/);
 		assert.deepEqual([...home.matchAll(/data-version="(\d+)"/g)].map(m => m[1]), ["1", "2", "3", "4"]);
-		assert.doesNotMatch(home, /system-map|System map/);
+		assert.doesNotMatch(home, /system-map|System map|tailscale serve status|host\.ts run/);
+		for (const id of ["connect-a-model-account", "set-up-private-access"]) {
+			assert.ok(home.includes(`href="#${id}"`));
+			assert.ok(page("running-your-own").includes(`id="${id}"`));
+		}
+		assert.ok(page("running-your-own").includes("tailscale serve status"));
+		assert.ok(page("running-your-own").includes("bun scripts/host.ts run"));
+		assert.ok(!home.includes("Threads can communicate"));
+		assert.ok(page("architecture").includes("Threads can communicate"));
+		const sql = page("architecture").split('id="fig-sql"')[1].split("</figure>")[0];
+		assert.ok(sql.includes("SQL inside JavaScript (1 node, 0 internal wires)"));
+		assert.ok(sql.includes("Nodes and wires (1 node, 0 internal wires)"));
+		assert.ok(!page("running-your-own").includes("LOG_DUCKDB_BIN"));
+		assert.ok(page("architecture").split('id="codemode-sql"')[1].split('id="fig-sql"')[0].includes("LOG_DUCKDB_BIN"));
 		assert.equal(html.split('<figure class="hero-figure"><img').length - 1, 1);
 		assert.ok(home.includes(Buffer.from(read("web/src/components/teach/thread-map.svg")).toString("base64")));
 		assert.ok(page("api-reference").includes('id="system-map"'));

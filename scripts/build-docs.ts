@@ -240,6 +240,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const overviewAlt = required(readme.match(/^!\[(.+)\]\(docs\/thread-overview\.svg\)$/m)?.[1], "README thread overview");
 	const overview = `<figure class="hero-figure" data-diagram="thread-overview"><img alt="${esc(overviewAlt)}" src="${svg(overviewSvg)}"></figure>`;
 	const [rooms, workerLead] = paragraphs(readme, "How it works");
+	const [durableThreads, communication] = authorParts(required(rooms, "README.md — threads"));
+	required(communication, "README.md — thread communication");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
@@ -268,7 +270,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 
 	const quick = section(readme, "Quickstart");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
-	const linked = (line: string) => inline(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
+	const linked = (line: string) => inline(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>')
+		.replaceAll('href="https://mcembalest.github.io/log/#', 'href="#');
 	const steps = (source: string) => source.split(/\n\n+/).map(part => {
 		const code = /^`{3}(sh|json)\n([^]*?)\n`{3}$/.exec(part.trim());
 		return code ? block(code[1] === "sh" ? "Terminal" : "JSON", code[2]) : `<p>${linked(part.trim())}</p>`;
@@ -317,7 +320,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		`
  ${prose(goal, true)}
  <div id="workspace">
- ${prose(rooms)}
+ ${prose(durableThreads)}
  ${figure("introduction")}
  </div>
  ${heading("quickstart", "Quickstart")}
@@ -326,7 +329,6 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${block("Terminal", setup)}
  <p id="open">${linked(quick.split("```").at(-1)!.trim())}</p>
  ${figure("introduction", 1)}
- ${related('<a href="#prebuilt-setup">Prebuilt setup</a>', '<a href="#instances">Private instances</a>')}
  <span id="primitives"></span>`,
 		"README.md",
 	);
@@ -335,8 +337,9 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"running-your-own",
 		`
  ${prose(access, true)}
- ${heading("runtime", "Connecting devices")}
- <p>Start Log on the host where its histories are stored. A phone, laptop or desktop can open the same instance over a private connection. See the <a href="#quickstart">quickstart</a>.</p>
+ ${heading("runtime", "Running Log")}
+ <p>To restart Log after <a href="#quickstart">setup</a>, run <code>bun scripts/host.ts run</code> from the <code>log</code> folder.</p>
+ ${related('<a href="#prebuilt-setup">Prebuilt setup</a>', '<a href="#instances">Private instances</a>')}
  ${heading("connect-a-model-account", "Connect a model account")}
  ${steps(section(design, "Connect a model account"))}
  ${heading("set-up-private-access", "Set up private access")}
@@ -348,7 +351,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 			teachFigure(teachFig["services-up"], "services-up", repo, "Health checks and an optional watchdog."),
 	)}
  ${heading("connecting-ai-clients", "Connecting AI clients")}
- <p><a href="#mcp-setup">Set up MCP</a>. The MCP endpoint is separate from the web interface. A vendor cloud does not acquire access to a private network merely because one of your devices is on it.</p>
+ <p><a href="#mcp-setup">Set up MCP</a>. The MCP endpoint is separate from the web interface. A cloud client needs its own route to the listener.</p>
  ${heading("accounts", "Accounts, models and billing")}
  ${prose(accounts)}
  ${related(`<a href="#account-routing">Account routing</a>`, `<a href="#cfg-threads">Thread configuration</a>`, `<a href="#cfg-workers">Worker configuration</a>`)}
@@ -369,7 +372,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${heading("main-chat", "Main chat")}
  ${prose(roomsOuter)}
  ${heading("thread-map", "Communication between threads")}
- ${prose(roomsMail)}
+ ${prose(communication + " " + roomsMail)}
  <span id="activity"></span>
  ${heading("decisions", "Todos and progress")}
  ${goalProse.map((text) => prose(text)).join("\n")}
@@ -415,6 +418,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${deepFig(
 		"More circuits: SQL, System One, recursive sub-calls, and parsed example",
 		`<h3 id="codemode-sql">SQL inside JavaScript</h3>` +
+			steps(section(design, "SQL inside JavaScript")) +
 			circuitFig("fig-sql", CIRCUITS.sql) +
 			`<h3 id="codemode-system-one">System One: typed questions</h3>` +
 			circuitFig("fig-sys1", CIRCUITS.sys1) +
@@ -440,12 +444,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${heading("files-artifacts", "Files and their development")}
  ${prose(fileDevelopment)}
  ${figure("files-folders")}
- ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file has one home folder, one thread and a history of versions. Other folders can reference the same file.")}
+ ${teachFigure(teachFig.artifacts, "artifacts", repo, "One file thread records successive versions of the file.")}
  ${heading("file-sharing", "Public sharing")}
  <p>With <a href="#plugin-sharing">sharing</a> installed, you can publish a file version. Use <strong>Sync live version</strong> to update the same URL. Enabling a link preview makes the title and image public.</p>
  ${heading("library", vocabulary.library.title)}
  ${prose(library)}
- <p>The Library catalogues outside reading material such as books, articles, project documentation and historical scans.</p>
  ${related(`<a href="#library/reading.ts">Reading</a>`, `<a href="#mod-${vocabulary.library.id}">${esc(vocabulary.library.title)}</a>`)}`,
 		"docs/Log.md",
 	);
@@ -458,7 +461,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${related('<a href="#workers/runner.ts">Worker runner</a>', '<a href="#worker-jobs">Worker jobs</a>')}
  <span id="view-thread-worker"></span>
  ${heading("worker-start", "Starting and steering workers")}
- ${teachFigure(teachFig.workers, "workers", repo, "A thread can delegate work to a worker. The job record keeps its result. Landing a branch is a separate step.")}
+ ${teachFigure(teachFig.workers, "workers", repo, "A thread can start a worker and read the result from the job record. Landing a branch is a separate step.")}
  ${heading("worker-parallel", "Parallel and dependent work")}
  ${prose(workerParallel)}
  ${heading("worker-results", "Results and verification")}
@@ -480,9 +483,9 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  ${prose(pluginsLead, true)}
  ${related('<a href="#private-plugins">Private plugins</a>', '<a href="#mcp-listener">MCP listener</a>', '<a href="#server/plugins.ts">Plugin contracts</a>')}
  ${heading("plugin-options", "Plugin options")}
- <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
+ <p class="prose">Select plugins with <a href="#system.plugins"><code>system.plugins</code></a>. Use <code>LOG_PLUGINS</code> to override the selection at startup.</p>
  <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
- <p>These are configuration options. Availability depends on which plugins the instance registers.</p>
+ <p>The table lists the built-in options. Availability depends on the plugins installed on the host.</p>
  ${pluginContracts.join("\n")}`,
 		"server/plugins.ts",
 	);
@@ -504,16 +507,18 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		modules,
 		"api-reference",
 		`
+ <p class="lead">The docs build indexes routes and tools from the codebase. The module reference draws descriptions from JSDoc comments.</p>
  <div class="links"><a href="#http-reference">HTTP API<span>${routes.length} indexed routes</span></a><a href="#codemode-reference">Native thread and Code Mode tools<span>${nativeTools.length} definitions</span></a><a href="#module-reference">Module reference<span>${count} modules and their declarations</span></a></div>
  ${related('<a href="#system-map">System map</a>', '<a href="#log.ts">Server entrypoint</a>', '<a href="#mcp">MCP</a>', '<a href="#settings">Configuration schema</a>')}`,
 		"log.ts",
 	);
 	chapter(modules, "mcp", `
+ <p class="lead">An MCP client can read a thread’s history, check usage or start a worker. Each client’s grant determines what it can see and do.</p>
  <div class="links">${PUBLICATION.guides.filter(g => g.source.startsWith("mcp-") || g.source === "scoped-mcp").map(g =>
 		`<a href="#${g.id}">${esc(g.title)}</a>`).join("")}<a href="#mcp-reference">Tool reference<span>${mcpTools.size} tools</span></a></div>
  ${related('<a href="#mcp-grants">Grants and permissions</a>', '<a href="#mcp-job-events">Worker status polling</a>', '<a href="#worker-admission">Conditional admission</a>')}
  ${heading("mcp-profiles", "Tools by grant")}
- <p>These examples come from discovery with synthetic grants. Check <code>tools/list</code> on the connected client for its current tools.</p>
+ <p>The lists below use example grants. Call <code>tools/list</code> to see the tools available to your client.</p>
  ${mcpProfiles.map(({ label, tools }) => deepFig(esc(label) + " (" + tools.length + ")",
 		related(...tools.map(t => `<a href="#mcp-${esc(t.name)}"><code>${esc(t.name)}</code></a>`)))).join("")}`, "docs/scoped-mcp.md");
 	for (const guide of PUBLICATION.guides) {
@@ -526,8 +531,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		"MCP tools",
 		`
  <p class="lead">${mcpTools.size} tools from SDK discovery under synthetic grants</p>
- <p>Existing tool and route identifiers retain <code>room</code> for folders and <code>artifact</code> for versioned Log files; these names remain stable for clients.</p>
- <p>Availability depends on the authenticated grant and enabled features. These input schemas are emitted by <code>tools/list</code>; additional authorization and cross-field validation run on the server. Result schemas appear only where declared.</p>
+ <p>In tool and route names, <code>room</code> means folder and <code>artifact</code> means versioned file.</p>
+ <p>Input schemas come from <code>tools/list</code>. The server also checks permissions and validates combinations of fields. Only tools that declare a result schema show one here.</p>
  ${related(`<a href="#mcp-setup">Setup, permissions and events</a>`)}
  ${mcpReference}
  ${source("server/scoped-mcp.ts")}`,
@@ -638,7 +643,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <div class="links">${systems.map(s => `<a href="#mod-${s.id}">${esc(s.title)}<span>${s.modules.length} modules in <code>${esc(s.dir)}/</code></span></a>`).join("")}</div>
  <h2 id="module-coverage">Coverage</h2>
  <p>The reference includes <a href="#log.ts">log.ts</a> and tracked TypeScript, TSX and MJS in the directories above, including nested folders. It excludes tests, fixtures, stories, declarations, build output, dependencies and the two Teach build helpers. Scripts, demos, Vite configuration, specifications, private installations and other languages are outside this reference.</p>
- <p>TypeScript 5.8.3 reads top-level declarations and local links. Inferred signatures use project sources, standard libraries and React types. External package types may be unresolved. An ellipsis marks an abbreviated type. Descriptions come from short JSDoc comments. Private fields and implementation bodies are omitted.</p>`,
+ <p>TypeScript 5.8.3 reads top-level declarations and local links. Inferred signatures use project sources, standard libraries and React types. External package types may be unresolved. An ellipsis marks an abbreviated type. Private fields and implementation bodies are omitted.</p>`,
 	);
 	for (const s of systems) {
 		page(modules, "mod-" + s.id, s.title,
@@ -712,43 +717,19 @@ const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{ id: "long-term-goals", original: "Work on long-term goals in a consistent multi-threaded system with clients across devices and accounts." },
-	{ id: "file-development", editorial: true, original: "A file’s location and its thread are independent. Log can store a file’s contents in its database or link the file to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread." },
-	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point." },
+	{ id: "file-development", editorial: true, original: "Moving a file preserves its thread and version history. Log can store the contents in its database or link to a text file on disk." },
 	{ id: "worker-model-harness-plan", original: "Workers are different from threads though, and both are driven by a model + harness (eg claude code va agy vs pi) + plan (eg pro vs api key), these selections need to be done intelligently and cleanly and compactly", edited: "Workers are different from threads, and both are driven by a model + harness + plan.", requiredQualifiers: ["different from threads", "model + harness + plan"] },
-	{ id: "access", editorial: true, original: "The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host." },
-	{ id: "accounts", editorial: true, original: "Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching." },
-	{ id: "permissions", editorial: true, original: "With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions." },
-	{ id: "thread-messages", editorial: true, original: "Threads can send messages to each other. A message can wake a thread or wait for its next turn." },
-	{ id: "history-independent", editorial: true, original: "The history persists independently of the agent working with it: solid history, liquid agent." },
-	{ id: "library", editorial: true, original: "The library keeps reference material available to the threads that need it." },
+	{ id: "access", editorial: true, original: "Use a browser to open Log on an authorized device. AI clients can connect through MCP." },
+	{ id: "accounts", editorial: true, original: "A route pairs a model with a payer and specifies which hosts can run it. Automatic recovery checks the route before switching." },
+	{ id: "permissions", editorial: true, original: "An owner grant allows a client to address all threads and control workers. A scoped grant specifies which threads and actions the client can access." },
+	{ id: "thread-messages", editorial: true, original: "A message can wake a thread or wait for its next turn." },
+	{ id: "history-independent", editorial: true, original: "Log keeps each thread’s history in SQLite, even when you change agents." },
+	{ id: "library", editorial: true, original: "The Library holds reference material such as books, articles and project documentation. Library files can be kept without a thread." },
 	{ id: "todos", editorial: true, original: "Todos track the work and decisions associated with threads." },
-	{ id: "worker-delegation", editorial: true, original: "A thread can delegate work without losing focus on its own goals. The multiplexer runs work across available machines, with results recorded against the originating work." },
+	{ id: "work-multiplex", original: "Pi Durable defines the thread histories and Rex defines the work multiplex.", edited: "Pi Durable defines the thread histories and Rex multiplexes the work.", requiredQualifiers: ["Pi Durable", "thread histories", "Rex", "work"] },
 	{ id: "worker-parallel", editorial: true, original: "Workers can run in parallel or wait for the results of other workers. Their model, account and execution host can be chosen separately." },
-	{ id: "config-plugins", editorial: true, original: "Configuration defines how an instance runs, independently of its stored history. Plugins extend what Log can do; configuration determines which extensions are enabled." },
-	{
-		id: "history-selectivity",
-		original: "which is more of a passive and accurate historical capture, because organizing the stuff we care about on disk is something more active and selective",
-		edited: "Historical capture is passive and accurate; organizing what matters on disk is more active and selective.",
-		requiredQualifiers: ["passive and accurate", "active and selective"],
-	},
-	{
-		id: "sophistication-per-step",
-		original: "Each step in a sequence of actions, whether from a model or a machine or both, can scale its speed spend and sophistication - plus the sequence can scale such steps on the outside in the root sequence, and recursively inside any subcall",
-		edited: "A sequence of actions can involve a model, a machine, or both. Each step can scale in speed, spend and sophistication.",
-		requiredQualifiers: ["a model, a machine, or both", "speed, spend and sophistication"],
-	},
-	{
-		id: "goal-orientation",
-		original: "it should help the AI itself in every thread realize that despite its training, it is best being constantly steered and reoriented towards the user’s goals and not towads maximizing engagement. Also, the user’s goals are not always well expressed, and the models can really often just run away and be harmfully cluttering and not helpfully proactive, so goal orientation early and often is just basic sense",
-		edited: "Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement.",
-		requiredQualifiers: ["user’s goals", "not towards maximizing engagement"],
-	},
-	{
-		id: "design-config",
-		original: "completely unify a design system driven by our centralized config. This includes colors and fonts, etc. And it also includes ways of arranging things spatially.",
-		edited: "A design system driven by centralized config includes colors, fonts, and ways of arranging things spatially.",
-		requiredQualifiers: ["centralized config", "ways of arranging things spatially"],
-	},
+	{ id: "config-plugins", editorial: true, original: "Choose which plugins to load at startup. Plugins can provide settings, routes and tools. An instance can load its own plugins alongside the standard ones." },
+	{ id: "design-config", editorial: true, original: "The visual settings control colors, fonts and layout." },
 	{
 		id: "threads-abstraction",
 		original:
@@ -763,19 +744,8 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		edited: "Each folder and each file developed in Log has a durable thread.",
 		requiredQualifiers: ["durable thread"],
 	},
-	{
-		id: "artifacts-as-dirs",
-		original: "artifacts live in rooms as files live in dirs, rooms are recursive as dirs are",
-		edited: "Folders are recursive.",
-		requiredQualifiers: ["recursive"],
-	},
-	{
-		id: "codemode-connective-tissue",
-		original:
-			"Code as possible actions: codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.",
-		edited: "Code Mode makes code the connective tissue between an agent's thoughts.",
-		requiredQualifiers: ["connective tissue between an agent's thoughts"],
-	},
+	{ id: "artifacts-as-dirs", editorial: true, original: "Folders can contain other folders." },
+	{ id: "codemode-action", editorial: true, original: "A single block of code can describe a whole sequence of actions and effects.", requiredQualifiers: ["block of code", "actions and effects"] },
 	{
 		id: "main-outer-room",
 		original:
@@ -792,24 +762,16 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["one folder", "referenced from other folders"],
 	},
 	{
-		id: "context-on-disk",
-		original: "solid history liquid agent (harness); I am a massive believer in the value of context accumulation on disk",
-		edited: "Log accumulates context on disk.",
-		requiredQualifiers: ["on disk"],
-	},
-	{
 		id: "context-vs-memory",
 		original:
 			"Context should be short term active working memory understanding, and Memory long term memory and file curation on disk.",
-		edited: "Active context is short-term working memory; Memory is long-term memory and file curation on disk.",
-		requiredQualifiers: ["working memory", "file curation on disk"],
+		edited: "Context is short-term working memory. Long-term memory includes files curated on disk.", requiredQualifiers: ["short-term working memory", "long-term memory", "on disk"],
 	},
 	{
 		id: "codemode-out-of-context",
 		original:
 			"I want to emphasize the power of codemode is out of context processing for everything until a model needs to make the next judgment itself. If it already knows the known unknowns it can still express that in a block of code.",
-		edited: "It keeps processing out of context until a model needs to make the next judgment itself.",
-		requiredQualifiers: ["until a model needs to make the next judgment itself"],
+		edited: "Intermediate results can stay out of context until the model needs to make the next judgment.", requiredQualifiers: ["out of context", "until the model needs to make the next judgment"],
 	},
 	{
 		id: "log-f-config",

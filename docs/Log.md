@@ -8,35 +8,35 @@ Work on long-term goals in a consistent multi-threaded system with clients acros
 
 ## Connecting accounts and devices
 
-The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host.
+Use a browser to open Log on an authorized device. AI clients can connect through MCP.
 
-Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching.
+A route pairs a model with a payer and specifies which hosts can run it. Automatic recovery checks the route before switching.
 
-With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions.
+An owner grant allows a client to address all threads and control workers. A scoped grant specifies which threads and actions the client can access.
 
 ## Connect a model account
 
-In an empty chat, choose Claude (primary or personal) or ChatGPT. Open a second terminal in the Log folder on the host, using the same operating system account that runs Log. Follow the sign-in prompts. For Claude, run the command below.
+In an empty Main chat, choose Claude or ChatGPT. On the host, open a second terminal in the Log folder under the same user account that runs Log. For Claude, run the following command.
 
 ```sh
 bun scripts/login.ts anthropic
 ```
 
-For the personal Claude slot, use `bun scripts/login.ts anthropic-personal`. For ChatGPT, use this command.
+For a personal Claude account, use `bun scripts/login.ts anthropic-personal`. For ChatGPT, run the following command.
 
 ```sh
 bun scripts/login.ts openai
 ```
 
-Keep sign-in links and return URLs private. If a ChatGPT redirect on another device cannot reach 127.0.0.1:1455, paste the full return URL only into the waiting login prompt on the host.
+Follow the sign-in prompts. Keep sign-in links and return URLs private. If a ChatGPT redirect on another device cannot reach 127.0.0.1:1455, paste the full return URL only into the waiting login prompt on the host.
 
-Choose Check account. A new host starts with Opus selected. For ChatGPT, confirm the GPT option to set the thread default. You can also change the selection in System → Settings → Threads → Model and account. A reply confirms access and may count against your plan. Setup and status send no test message.
+Select `Check account`. A new host starts with Opus selected. For ChatGPT, confirm the GPT option to set the thread default. You can also change the selection in System → Settings → Threads → Model and account. A reply confirms access and may count against your plan. Setup and status send no test message.
 
-Run `bun scripts/host.ts status` in a second terminal to check the host, UI and selected model. If sign-in is missing, confirm that both commands use the same host account. The optional DuckDB CLI supports analytics in Code Mode. Install it on the host or set `LOG_DUCKDB_BIN` to an absolute executable path. Log stores its history in SQLite.
+Run `bun scripts/host.ts status` in a second terminal to check the host, UI and selected model. If sign-in is missing, confirm that both commands use the same host account.
 
 ## Set up private access
 
-If the host already has a private address, connect your device to the same tailnet and open the main HTTPS link provided by the owner. A localhost link points to the device itself.
+Connect your device to the host’s private network and open its HTTPS link. With Tailscale Serve, run `tailscale serve status` on the host to find the link. A localhost link points to the device itself.
 
 To configure a new host, install [Tailscale](https://tailscale.com/download) on the host and the devices that should reach it. Join the same tailnet and enable [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates). DNS names appear in public certificate transparency logs; choose a non-sensitive hostname.
 
@@ -65,29 +65,33 @@ The setup command installs the locked dependencies, builds the UI, preserves exi
 
 Main chat sits at the root of the folder tree.
 
-Folders are recursive. A file lives in one folder and can be referenced from other folders.
+Folders can contain other folders. A file lives in one folder and can be referenced from other folders.
 
-A file’s location and its thread are independent. Log can store a file’s contents in its database or link the file to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread.
+Moving a file preserves its thread and version history. Log can store the contents in its database or link to a text file on disk.
 
-Threads can send messages to each other. A message can wake a thread or wait for its next turn.
+A message can wake a thread or wait for its next turn.
 
 ## History and memory
 
-Log accumulates context on disk. The history persists independently of the agent working with it: solid history, liquid agent.
+Log keeps each thread’s history in SQLite, even when you change agents.
 
-Active context is short-term working memory; Memory is long-term memory and file curation on disk. Historical capture is passive and accurate; organizing what matters on disk is more active and selective.
+Context is short-term working memory. Long-term memory includes files curated on disk.
 
-The library keeps reference material available to the threads that need it.
+The Library holds reference material such as books, articles and project documentation. Library files can be kept without a thread.
 
 ## Code Mode
 
-Code Mode makes code the connective tissue between an agent's thoughts. It keeps processing out of context until a model needs to make the next judgment itself.
+A single block of code can describe a whole sequence of actions and effects.
 
-A sequence of actions can involve a model, a machine, or both. Each step can scale in speed, spend and sophistication.
+Intermediate results can stay out of context until the model needs to make the next judgment.
+
+## SQL inside JavaScript
+
+For SQL queries in Code Mode, install the DuckDB CLI on the host or set `LOG_DUCKDB_BIN` to the executable’s absolute path.
 
 ## Work and decisions
 
-Todos track the work and decisions associated with threads. Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement.
+Todos track the work and decisions associated with threads.
 
 ## Workers and the multiplexer
 
@@ -95,9 +99,9 @@ Workers can run in parallel or wait for the results of other workers. Their mode
 
 ## Configuration and extensions
 
-Log = f(config). A design system driven by centralized config includes colors, fonts, and ways of arranging things spatially.
+Log = f(config). The visual settings control colors, fonts and layout.
 
-Configuration defines how an instance runs, independently of its stored history. Plugins extend what Log can do; configuration determines which extensions are enabled.
+Choose which plugins to load at startup. Plugins can provide settings, routes and tools. An instance can load its own plugins alongside the standard ones.
 
 ## Running your own
 

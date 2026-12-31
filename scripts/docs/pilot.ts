@@ -487,6 +487,10 @@ function sys1BodySvg(fan: Sys1Fanout, x: number, y: number, w: number, h: number
 	return out;
 }
 
+// Count the graph edges listed in the details. The renderer adds input and output lines.
+const circuitCounts = (g: JsDataflowGraph) =>
+	`${g.nodes.length} node${g.nodes.length === 1 ? "" : "s"}, ${g.edges.length} internal wire${g.edges.length === 1 ? "" : "s"}`;
+
 export type CircuitSvgOptions = { label: string };
 export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix: string, opts: CircuitSvgOptions): { svg: string; vbW: number; minFont: number } {
 	const id = safeId(idPrefix);
@@ -508,7 +512,7 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 	const size = ` style="max-width: ${Math.round(vbW * 1.2)}px"`;
 	out.push(
 		`<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="log-circuit fig-circuit" viewBox="${x0} ${y0} ${vbW} ${vbH}"${size} role="img" aria-labelledby="${id}-title" data-vbw="${vbW}" data-min-font="${FONT}" data-legible-px="${legibleWidth(vbW, FONT)}">`,
-		`<title id="${id}-title">${esc(`Code Mode circuit of a ${opts.label}: ${g.nodes.length} nodes and ${new Set(L.wires.map((w) => w.id.split("~")[0])).size} wires, parsed by js-dataflow.ts and laid out by dataflow-layout.ts`)}</title>`,
+		`<title id="${id}-title">${esc(`Code Mode circuit: ${opts.label} (${circuitCounts(g)})`)}</title>`,
 	);
 	for (const lp of L.placedLoops)
 		out.push(
@@ -543,7 +547,7 @@ export function circuitLadder(g: JsDataflowGraph, L: CircuitLayout, figId: strin
 	const tone = (n: DataflowNode): LadderItem["tone"] => (role(n) === "write" || role(n) === "gate" ? "alert" : role(n) === "sys1" || role(n) === "sys2" ? "accent" : "fg");
 	return {
 		id: figId,
-		label: `Code Mode circuit of a ${label}, as a list: ${g.nodes.length} nodes, top to bottom, each wire a lane on the left`,
+		label: `Code Mode circuit: ${label} (${circuitCounts(g)}). Read from top to bottom. Wires run down the left.`,
 		items: order.map((n): LadderItem => {
 			const tag = multiplicityTag(renderedMultiplicity(n, L.placedLoops.some((lp) => lp.loopNode.id === n.id)));
 			return { id: n.id, name: title(n), sub: [[n.varName, tag, statusOf(n)].filter(Boolean).join(" ")].filter(Boolean), tone: tone(n), mono: true, role: role(n) };
@@ -572,7 +576,7 @@ export function circuitFigure(figId: string, spec: CircuitSpec, repo: string, sc
 		.map((e) => `<li data-wire="${esc(e.id)}"><code>${esc(e.from)}</code> → <code>${esc(e.to)}</code> <span>${esc(e.kind)}${e.label ? `: ${esc(noMiddot(e.label))}` : ""}</span></li>`)
 		.join("");
 	const details =
-		`<details class="fig-details"><summary>Nodes and wires (${g.nodes.length} nodes, ${g.edges.length} wires)</summary>` +
+		`<details class="fig-details"><summary>Nodes and wires (${circuitCounts(g)})</summary>` +
 		`<h3>Nodes</h3><ol class="fig-list">${nodes}</ol><h3>Wires</h3><ul class="fig-list">${wires}</ul>` +
 		`<p class="fig-pins">${repoLink(repo, "web/src/lib/js-dataflow.ts#buildJsDataflow")} ${repoLink(repo, "web/src/lib/dataflow-layout.ts#layoutCircuit")} ${repoLink(repo, "web/src/lib/circuit-geometry.ts#multiplicityGeometry")}</p></details>`;
 	return figure(figId, "circuit", svg, narrow, legibleWidth(vbW, minFont), details, spec.caption, { label: spec.label, source: spec.script }, scheme ?? spec.scheme);

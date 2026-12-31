@@ -17,7 +17,7 @@ describe("docs/llms.txt", () => {
 	});
 
 	test("opens with the H1 and README.md's first sentence", () => {
-		assert.ok(text.startsWith("# Log\n\n> Log is a multithread system for working with AI across devices and accounts.\n\n## "));
+		assert.ok(text.startsWith("# Log\n\n> Work on long-term goals in a consistent multi-threaded system with clients across devices and accounts.\n\n## "));
 		assert.ok(text.endsWith("\n") && !text.endsWith("\n\n"));
 		assert.equal(readmeSummary("# Log\r\n\r\nVersion 1.2 works. More.\r\n"), "Version 1.2 works.");
 		assert.throws(() => readmeSummary("# Log\n\n## How it works\n"), /must open with/);
@@ -39,7 +39,7 @@ describe("docs/llms.txt", () => {
 	test("rejects edits that break the format or leak something private", () => {
 		const cases: [string, RegExp][] = [
 			[text.replace("# Log", "# Logs"), /first line must be # Log/],
-			[text.replace("multithread", "multi-thread"), /README\.md's first sentence/],
+			[text.replace("long-term goals", "goals"), /README\.md's first sentence/],
 			[text + "Some prose\n", /not an H2 or a file list entry/],
 			[text + "- [Plan](https://mcembalest.github.io/log/ui-modernization-plan.md): A plan\n", /not on the allowlist/],
 			[text.replace(/^- \[README\].*\n/m, ""), /linked once, found 0/],
