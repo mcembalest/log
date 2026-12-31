@@ -6,6 +6,7 @@ import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realp
 import { cpus, freemem, loadavg, tmpdir, totalmem } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { parsePsOutput } from "../workers/process-tree.ts";
+import { pluginConf } from "./config.ts";
 
 export type Pressure = "nominal" | "elevated" | "shedding" | "critical";
 
@@ -62,8 +63,11 @@ export interface CustodianReceipt {
 	tidyRan?: boolean;
 	tidiedWorktrees?: number;
 	tidiedContainers?: number;
-	/** Why a requested tidy didn't run (dry run, critical pressure, no home). Never makes a receipt worth writing alone. */
+	/** Why a requested tidy didn't run (dry run, not opted in, host not nominal, no home). Never makes a receipt worth writing alone. */
 	tidySkipped?: string;
+	/** Audit: the pressure zone verified right before a tidy ran, and that the operator opt-in was on. */
+	tidyPressure?: Pressure;
+	tidyOptIn?: true;
 }
 
 export interface PressureThresholds {
@@ -71,12 +75,70 @@ export interface PressureThresholds {
 	load: { elevated: number; shedding: number; critical: number };
 	/** Free-disk fraction at or below which each zone begins. */
 	diskFree: { elevated: number; shedding: number; critical: number };
+	/** Absolute free-disk floor in bytes: below it the host is at least shedding, whatever the fraction. 0/unset: none. */
+	minFreeDiskBytes?: number;
 }
 
+export const DEFAULT_SHED_LOAD_RATIO = 1.5;
+export const DEFAULT_CRITICAL_LOAD_RATIO = 3;
+/** 0: no absolute floor; only the free-disk fractions apply. */
+export const DEFAULT_MIN_FREE_DISK_GB = 0;
+const GIB = 2 ** 30;
+
 export const DEFAULT_THRESHOLDS: PressureThresholds = {
-	load: { elevated: 0.75, shedding: 1.5, critical: 3 },
+	load: { elevated: 0.75, shedding: DEFAULT_SHED_LOAD_RATIO, critical: DEFAULT_CRITICAL_LOAD_RATIO },
 	diskFree: { elevated: 0.15, shedding: 0.08, critical: 0.03 },
 };
+
+/** The plugin settings (custodian-plugin.ts configSchema) the live thresholds read. */
+export const CUSTODIAN_SETTINGS = {
+	shedLoadRatio: "custodian.shedLoadRatio",
+	criticalLoadRatio: "custodian.criticalLoadRatio",
+	minFreeDiskGb: "custodian.minFreeDiskGb",
+	scheduledTidy: "custodian.scheduledTidy",
+} as const;
+
+/**
+ * The operator's explicit opt-in to scheduled deletion (custodian.scheduledTidy). Default off: anything but a live,
+ * registered `true` (unset, unregistered in this process, unreadable) is off, and the custodian stays report-only.
+ */
+export function scheduledTidyAllowed(home?: string): boolean {
+	try { return pluginConf<boolean>(CUSTODIAN_SETTINGS.scheduledTidy, home) === true; } catch { return false; }
+}
+
+/**
+ * Whether the scheduler (watchdog.ts) should ask for the audited tidy now: only with the operator opt-in, Log
+ * answering its health check, a verified healthy (nominal) host, stale candidates present and the 24h cooldown passed.
+ * Otherwise the stale counts stay what they are in the vitals: a report.
+ */
+export function scheduledTidyWanted(vitals: Pick<HostVitals, "pressure" | "worktrees" | "contained"> | undefined, gate: { optIn: boolean; healthOk: boolean; due: () => boolean }): boolean {
+	if (!gate.optIn || !gate.healthOk || !vitals || vitals.pressure !== "nominal") return false;
+	if (vitals.worktrees.staleCount + vitals.contained.staleCount <= 0) return false;
+	return gate.due();
+}
+
+/**
+ * The thresholds now: DEFAULT_THRESHOLDS overlaid with the custodian plugin's live settings (config.ts pluginConf).
+ * Outside server boot (no plugin schema registered), or when a read fails, exactly DEFAULT_THRESHOLDS. The zones stay
+ * ordered: elevated never above shedding, critical never below it.
+ */
+export function liveThresholds(home?: string): PressureThresholds {
+	const num = (p: string): number | undefined => {
+		try {
+			const v = pluginConf<number>(p, home);
+			return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+		} catch { return undefined; }
+	};
+	const shed = num(CUSTODIAN_SETTINGS.shedLoadRatio), crit = num(CUSTODIAN_SETTINGS.criticalLoadRatio), gb = num(CUSTODIAN_SETTINGS.minFreeDiskGb);
+	if (shed === undefined && crit === undefined && gb === undefined) return DEFAULT_THRESHOLDS;
+	const shedding = shed ?? DEFAULT_SHED_LOAD_RATIO;
+	const critical = Math.max(shedding, crit ?? DEFAULT_CRITICAL_LOAD_RATIO);
+	return {
+		load: { elevated: Math.min(DEFAULT_THRESHOLDS.load.elevated, shedding), shedding, critical },
+		diskFree: { ...DEFAULT_THRESHOLDS.diskFree },
+		...(gb !== undefined && gb > 0 ? { minFreeDiskBytes: gb * GIB } : {}),
+	};
+}
 export const DEFAULT_ORPHAN_MAX_AGE_MS = 2 * 60 * 60_000;
 export const DEFAULT_SCRATCH_TTL_MS = 60 * 60_000;
 export const RECEIPTS_FILE = "custodian-receipts.jsonl";
@@ -88,12 +150,13 @@ const ZONES: Pressure[] = ["nominal", "elevated", "shedding", "critical"];
 
 // ---- Pressure ----
 
-export function classifyPressure(v: Pick<HostStats, "loadPerCore" | "diskFreeBytes" | "diskTotalBytes">, t: PressureThresholds = DEFAULT_THRESHOLDS): Pressure {
+export function classifyPressure(v: Pick<HostStats, "loadPerCore" | "diskFreeBytes" | "diskTotalBytes">, t: PressureThresholds = liveThresholds()): Pressure {
 	const byLoad = v.loadPerCore >= t.load.critical ? 3 : v.loadPerCore >= t.load.shedding ? 2 : v.loadPerCore >= t.load.elevated ? 1 : 0;
 	let byDisk = 0;
 	if (v.diskTotalBytes > 0) {
 		const free = v.diskFreeBytes / v.diskTotalBytes;
 		byDisk = free <= t.diskFree.critical ? 3 : free <= t.diskFree.shedding ? 2 : free <= t.diskFree.elevated ? 1 : 0;
+		if (t.minFreeDiskBytes && v.diskFreeBytes < t.minFreeDiskBytes) byDisk = Math.max(byDisk, 2);
 	}
 	return ZONES[Math.max(byLoad, byDisk)];
 }
@@ -266,9 +329,9 @@ function disk(path: string): { diskFreeBytes: number; diskTotalBytes: number } {
 	} catch { return { diskFreeBytes: 0, diskTotalBytes: 0 }; }
 }
 
-export function sampleHostVitals(opts: { home?: string; maxAgeMs?: number; scratchTtlMs?: number; now?: number } = {}): HostVitals {
+export function sampleHostVitals(opts: { home?: string; maxAgeMs?: number; scratchTtlMs?: number; now?: number; thresholds?: PressureThresholds } = {}): HostVitals {
 	const now = opts.now ?? Date.now();
-	const { host, pressure } = samplePressure({ home: opts.home });
+	const { host, pressure } = samplePressure({ home: opts.home, thresholds: opts.thresholds });
 	return {
 		at: new Date(now).toISOString(),
 		host,
@@ -293,6 +356,8 @@ export interface ReapDeps {
 	scratchFs: ScratchFs;
 	/** The host's pressure zone, read only when a tidy is requested. */
 	pressure: () => Pressure;
+	/** The operator opt-in to deletion (custodian.scheduledTidy), read only when a tidy is requested. */
+	tidyOptIn: () => boolean;
 	tidy: TidyRunner;
 }
 
@@ -307,6 +372,7 @@ const realDeps = (): ReapDeps => ({
 	tmpRoot: tmpdir(),
 	scratchFs: realScratchFs,
 	pressure: () => samplePressure().pressure,
+	tidyOptIn: () => scheduledTidyAllowed(),
 	tidy: realTidy,
 });
 
@@ -319,10 +385,12 @@ const alive = (kill: ReapDeps["kill"], pid: number): boolean => {
  * fresh process list right before it's signalled: SIGTERM, then up to graceMs of polling, then SIGKILL. When `home`
  * is given and the receipt records anything, it is appended to <home>/custodian-receipts.jsonl.
  * With `tidy` and a home, it also runs the daily tidy (deps.tidy) when TIDY_COOLDOWN_MS has passed since the last one,
- * unless dryRun or the host is critical. Tidy failures land in receipt.errors; they never throw.
+ * only with the operator opt-in (custodian.scheduledTidy, default off) and a host verified nominal right before it,
+ * never on a dry run. The tidy itself keeps jobs-lifecycle.ts's dirty/live/ownership checks. Tidy failures land in
+ * receipt.errors; they never throw.
  */
 export async function reapCustodian(opts: { dryRun?: boolean; maxAgeMs?: number; home?: string; scratchTtlMs?: number; graceMs?: number; tidy?: boolean; deps?: Partial<ReapDeps> } = {}): Promise<CustodianReceipt> {
-	const d: ReapDeps = { ...realDeps(), ...(opts.home ? { pressure: () => samplePressure({ home: opts.home }).pressure } : {}), ...opts.deps };
+	const d: ReapDeps = { ...realDeps(), ...(opts.home ? { pressure: () => samplePressure({ home: opts.home }).pressure, tidyOptIn: () => scheduledTidyAllowed(opts.home) } : {}), ...opts.deps };
 	const dryRun = opts.dryRun ?? true;
 	const graceMs = opts.graceMs ?? 2_000;
 	const find = (): OrphanCandidate[] => findLogTestOrphans(d.listProcesses(), d.exists, d.stat, d.now(), d.tempRoots, { maxAgeMs: opts.maxAgeMs, liveHome: opts.home });
@@ -358,12 +426,16 @@ async function runTidy(home: string | undefined, dryRun: boolean, d: ReapDeps, r
 	if (!home) { receipt.tidySkipped = "no home"; return; }
 	if (dryRun) { receipt.tidySkipped = "dry run"; return; }
 	const now = d.now();
+	let pressure: Pressure = "critical";
 	try {
+		if (!d.tidyOptIn()) { receipt.tidySkipped = "not opted in"; return; }
 		if (!tidyDue(home, now)) return;
-		const pressure = d.pressure();
-		if (pressure === "critical") { receipt.tidySkipped = "host critical"; return; }
+		pressure = d.pressure();
+		if (pressure !== "nominal") { receipt.tidySkipped = `host ${pressure}`; return; }
 	} catch (e) { receipt.errors.push(`tidy: ${(e as Error).message}`); return; }
 	receipt.tidyRan = true;
+	receipt.tidyOptIn = true;
+	receipt.tidyPressure = pressure;
 	try {
 		const t = await d.tidy(home, now);
 		receipt.tidiedWorktrees = t.worktrees;
@@ -400,7 +472,7 @@ export function readCustodianReceipts(home: string, limit = 20): CustodianReceip
 // ---- Backpressure ----
 
 /** The cheap half of sampleHostVitals: load and disk only (no `ps`, no temp-dir scan), for hot paths like a scheduler tick. */
-export function samplePressure(opts: { home?: string } = {}): Pick<HostVitals, "pressure" | "host"> {
+export function samplePressure(opts: { home?: string; thresholds?: PressureThresholds } = {}): Pick<HostVitals, "pressure" | "host"> {
 	const n = Math.max(1, cpus().length);
 	const [load1, load5, load15] = loadavg();
 	const host: HostStats = {
@@ -408,7 +480,7 @@ export function samplePressure(opts: { home?: string } = {}): Pick<HostVitals, "
 		freeMemBytes: freemem(), totalMemBytes: totalmem(),
 		...disk(opts.home && existsSync(opts.home) ? opts.home : tmpdir()),
 	};
-	return { host, pressure: classifyPressure(host) };
+	return { host, pressure: classifyPressure(host, opts.thresholds ?? liveThresholds(opts.home)) };
 }
 
 const diskFreeFraction = (h: Pick<HostStats, "diskFreeBytes" | "diskTotalBytes">): number | undefined =>
@@ -418,13 +490,14 @@ const diskFreeFraction = (h: Pick<HostStats, "diskFreeBytes" | "diskTotalBytes">
  * Whether background work (a daily round, a sweep) should wait: true in the shedding and critical zones. The reason
  * names what put the host there, load per core and/or free disk, with the numbers.
  */
-export function shouldShedBackground(vitals: Pick<HostVitals, "pressure" | "host">, t: PressureThresholds = DEFAULT_THRESHOLDS): { shed: boolean; pressure: Pressure; reason?: string } {
+export function shouldShedBackground(vitals: Pick<HostVitals, "pressure" | "host">, t: PressureThresholds = liveThresholds()): { shed: boolean; pressure: Pressure; reason?: string } {
 	const { pressure, host } = vitals;
 	if (pressure !== "shedding" && pressure !== "critical") return { shed: false, pressure };
 	const parts: string[] = [];
 	if (host.loadPerCore >= t.load.shedding) parts.push(`load/core ${host.loadPerCore.toFixed(2)} (shedding at ${t.load.shedding})`);
 	const free = diskFreeFraction(host);
 	if (free !== undefined && free <= t.diskFree.shedding) parts.push(`free disk ${(free * 100).toFixed(1)}% (shedding at ${t.diskFree.shedding * 100}%)`);
+	else if (free !== undefined && t.minFreeDiskBytes && host.diskFreeBytes < t.minFreeDiskBytes) parts.push(`free disk ${(host.diskFreeBytes / GIB).toFixed(1)} GB (shedding below ${t.minFreeDiskBytes / GIB} GB)`);
 	return { shed: true, pressure, reason: `host ${pressure}: ${parts.length ? parts.join(", ") : "pressure zone"}` };
 }
 
@@ -443,7 +516,7 @@ export function pressureDeferral(opts: { home?: string; ttlMs?: number; now?: ()
 		let c = cached;
 		if (!c || t - c.at >= ttlMs) {
 			let verdict: ReturnType<typeof shouldShedBackground>;
-			try { verdict = shouldShedBackground(sample()); } catch { verdict = { shed: false, pressure: "nominal" }; }
+			try { verdict = shouldShedBackground(sample(), liveThresholds(opts.home)); } catch { verdict = { shed: false, pressure: "nominal" }; }
 			cached = c = { at: t, verdict };
 		}
 		return c.verdict.shed ? c.verdict.reason : undefined;
@@ -489,7 +562,7 @@ export function custodianEvidenceSnapshot(home: string, opts: { sample?: HostVit
 		reapedLast24h.spills += r.removedSpills?.length ?? 0;
 	}
 	const free = diskFreeFraction(v.host);
-	const shed = shouldShedBackground(v);
+	const shed = shouldShedBackground(v, liveThresholds(home));
 	return {
 		at: v.at,
 		pressure: v.pressure,
