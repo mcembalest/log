@@ -6,11 +6,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logHome } from "./places.ts";
 import { startPush } from "./push.ts";
-import { conf } from "./config.ts";
+import { conf, registerPluginSchema } from "./config.ts";
 import { readSecretSync } from "./secrets.ts";
-import { reapCustodian, sampleHostVitals, tidyDue, type HostVitals } from "./custodian.ts";
+import { reapCustodian, sampleHostVitals, scheduledTidyAllowed, scheduledTidyWanted, tidyDue, type HostVitals } from "./custodian.ts";
+import { CUSTODIAN_CONFIG_SCHEMA } from "./custodian-plugin.ts";
 
 const home = logHome();
+// The custodian's plugin settings (thresholds, the scheduled-tidy opt-in), so this process reads them as the server does.
+try { registerPluginSchema({ custodian: CUSTODIAN_CONFIG_SCHEMA }); } catch {}
 const STATE = join(home, "watchdog.json");
 const read = () => {
 	try { return JSON.parse(readFileSync(STATE, "utf8")); } catch { return { misses: 0, told: false }; }
@@ -47,11 +50,11 @@ if (ok) {
 	}
 	writeFileSync(STATE, JSON.stringify(s));
 }
-// Reap only verified Log test orphans (scratch matches alone must not trigger a run every minute), and once a day, when
-// stale worktrees or contained folders are there, run the audited tidy (reapCustodian skips it on a critical host).
+// Reap only verified Log test orphans (scratch matches alone must not trigger a run every minute). The audited tidy
+// deletes, so it runs only with the operator's opt-in (custodian.scheduledTidy, default off), Log healthy, the host
+// nominal, stale candidates present and the cooldown passed. Otherwise the stale counts stay a report in the vitals.
 try {
-	const stale = !!vitals && vitals.worktrees.staleCount + vitals.contained.staleCount > 0;
-	const tidy = stale && vitals?.pressure !== "critical" && tidyDue(home, Date.now());
+	const tidy = scheduledTidyWanted(vitals, { optIn: scheduledTidyAllowed(home), healthOk: ok, due: () => tidyDue(home, Date.now()) });
 	if (vitals && (vitals.orphans.length || tidy)) await reapCustodian({ dryRun: false, home, tidy });
 } catch {}
 process.exit(0);
