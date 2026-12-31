@@ -260,9 +260,9 @@ export function Composer({
     toast.error("Not sent", { description: "Can't reach log. Your message is back in the bar; tap Send to try again." })
   }
   const stopMode = busy && !hasContent
-  const sendLabel = !busy ? "Send" : whenBusy === "followUp" ? "Queue after reply" : "Steer next step"
+  const sendLabel = !busy ? "Send" : whenBusy === "followUp" ? "Queue" : "Steer next step"
   const statusShown = busy && (showStatus ?? step !== undefined)
-  const otherMode = whenBusy === "steer" ? "After reply" : "Steer"
+  const otherMode = whenBusy === "steer" ? "Queue" : "Steer"
   const modeButton = (mode: SendMode, label: string) => (
     <button
       type="button"
@@ -303,7 +303,7 @@ export function Composer({
               data-busy-hint
               className="mr-auto hidden min-w-0 truncate text-meta text-muted-foreground/80 sm:inline [[data-visual-density=compact]_&]:hidden"
             >
-              <kbd className="font-sans">Alt+Enter</kbd> sends {otherMode === "Steer" ? "as a steer" : "after the reply"}
+              <kbd className="font-sans">Alt+Enter</kbd> sends {otherMode === "Steer" ? "as a steer" : "to queue"}
             </span>
           )}
           <Tooltip>
@@ -314,12 +314,12 @@ export function Composer({
                 className="inline-flex shrink-0 items-center rounded-full border border-border/70 bg-muted/60 p-px"
               >
                 {modeButton("steer", "Steer")}
-                {modeButton("followUp", "After reply")}
+                {modeButton("followUp", "Queue")}
               </div>
             </TooltipTrigger>
             <TooltipContent>
-              {whenBusy === "steer" ? "Steer: lands before log's next step" : "After reply: waits until log has answered"}
-              {!mobile && `. Alt+Enter sends as ${otherMode}`}
+              {whenBusy === "steer" ? "Steer: lands before log's next step" : "Queue: waits until log has answered"}
+              {!mobile && `. Alt+Enter: ${otherMode}`}
             </TooltipContent>
           </Tooltip>
         </div>
