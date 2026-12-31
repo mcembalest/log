@@ -90,7 +90,7 @@ import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, modelName, MODELS, piAdapters } from "./harness/models.ts";
 import { bashCap, codemodeMaxOutputTokens, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
-import { frozenSection, harnessText, latentText, memoryText, preambleText, rexcelText, threadShellEnv, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
+import { frozenSection, harnessText, latentText, memoryText, preambleText, workersText, threadShellEnv, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, normalizeWhenBusy, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, initialTurns, recent, text, toMessage } from "./server/messages.ts";
 import { readToolImage } from "./server/tool-image.ts";
@@ -290,7 +290,7 @@ const liveSections = async (cid: number): Promise<Record<string, string | null>>
 	]);
 	return {
 		preamble: preambleText(),
-		rexcel: rexcelText(),
+		rexcel: workersText(),
 		...(agent ? { harness: `<harness>\n${harnessText({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL: SERVER_LABEL ?? "" })}\n</harness>` } : {}),
 		memory: `<memory>\n${memoryText(dbPath)}\n</memory>`,
 		latent: latentText(),
@@ -333,7 +333,7 @@ registry.install(defineExtension({
 			// Static & live sections freeze while warm so deploys, pin edits, and room updates never rewrite
 			// system_instruction at byte 0 mid-epoch; cold gaps, lean wakes (liveSections), and compactions refresh them.
 			section("preamble", (input) => frozenSection({ name: "preamble", shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId), tag: false, compute: preambleText }), { tag: false }),
-			section("rexcel", (input) => frozenSection({ name: "rexcel", shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId), tag: false, compute: rexcelText }), { tag: false }),
+			section("rexcel", (input) => frozenSection({ name: "rexcel", shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId), tag: false, compute: workersText }), { tag: false }),
 			section("harness", (input) => frozenSection({
 				name: "harness",
 				shown: input.shown,

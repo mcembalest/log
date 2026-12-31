@@ -269,7 +269,7 @@ each(new RegExp(`(?<![\\w@/.:-])(~/[\\w.@/-]*\\w/?|(?:[\\w-]+/)*[\\w-]+\\.(?:${E
 	names++;
 	if (!fileExists(p)) fail(`${f}: names ${p}, which doesn't exist`);
 });
-// rex and rexcel subcommands, where they are shown as code.
+// rex and rexcel subcommands (workers/cli; `rexcel` is its alias), where they are shown as code.
 const rexCmds = (() => {
 	try {
 		return new Set([...execFileSync("rex", ["--help"], { encoding: "utf8" }).matchAll(/^ {2}([a-z-]+)(?:, ([a-z-]+))?\s{2,}/gm)].flatMap((m) => [m[1], m[2]]).filter(Boolean));
@@ -277,7 +277,7 @@ const rexCmds = (() => {
 		warn("rex --help failed: rex commands not checked");
 	}
 })();
-const rexcelCmds = new Set([...read(join(ROOT, "rexcel")).matchAll(/^  ([a-z|-]+)\)/gm)].flatMap((m) => m[1].split("|")));
+const rexcelCmds = new Set([...read(existsSync(join(ROOT, "workers/cli")) ? join(ROOT, "workers/cli") : join(ROOT, "rexcel")).matchAll(/^  ([a-z|-]+)\)/gm)].flatMap((m) => m[1].split("|")));
 each(
 	/(?:^|[|;:·,(]\s*|\band )rex (?:-[a-z] \S+ )*([a-z][a-z-]*)\b/gm,
 	(m, f) => {
