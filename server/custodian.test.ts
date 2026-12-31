@@ -5,6 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 import {
 	appendCustodianReceipt,
+	scheduledTidyAllowed,
+	scheduledTidyWanted,
 	classifyPressure,
 	custodianEvidenceSnapshot,
 	pressureDeferral,
@@ -30,7 +32,15 @@ import {
 	type ReapDeps,
 	type ScratchFs,
 	type TidyRunner,
+	DEFAULT_CRITICAL_LOAD_RATIO,
+	DEFAULT_MIN_FREE_DISK_GB,
+	DEFAULT_SHED_LOAD_RATIO,
+	DEFAULT_THRESHOLDS,
+	liveThresholds,
 } from "./custodian.ts";
+import { custodianPlugin } from "./custodian-plugin.ts";
+import { change, registerPluginSchema, unregisterPluginSchema } from "./config.ts";
+import { createPluginRegistry, declaredConfigSchemas, type PluginHelpers } from "./plugins.ts";
 import { TIDY_AFTER as LIFECYCLE_TIDY_AFTER } from "../workers/jobs-lifecycle.ts";
 
 const GB = 2 ** 30;
@@ -465,7 +475,7 @@ test("lastTidyAt and tidyDue read the newest tidy receipt, ignoring non-tidy, ba
 	assert.equal(tidyDue("/nonexistent", NOW, [r(iso(NOW + 5 * D), true)]), true, "a far-future stamp can't block tidy forever");
 });
 
-const tidyHarness = (opts: { pressure?: HostVitals["pressure"]; result?: Awaited<ReturnType<TidyRunner>>; throws?: boolean } = {}) => {
+const tidyHarness = (opts: { pressure?: HostVitals["pressure"]; result?: Awaited<ReturnType<TidyRunner>>; throws?: boolean; optIn?: boolean } = {}) => {
 	const calls: { home: string; now: number }[] = [];
 	let t = NOW;
 	const deps: Partial<ReapDeps> = {
@@ -475,6 +485,7 @@ const tidyHarness = (opts: { pressure?: HostVitals["pressure"]; result?: Awaited
 		now: () => t,
 		kill: () => assert.fail("no signal expected"),
 		pressure: () => opts.pressure ?? "nominal",
+		tidyOptIn: () => opts.optIn ?? true,
 		tidy: async (home, now) => {
 			calls.push({ home, now });
 			if (opts.throws) throw new Error("store locked");
@@ -564,4 +575,212 @@ test("historical receipts without tidy fields still read and summarise", () => {
 		const ev = custodianEvidenceSnapshot(home, { sample: vitalsOf(0.1), now: NOW });
 		assert.deepEqual(ev.reapedLast24h, { pids: 1, spills: 1, runs: 1 });
 	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+// ---- Custodian as a standard plugin (custodian-plugin.ts) ----
+
+const custodianHome = (t: { after: (fn: () => void) => void }): string => {
+	const home = mkdtempSync(join(tmpdir(), "log-custodian-plugin-"));
+	writeFileSync(join(home, "log.sqlite"), "");
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	return home;
+};
+
+test("custodianPlugin is a standard plugin whose three hot-apply settings register with no refusals", (t) => {
+	unregisterPluginSchema();
+	t.after(() => unregisterPluginSchema());
+	const plugin = custodianPlugin({ home: tmpdir() });
+	assert.equal(plugin.name, "custodian");
+	assert.equal(plugin.kind, "standard");
+	assert.ok(plugin.description);
+	const schema = plugin.configSchema!;
+	assert.deepEqual(Object.keys(schema), ["custodian.shedLoadRatio", "custodian.criticalLoadRatio", "custodian.minFreeDiskGb", "custodian.scheduledTidy"]);
+	assert.equal(schema["custodian.shedLoadRatio"].default, DEFAULT_SHED_LOAD_RATIO);
+	assert.equal(schema["custodian.criticalLoadRatio"].default, DEFAULT_CRITICAL_LOAD_RATIO);
+	assert.equal(schema["custodian.minFreeDiskGb"].default, DEFAULT_MIN_FREE_DISK_GB);
+	assert.equal(schema["custodian.scheduledTidy"].type, "switch");
+	assert.equal(schema["custodian.scheduledTidy"].default, false, "scheduled deletion is opt-in");
+	for (const def of Object.values(schema)) assert.equal(def.applies, undefined, "hot-apply: no restart");
+	const report = registerPluginSchema(declaredConfigSchemas([plugin]));
+	assert.deepEqual(report.rejected, []);
+	assert.equal(report.registered.length, 4);
+	const reg = createPluginRegistry({ enabled: { all: true, names: new Set() } }).register(custodianPlugin());
+	assert.equal(reg.manifests()[0].kind, "standard");
+	assert.deepEqual(reg.manifests()[0].settings, Object.keys(schema));
+});
+
+test("live custodian settings move classifyPressure and shouldShedBackground, and revert cleanly", (t) => {
+	unregisterPluginSchema();
+	t.after(() => unregisterPluginSchema());
+	const home = custodianHome(t);
+	const prev = process.env.LOG_HOME;
+	process.env.LOG_HOME = home;
+	t.after(() => { if (prev === undefined) delete process.env.LOG_HOME; else process.env.LOG_HOME = prev; });
+
+	// Outside server boot (nothing registered): exactly the defaults.
+	assert.equal(liveThresholds(home), DEFAULT_THRESHOLDS);
+	const host = hostStats(1.0, 0.5);
+	assert.equal(classifyPressure(host), "elevated");
+	assert.equal(shouldShedBackground({ host, pressure: classifyPressure(host) }).shed, false);
+
+	assert.deepEqual(registerPluginSchema(declaredConfigSchemas([custodianPlugin({ home })])).rejected, []);
+	// Registered but unset: the declared defaults, same zones.
+	assert.deepEqual(liveThresholds(home).load, DEFAULT_THRESHOLDS.load);
+	assert.equal(liveThresholds(home).minFreeDiskBytes, undefined);
+	assert.equal(classifyPressure(host), "elevated");
+
+	change({ set: { "custodian.shedLoadRatio": 0.8, "custodian.criticalLoadRatio": 2 } }, "test", home, undefined, { mirror: false });
+	assert.equal(classifyPressure(host), "shedding", "default thresholds read the live settings");
+	assert.equal(classifyPressure(hostStats(2.5)), "critical");
+	assert.equal(classifyPressure(hostStats(0.5)), "nominal");
+	const shed = shouldShedBackground({ host, pressure: classifyPressure(host) });
+	assert.equal(shed.shed, true);
+	assert.match(shed.reason!, /shedding at 0\.8/);
+	assert.equal(samplePressure({ home }).pressure, classifyPressure(samplePressure({ home }).host, liveThresholds(home)));
+
+	// A critical level below shed is held at shed, and elevated never sits above shed.
+	change({ set: { "custodian.shedLoadRatio": 0.5, "custodian.criticalLoadRatio": 0.2 } }, "test", home, undefined, { mirror: false });
+	assert.deepEqual(liveThresholds(home).load, { elevated: 0.5, shedding: 0.5, critical: 0.5 });
+
+	// The absolute free-disk floor sheds a host with a healthy fraction but too few bytes.
+	change({ replace: { "custodian.minFreeDiskGb": 600 } }, "test", home, undefined, { mirror: false });
+	const roomy = hostStats(0.1, 0.5); // 500 GB free of 1000
+	assert.equal(classifyPressure(roomy), "shedding");
+	const floor = shouldShedBackground({ host: roomy, pressure: classifyPressure(roomy) });
+	assert.match(floor.reason!, /free disk 500\.0 GB \(shedding below 600 GB\)/);
+
+	// Reverting the overrides, then forgetting the schema, restores the defaults exactly.
+	change({ replace: {} }, "test", home, undefined, { mirror: false });
+	assert.deepEqual(liveThresholds(home).load, DEFAULT_THRESHOLDS.load);
+	assert.equal(classifyPressure(host), "elevated");
+	assert.equal(classifyPressure(roomy), "nominal");
+	unregisterPluginSchema("custodian");
+	assert.equal(liveThresholds(home), DEFAULT_THRESHOLDS);
+});
+
+test("GET /api/custodian through the plugin registry returns the vitals and the latest receipts", async (t) => {
+	const home = custodianHome(t);
+	const receipts: CustodianReceipt[] = [0, 1, 2].map((i) => ({ at: new Date(NOW + i * H).toISOString(), dryRun: i === 1, reapedPids: [i], skippedPids: [], removedSpills: [], errors: [] }));
+	for (const r of receipts) appendCustodianReceipt(home, r);
+	const reg = createPluginRegistry({ enabled: { all: true, names: new Set() } }).register(custodianPlugin({ home })).start({ home } as any);
+	assert.deepEqual(reg.failed(), []);
+
+	let sent: any;
+	const helpers: PluginHelpers = { json: (_req, _res, v) => void (sent = v), body: async () => "" };
+	const call = (method: string, path: string) => reg.handle({ method } as any, {} as any, new URL(path, "http://localhost"), helpers);
+
+	assert.equal(await call("GET", "/api/custodian"), true);
+	const expected = { ...sampleHostVitals({ home }), receipts: readCustodianReceipts(home, 20) };
+	assert.deepEqual(Object.keys(sent).sort(), Object.keys(expected).sort());
+	assert.deepEqual(sent.receipts, expected.receipts);
+	assert.deepEqual(sent.receipts, readCustodianReceipts(home, 20));
+	assert.equal(sent.receipts.length, 3);
+	assert.deepEqual(sent.worktrees, expected.worktrees);
+	assert.deepEqual(sent.contained, expected.contained);
+	assert.equal(sent.pressure, classifyPressure(sent.host, liveThresholds(home)));
+	assert.equal(sent.host.cpus, expected.host.cpus);
+	assert.ok(Number.isFinite(Date.parse(sent.at)));
+
+	// Other methods and paths fall through to the Kernel's routes.
+	sent = undefined;
+	assert.equal(await call("POST", "/api/custodian"), false);
+	assert.equal(await call("GET", "/api/custodian/x"), false);
+	assert.equal(sent, undefined);
+});
+
+// ---- Scheduled tidy safety gate: default-off operator opt-in and a verified healthy host (synthetic fixtures only) ----
+
+test("scheduled tidy needs the opt-in: off is report-only, never deletes, writes no receipt and leaves the cooldown", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "custodian-gate-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const off = tidyHarness({ optIn: false });
+	off.deps.scratchFs = fakeFs({});
+	const r = await reapCustodian({ home, dryRun: false, tidy: true, deps: off.deps });
+	assert.deepEqual(off.calls, [], "no tidy without the opt-in");
+	assert.equal(r.tidySkipped, "not opted in");
+	assert.equal(r.tidyRan, undefined);
+	assert.equal(existsSync(join(home, RECEIPTS_FILE)), false, "a skip alone isn't worth a receipt");
+	assert.equal(tidyDue(home, NOW), true);
+
+	// Opt-in off with scratch present: the scratch is reported, still never removed.
+	const offScratch = tidyHarness({ optIn: false });
+	const r2 = await reapCustodian({ home, dryRun: false, tidy: true, deps: offScratch.deps });
+	assert.deepEqual(offScratch.calls, []);
+	assert.deepEqual(r2.removedSpills, []);
+	assert.deepEqual(r2.pendingSpills, ["/tmp/log-sql-old"]);
+	assert.equal(readCustodianReceipts(home)[0].tidyRan, undefined);
+});
+
+test("scheduled tidy with the opt-in runs only on a nominal host and audits the gate in its receipt", async (t) => {
+	for (const pressure of ["elevated", "shedding", "critical"] as const) {
+		const home = mkdtempSync(join(tmpdir(), "custodian-gate-"));
+		t.after(() => rmSync(home, { recursive: true, force: true }));
+		const h = tidyHarness({ pressure });
+		const r = await reapCustodian({ home, dryRun: false, tidy: true, deps: h.deps });
+		assert.deepEqual(h.calls, [], `no tidy on a ${pressure} host`);
+		assert.equal(r.tidySkipped, `host ${pressure}`);
+		assert.equal(lastTidyAt(readCustodianReceipts(home), NOW), undefined);
+	}
+	const home = mkdtempSync(join(tmpdir(), "custodian-gate-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const h = tidyHarness({ result: { worktrees: 3, containers: 44, errors: [] } });
+	const r = await reapCustodian({ home, dryRun: false, tidy: true, deps: h.deps });
+	assert.deepEqual(h.calls, [{ home, now: NOW }]);
+	const audit = readCustodianReceipts(home)[0];
+	assert.deepEqual(audit, r);
+	assert.deepEqual(
+		[audit.tidyRan, audit.tidyOptIn, audit.tidyPressure, audit.tidiedWorktrees, audit.tidiedContainers, audit.dryRun],
+		[true, true, "nominal", 3, 44, false],
+	);
+	assert.deepEqual(audit.removedSpills, [], "scratch stays report-only");
+
+	// A dry run with the opt-in on still deletes nothing.
+	const dry = tidyHarness();
+	assert.equal((await reapCustodian({ home, tidy: true, deps: dry.deps })).tidySkipped, "dry run");
+	assert.deepEqual(dry.calls, []);
+});
+
+test("scheduledTidyWanted asks for a tidy only with opt-in, Log healthy, a nominal host, stale candidates and the cooldown", () => {
+	const v = (pressure: HostVitals["pressure"], stale = 2) => ({ pressure, worktrees: { count: 5, staleCount: stale }, contained: { count: 0, staleCount: 0 } });
+	let dueCalls = 0;
+	const gate = (over: Partial<{ optIn: boolean; healthOk: boolean; due: boolean }> = {}) => ({
+		optIn: over.optIn ?? true, healthOk: over.healthOk ?? true, due: () => { dueCalls++; return over.due ?? true; },
+	});
+	assert.equal(scheduledTidyWanted(v("nominal"), gate()), true);
+	assert.equal(scheduledTidyWanted(v("nominal"), gate({ optIn: false })), false);
+	assert.equal(scheduledTidyWanted(v("nominal"), gate({ healthOk: false })), false, "Log not answering: unhealthy");
+	assert.equal(scheduledTidyWanted(v("elevated"), gate()), false);
+	assert.equal(scheduledTidyWanted(v("shedding"), gate()), false);
+	assert.equal(scheduledTidyWanted(v("critical"), gate()), false);
+	assert.equal(scheduledTidyWanted(v("nominal", 0), gate()), false, "nothing stale");
+	assert.equal(scheduledTidyWanted(v("nominal"), gate({ due: false })), false, "inside the cooldown");
+	assert.equal(scheduledTidyWanted(undefined, gate()), false, "no vitals: nothing verified");
+	dueCalls = 0;
+	scheduledTidyWanted(v("nominal"), gate({ optIn: false }));
+	assert.equal(dueCalls, 0, "off: the receipts aren't even read");
+});
+
+test("the opt-in is read live from config, default off, and reapCustodian honours it with a home", async (t) => {
+	unregisterPluginSchema();
+	t.after(() => unregisterPluginSchema());
+	const home = custodianHome(t);
+	assert.equal(scheduledTidyAllowed(home), false, "unregistered in this process: off");
+	assert.deepEqual(registerPluginSchema(declaredConfigSchemas([custodianPlugin({ home })])).rejected, []);
+	assert.equal(scheduledTidyAllowed(home), false, "registered, unset: off");
+
+	const h = tidyHarness();
+	delete h.deps.tidyOptIn; // the live setting decides
+	const r1 = await reapCustodian({ home, dryRun: false, tidy: true, deps: h.deps });
+	assert.equal(r1.tidySkipped, "not opted in");
+	assert.deepEqual(h.calls, []);
+
+	change({ set: { "custodian.scheduledTidy": true } }, "test", home, undefined, { mirror: false });
+	assert.equal(scheduledTidyAllowed(home), true);
+	const r2 = await reapCustodian({ home, dryRun: false, tidy: true, deps: h.deps });
+	assert.equal(r2.tidyRan, true);
+	assert.equal(r2.tidyOptIn, true);
+	assert.equal(h.calls.length, 1);
+
+	change({ set: { "custodian.scheduledTidy": false } }, "test", home, undefined, { mirror: false });
+	assert.equal(scheduledTidyAllowed(home), false, "turned back off");
 });

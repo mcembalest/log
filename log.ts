@@ -62,6 +62,7 @@ import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
 import { createPluginRegistry, declaredConfigSchemas } from "./server/plugins.ts";
 import { scopedMcp } from "./server/scoped-mcp.ts";
+import { custodianPlugin } from "./server/custodian-plugin.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { createGithubPrReader, createPrReconciler, gitOriginRepoSlug, type PrReconciler } from "./server/pr-reconcile.ts";
 import { jobLandHooks } from "./server/mcp-job-land.ts";
@@ -97,7 +98,6 @@ import { startFlow } from "./usage/daily-flow.ts";
 import { body, buildId, json, readBuilt, send, TYPES } from "./server/http.ts";
 import { ensureRuns } from "./server/runs.ts";
 import { serveHealth } from "./server/health.ts";
-import { readCustodianReceipts, sampleHostVitals } from "./server/custodian.ts";
 import { startEmbed } from "./server/embed.ts";
 
 export const PORT = Number(process.env.REXCEL_PORT) || conf("system.port");
@@ -892,7 +892,7 @@ const secretsView = secrets(home, {
 });
 const workspaceTree = () => ({ root: root.id, rooms: artifacts.rooms(), artifacts: artifacts.list() });
 // Plugins' declared settings become live config (config.ts registerPluginSchema) before the config file is reconciled.
-const pluginList = [...(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, (id) => harnesses.stop(id))] : []), ...personalPlugins];
+const pluginList = [custodianPlugin({ home }), ...(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, (id) => harnesses.stop(id))] : []), ...personalPlugins];
 for (const r of registerPluginSchema(declaredConfigSchemas(pluginList)).rejected) console.log(`log: plugin ${r.plugin} setting ${r.path} ignored: ${r.why}`);
 const configApi = configRoutes({
 	home, json, body, sender, watchers: listenerStore, tree: workspaceTree, plugins: () => plugins.manifests(), pluginSchemas: () => plugins.configSchemas(), pluginStatuses: () => plugins.status(), threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), currentModel: () => modelName(model),
@@ -1094,7 +1094,6 @@ const serve = async (req, res) => {
 	if (plugins.ownsAuth(url.pathname) && (await plugins.handle(req, res, url, { json, body, send }))) return;
 	if (frontDoor(req, res, url, API_TOKEN)) return;
 	if (url.pathname === "/api/health") return serveHealth(res, { dir, home, build, startedAt, failure: harness.failure, plugins });
-	if (url.pathname === "/api/custodian" && req.method === "GET") return json(req, res, { ...sampleHostVitals({ home }), receipts: readCustodianReceipts(home, 20) });
 	// A failed Session (log is about to restart, or holds): a send is answered now, not left hanging until the process
 	// ends. The client's one retry (lib/send.ts) takes a 503 as the gateway errors.
 	if (harness.failure && req.method === "POST" && /^\/api\/(send|dispatch|retry|steer|stop)$/.test(url.pathname)) {

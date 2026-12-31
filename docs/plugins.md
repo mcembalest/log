@@ -89,6 +89,15 @@ A plugin that throws in `setup` is recorded as failed and skipped, and the serve
 
 `system.plugins` is a list setting. Its default, or a list containing `*` or `all`, enables every registered plugin. A narrower list enables only the plugins it names.
 
+## Bundled standard plugins
+
+Two plugins ship with public Log as `kind: "standard"` and register through the same contract:
+
+- `custodian` (`server/custodian-plugin.ts`): serves `GET /api/custodian` (host vitals and recent reaper receipts) after the page-origin check, and declares four hot-apply settings on the System page: `custodian.shedLoadRatio`, `custodian.criticalLoadRatio` and `custodian.minFreeDiskGb` (read live through `liveThresholds()` in `server/custodian.ts`, which falls back to its defaults when they're unset), and `custodian.scheduledTidy`, the operator's opt-in to scheduled deletion. That last one is off by default, and while it's off the custodian only reports stale worktrees and contained folders. When it's on, the watchdog runs the audited tidy at most once a day, and only while Log is healthy and the host is nominal. The tidy keeps its dirty, live and ownership checks, and every run writes an audit receipt. Scratch is only ever reported.
+- `scoped-mcp` (`server/scoped-mcp.ts`): the scoped local MCP server for external AI clients, started only when `LOG_MCP_PORT` is set.
+
+Both follow `LOG_PLUGINS` and `system.plugins` like any other plugin, so a narrowed list turns them off.
+
 ## Keeping core public
 
 Local plugins live outside the public tree (for example `plugins/personal.ts` in a private instance) and register through the same contract. Core code, docs and tests use placeholder names. Plugin config holds names and paths, never tokens. Secrets stay in the system keychain, and a plugin reads them at setup.
