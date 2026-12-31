@@ -209,6 +209,8 @@ const custodianSnap = (over: Partial<CustodianEvidence> = {}): CustodianEvidence
 	diskFreePct: 42.5,
 	orphanCount: 0,
 	scratchSpillCount: 0,
+	staleWorktreeCount: 0,
+	staleContainedCount: 0,
 	reapedLast24h: { pids: 0, spills: 0, runs: 0 },
 	shouldShed: false,
 	lastReceiptAt: null,
