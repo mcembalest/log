@@ -8,7 +8,7 @@ import { logHome } from "./places.ts";
 import { startPush } from "./push.ts";
 import { conf } from "./config.ts";
 import { readSecretSync } from "./secrets.ts";
-import { reapCustodian, sampleHostVitals, type HostVitals } from "./custodian.ts";
+import { reapCustodian, sampleHostVitals, tidyDue, type HostVitals } from "./custodian.ts";
 
 const home = logHome();
 const STATE = join(home, "watchdog.json");
@@ -28,11 +28,10 @@ try {
 	if (url && token) await fetch(`${url}/beat`, { method: "POST", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
 } catch {}
 // The custodian (custodian.ts), after the health check and the beat so it can never delay or break them: sample host
-// vitals and reap only verified Log test orphans. Scratch matches alone must not trigger a run every minute.
+// vitals here (the push names the pressure); reaping and tidying wait until after the push, at the end.
 let vitals: HostVitals | undefined;
 try {
 	vitals = sampleHostVitals({ home });
-	if (vitals.orphans.length) await reapCustodian({ dryRun: false, home });
 } catch {}
 const load = vitals && vitals.pressure !== "nominal"
 	? ` Host pressure ${vitals.pressure} (load ${vitals.host.load1.toFixed(1)} on ${vitals.host.cpus} cores, ${Math.round(vitals.host.diskFreeBytes / 2 ** 30)} GB disk free).`
@@ -48,4 +47,11 @@ if (ok) {
 	}
 	writeFileSync(STATE, JSON.stringify(s));
 }
+// Reap only verified Log test orphans (scratch matches alone must not trigger a run every minute), and once a day, when
+// stale worktrees or contained folders are there, run the audited tidy (reapCustodian skips it on a critical host).
+try {
+	const stale = !!vitals && vitals.worktrees.staleCount + vitals.contained.staleCount > 0;
+	const tidy = stale && vitals?.pressure !== "critical" && tidyDue(home, Date.now());
+	if (vitals && (vitals.orphans.length || tidy)) await reapCustodian({ dryRun: false, home, tidy });
+} catch {}
 process.exit(0);
