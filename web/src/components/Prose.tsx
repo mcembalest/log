@@ -28,7 +28,7 @@ import { htmlRemarkRehype, htmlSchema, rehypeFragmentLinks, rehypeToc } from "@/
 import { mountTimeline } from "@/lib/timeline"
 import { mountToc } from "@/lib/toc"
 import "@/lib/toc.css"
-import { buildLiveBridge, liveHeight, mayExpand, mayOpen, maySend, safeLiveHref, touchCounts } from "@/lib/liveSend"
+import { liveHeight, liveOverflows, liveSrcDoc, mayExpand, mayOpen, maySend, safeLiveHref, touchCounts } from "@/lib/liveSend"
 import { logLayoutFrameCss, logLayoutSnapshot, type LogLayoutSnapshot } from "@/lib/log-layout-ir"
 import { useLogLayout } from "@/lib/use-log-layout"
 import { syncFrameVisual, useVisualIdentity } from "@/lib/visual"
@@ -92,10 +92,7 @@ const withBridge = (
     density: string
     scheme?: string
   },
-) => {
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? ""
-  return doctype + buildLiveBridge(opts) + html.slice(doctype.length).replace(LOCAL_SERVER, location.origin)
-}
+) => liveSrcDoc(html.replace(LOCAL_SERVER, location.origin), opts)
 
 // A block starts this tall. One that fills its viewport (height: 100% roots) measures as the frame itself, so it
 // keeps this height; one with content measures its content and fits it, but no shorter than MIN_HEIGHT.
@@ -183,6 +180,8 @@ function LiveBlock({ html }: { html: string }) {
           }
         } else console.warn("log: a live block's open with no click of the user's in it was not opened")
       } else if (m?.type === "log:resize" && Number.isFinite(m.height)) {
+        // A block's log.resize() with no height: measure now and go back to fitting its content.
+        if (m.reset) sizedByBlock.current = false
         if (!m.auto) {
           sizedByBlock.current = true
           setHeight(Math.max(0, Math.ceil(m.height)))
@@ -222,10 +221,17 @@ function LiveBlock({ html }: { html: string }) {
     const open = el.matches(":popover-open")
     if (expanded && !open) el.showPopover()
     else if (!expanded && open) el.hidePopover()
+    // Expanded, the block draws 1:1 (its bridge drops any fit-to-width scale); back in its bubble it fits again.
+    frame.current?.contentWindow?.postMessage({ type: "log:expand-state", expanded }, "*")
   }, [expanded])
 
+  // Taller than its slot: the rest scrolls inside the frame, so say so (a fade, and "more below" on a phone's Expand).
+  const more = !expanded && liveOverflows(height, layout.liveMaxH, window.innerHeight)
+
   return (
-    <div style={{ minHeight: expanded ? liveHeight(height, mobile, layout.liveMaxH) : undefined }}>
+    // data-live-block: a touch that starts here is the block's, never the bubble's swipe or long press (Message.tsx).
+    // On a phone the block bleeds into its bubble's side padding, so it gets the bubble's full width.
+    <div data-live-block="" className={cn(mobile && "-mx-2.5")} style={{ minHeight: expanded ? liveHeight(height, mobile, layout.liveMaxH) : undefined }}>
       <div ref={box} popover="manual" className="live group">
         <iframe
           ref={frame}
@@ -239,6 +245,7 @@ function LiveBlock({ html }: { html: string }) {
           style={{ height: expanded ? "100%" : liveHeight(height, mobile, layout.liveMaxH) }}
           className="block w-full overscroll-auto border-0"
         />
+        {more && <div aria-hidden className="live-more pointer-events-none absolute inset-x-0 bottom-0 h-6" />}
         {!expanded && !mobile && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -267,7 +274,7 @@ function LiveBlock({ html }: { html: string }) {
           className="-mb-1.5 flex min-h-11 w-full items-center justify-end gap-1.5 text-note text-muted-foreground active:text-foreground"
         >
           <Maximize2 className="size-3.5" />
-          Expand
+          {more ? "Expand (more below)" : "Expand"}
         </button>
       )}
     </div>
