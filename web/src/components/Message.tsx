@@ -442,7 +442,7 @@ export function QueuedBubble({
   const doCancel = actions?.cancel ? () => void run("cancel", () => actions.cancel!(item.id)) : undefined
 
   const ordered = total !== undefined && total > 1 && index !== undefined
-  const statusLabel = item.mode === "steer" ? "Steer next" : "After reply"
+  const statusLabel = item.mode === "steer" ? "Steer next" : "Queued"
   const actionBtn = cn(
     "rounded-full border border-border/80 bg-background font-medium text-foreground/85 transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50",
     mobile ? "min-h-9 px-2.5 text-xs" : "h-6 px-2 text-meta",
@@ -509,7 +509,7 @@ export function QueuedBubble({
                 title={item.mode === "steer" ? "Wait until the current reply finishes" : "Place after the current step without interrupting"}
                 className={actionBtn}
               >
-                {item.mode === "steer" ? "After reply" : "Next step"}
+                {item.mode === "steer" ? "Queue" : "Next step"}
               </button>
             )}
             {doEdit && (

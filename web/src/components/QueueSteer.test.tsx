@@ -84,7 +84,8 @@ describe("QueuedBubble", () => {
     expect(steerHtml).toContain("#1")
     expect(steerHtml).toContain("Steer next")
     expect(steerHtml).toContain("Steer now")
-    expect(steerHtml).toContain("After reply")
+    expect(steerHtml).toContain("Queue")
+    expect(steerHtml).not.toContain("After reply")
     expect(steerHtml).toContain("Edit")
     expect(steerHtml).toContain("Cancel")
     expect(steerHtml).not.toContain("·")
@@ -93,7 +94,8 @@ describe("QueuedBubble", () => {
       <QueuedBubble item={{ id: 2, mode: "followUp", text: "Also add tests" }} index={1} total={2} actions={noopActions} />,
     )
     expect(followHtml).toContain("#2")
-    expect(followHtml).toContain("After reply")
+    expect(followHtml).toContain("Queued")
+    expect(followHtml).not.toContain("After reply")
     expect(followHtml).toContain("Next step")
     expect(followHtml).not.toContain("·")
 
@@ -143,7 +145,8 @@ describe("Composer busy send-mode bar", () => {
     expect(busyHtml).toContain("data-busy-mode-bar")
     expect(busyHtml).toContain('data-send-mode="steer"')
     expect(busyHtml).toContain('data-send-mode="followUp"')
-    expect(busyHtml).toContain("After reply")
+    expect(busyHtml).toContain("Queue")
+    expect(busyHtml).not.toContain("After reply")
     expect(busyHtml).not.toContain("·")
     // The verbose inline prose is gone; no status is docked unless asked for
     expect(busyHtml).not.toContain("Alt+Enter waits for reply")
@@ -171,7 +174,8 @@ describe("Composer busy send-mode bar", () => {
     expect(stepHtml).toContain("bun test web/src/")
     expect(stepHtml).toContain("tabular-nums")
     expect(stepHtml).toContain('data-send-mode="steer"')
-    expect(stepHtml).toContain("After reply")
+    expect(stepHtml).toContain("Queue")
+    expect(stepHtml).not.toContain("After reply")
     expect(stepHtml).not.toContain("·")
 
     const idleHtml = renderToStaticMarkup(
