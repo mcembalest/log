@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { defineExtension } from "@earendil-works/pi-durable";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { allPluginsListed, change, SCHEMA } from "./config.ts";
-import { createPluginRegistry, defineServerPlugin, parsePluginFilter, type LogPlugin, type PluginHelpers } from "./plugins.ts";
+import { allPluginsListed, change, pluginConf, registerPluginSchema, SCHEMA, unregisterPluginSchema } from "./config.ts";
+import { createPluginRegistry, declaredConfigSchemas, defineServerPlugin, parsePluginFilter, type LogPlugin, type PluginHelpers } from "./plugins.ts";
+import { scopedMcp } from "./scoped-mcp.ts";
 
 test("parsePluginFilter handles default, none, and named subsets", () => {
 	assert.equal(parsePluginFilter("").all, true);
@@ -296,4 +297,59 @@ test("legacy plugins: routes, auth, spa paths and stop work, and a failing stop 
 	assert.equal(reg.isSpaPath("/mine"), false);
 	await reg.stop();
 	assert.deepEqual(stopped, ["tail"]);
+});
+
+test("scopedMcp is a standard defineServerPlugin with public metadata and no settings", () => {
+	const plugin = scopedMcp(() => ({ root: 1, rooms: [], artifacts: [] }) as never);
+	assert.equal(plugin.name, "scoped-mcp");
+	assert.equal(plugin.kind, "standard");
+	assert.equal(plugin.version, "1.0.0");
+	assert.equal(plugin.description, "Scoped local MCP server for external AI clients");
+	assert.equal(typeof plugin.setup, "function");
+	const reg = createPluginRegistry({ enabled: { all: true, names: new Set() } }).register(plugin);
+	assert.deepEqual(reg.manifests(), [
+		{ name: "scoped-mcp", required: false, kind: "standard", description: "Scoped local MCP server for external AI clients", version: "1.0.0", settings: [] },
+	]);
+	assert.deepEqual(reg.configSchemas(), {});
+});
+
+test("declaredConfigSchemas keeps every listed plugin's declarations as written, on or off", () => {
+	const match = /^[a-z]+$/;
+	const problem = (t: string) => (t === "no" ? "not that" : undefined);
+	const list: LogPlugin[] = [
+		{ name: "notes", configSchema: { "notes.tag": { group: "system", type: "text", default: "a", match, problem, label: "Tag", help: "" } }, setup: () => ({}) },
+		{ name: "bare", setup: () => ({}) },
+		{ name: "empty", configSchema: {}, setup: () => ({}) },
+		{ name: "notes", configSchema: { "notes.other": { group: "system", type: "switch", default: true, label: "Other", help: "" } }, setup: () => ({}) },
+	];
+	const out = declaredConfigSchemas(list);
+	assert.deepEqual(Object.keys(out), ["notes"], "plugins without settings are left out; the first of a name wins");
+	assert.equal((out.notes["notes.tag"] as { match?: RegExp }).match, match, "validators are kept, unlike configSchemas()");
+	assert.equal((out.notes["notes.tag"] as { problem?: unknown }).problem, problem);
+	// Independent of the registry's on/off filter.
+	const off = createPluginRegistry({ enabled: { all: false, names: new Set() } }).registerAll(list);
+	assert.deepEqual(off.configSchemas(), {});
+	assert.deepEqual(Object.keys(declaredConfigSchemas(list)), ["notes"]);
+});
+
+test("a plugin's declared settings registered with config become live: validated with its own validators", (t) => {
+	unregisterPluginSchema();
+	t.after(() => unregisterPluginSchema());
+	const home = mkdtempSync(join(tmpdir(), "log-plugin-settings-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	writeFileSync(join(home, "log.sqlite"), "");
+	const notes = defineServerPlugin({
+		name: "notes",
+		kind: "local",
+		configSchema: {
+			"notes.max": { group: "system", type: "number", default: 50, min: 1, max: 500, label: "Notes kept", help: "" },
+			"notes.tag": { group: "system", type: "text", default: "", problem: (t) => (t === "no" ? "not that" : undefined), label: "Tag", help: "" },
+		},
+		setup: () => ({}),
+	});
+	assert.deepEqual(registerPluginSchema(declaredConfigSchemas([notes])).registered, ["notes.max", "notes.tag"]);
+	assert.throws(() => change({ set: { "notes.tag": "no" } }, "test", home, undefined, { mirror: false }), /Tag: not that/);
+	change({ set: { "notes.max": 7, "notes.tag": "yes" } }, "test", home, undefined, { mirror: false });
+	assert.equal(pluginConf("notes.max", home), 7);
+	assert.equal(pluginConf("notes.tag", home), "yes");
 });

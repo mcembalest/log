@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { InMemoryTransport, McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { z } from "zod";
-import type { LogPlugin, PluginSetupContext } from "./plugins.ts";
+import { defineServerPlugin, type LogPlugin, type PluginSetupContext } from "./plugins.ts";
 import { transport } from "./mcp-callback.ts";
 import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
@@ -647,8 +647,11 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 	return http;
 }
 
-export const scopedMcp = (tree: Tree, onThreadStopped?: (thread: number) => void): LogPlugin => ({
+export const scopedMcp = (tree: Tree, onThreadStopped?: (thread: number) => void): LogPlugin => defineServerPlugin({
 	name: "scoped-mcp",
+	kind: "standard",
+	description: "Scoped local MCP server for external AI clients",
+	version: "1.0.0",
 	setup(c) {
 		const port = z.coerce.number().int().min(1024).max(65535).parse(process.env.LOG_MCP_PORT);
 		const db = new DatabaseSync(c.home + "/log.sqlite", { readOnly: true });

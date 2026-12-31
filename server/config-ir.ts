@@ -4,12 +4,12 @@
 //
 // `log.config.ts` (defineLog, define-log.ts) produces it natively; `cue export --out json` or `nix eval --json` can emit the
 // same envelope (or plain nested/flat values) and goes through the exact same compileConfigIR(): every key and value is
-// checked against SCHEMA with checked() from config.ts, defaults are dropped (minimal overrides), plugin defaults sit
+// checked against SCHEMA (and registered plugin settings) with checked() from config.ts, defaults are dropped (minimal overrides), plugin defaults sit
 // under the config's own values, and built-in plus custom constraints run on the effective config (defaults + overrides).
 //
 // Effective runtime state = this authored layer + the live generations in log.sqlite (config.ts). Nothing here reads or
 // writes disk or state: compile, compose, check and render are pure, so the same input always gives the same output.
-import { GROUPS, SCHEMA, checked, type Change, type Group, type Overrides, type Path, type Value } from "./config.ts";
+import { GROUPS, checked, isSetting, settingDef, settingPaths, type Change, type Group, type Overrides, type Path, type Value } from "./config.ts";
 
 export const CONFIG_IR_VERSION = 1;
 export type SourceKind = "ts" | "js" | "json" | "cue" | "nix" | "inline" | (string & {});
@@ -97,14 +97,14 @@ export const flattenValues = (input: Record<string, unknown>, errors: string[] =
 const validate = (flat: Record<string, unknown>, errors: string[], where = ""): Overrides => {
 	const kept: Overrides = {};
 	for (const [p, v] of Object.entries(flat)) {
-		if (!Object.hasOwn(SCHEMA, p)) {
+		if (!isSetting(p)) {
 			errors.push(`${where}${p}: no such setting`);
 			continue;
 		}
 		if (v === null) continue;
 		try {
 			const k = checked(p, v);
-			if (!same(k, SCHEMA[p as Path].default)) kept[p as Path] = k;
+			if (!same(k, settingDef(p).default)) kept[p as Path] = k;
 		} catch (e) {
 			errors.push(`${where}${p}: ${e instanceof Error ? e.message : String(e)}`);
 		}
@@ -113,7 +113,7 @@ const validate = (flat: Record<string, unknown>, errors: string[], where = ""): 
 };
 const ordered = (set: Overrides): Overrides => {
 	const out: Overrides = {};
-	for (const p of Object.keys(SCHEMA) as Path[]) if (Object.hasOwn(set, p)) out[p] = set[p];
+	for (const p of settingPaths()) if (Object.hasOwn(set, p)) out[p] = set[p];
 	return out;
 };
 
@@ -129,7 +129,7 @@ const normalizeConstraints = (raw: unknown, errors: string[], where = ""): Confi
 		}
 		const lists = [c.when, c.assert].filter((x) => x !== undefined);
 		const wellFormed = lists.every(
-			(xs) => Array.isArray(xs) && xs.every((a) => isPlainObject(a) && typeof a.path === "string" && Object.hasOwn(SCHEMA, a.path) && OPS.has(a.op as ConstraintOp)),
+			(xs) => Array.isArray(xs) && xs.every((a) => isPlainObject(a) && typeof a.path === "string" && isSetting(a.path) && OPS.has(a.op as ConstraintOp)),
 		);
 		if (!wellFormed) {
 			errors.push(`${where}constraint ${c.name}: each assertion needs a known path and one of ${[...OPS].join(", ")}`);
@@ -193,13 +193,13 @@ const dedupe = <T extends { name: string }>(xs: readonly T[]): T[] => {
 
 export const effectiveConfig = (values: Overrides): EffectiveConfig => {
 	const out: Record<string, unknown> = {};
-	for (const p of Object.keys(SCHEMA) as Path[]) out[p] = Object.hasOwn(values, p) ? values[p] : SCHEMA[p].default;
+	for (const p of settingPaths()) out[p] = Object.hasOwn(values, p) ? values[p] : settingDef(p).default;
 	return out as EffectiveConfig;
 };
 
 const holds = (c: EffectiveConfig, a: ConstraintAssertion): boolean => {
 	const v: unknown = c[a.path];
-	const ref = isPlainObject(a.value) && typeof a.value.ref === "string" && Object.hasOwn(SCHEMA, a.value.ref) ? c[a.value.ref as Path] : a.value;
+	const ref = isPlainObject(a.value) && typeof a.value.ref === "string" && isSetting(a.value.ref) ? c[a.value.ref as Path] : a.value;
 	const n = (x: unknown) => (typeof x === "number" ? x : Number.NaN);
 	switch (a.op) {
 		case "eq": return same(v, ref);
@@ -303,7 +303,7 @@ export const composeConfigs = (...layers: unknown[]): ConfigIR => {
 // What changes between two sets of overrides (both read with defaults filled in).
 export const diffOverrides = (from: Overrides, to: Overrides): Change[] => {
 	const a = effectiveConfig(from), b = effectiveConfig(to);
-	return (Object.keys(SCHEMA) as Path[]).flatMap((path) => (same(a[path], b[path]) ? [] : [{ path, from: a[path], to: b[path] }]));
+	return settingPaths().flatMap((path) => (same(a[path], b[path]) ? [] : [{ path, from: a[path], to: b[path] }]));
 };
 
 // ── Rendering log.config.ts ──────────────────────────────────────────────────────────────────────────────────────────
@@ -341,8 +341,15 @@ export const renderLogConfigTs = (overrides: Overrides | Record<string, unknown>
 	const values = validate(flattenValues(overrides as Record<string, unknown>, errors), errors);
 	if (errors.length) throw new Error(`renderLogConfigTs: ${errors.join("; ")}`);
 	const byGroup = new Map<Group, [string, unknown][]>();
+	const flat: [string, unknown][] = [];
 	for (const [p, v] of Object.entries(values) as [Path, unknown][]) {
-		const g = SCHEMA[p].group;
+		const g = settingDef(p).group;
+		// A plugin setting outside its group's prefix ("notes.max" in system) stays one flat dotted key, so it reads back
+		// as the same path rather than as system.notes.max.
+		if (!p.startsWith(`${g}.`)) {
+			flat.push([p, v]);
+			continue;
+		}
 		const rest = p.startsWith(`${g}.`) ? p.slice(g.length + 1) : p;
 		const list = byGroup.get(g) ?? [];
 		list.push([rest, v]);
@@ -354,6 +361,7 @@ export const renderLogConfigTs = (overrides: Overrides | Record<string, unknown>
 		if (!entries) continue;
 		body.push(`\t// ${GROUPS[g].label}`, `\t${key(g)}: {`, ...entries.map(([k, v]) => `\t\t${key(k)}: ${literal(v, "\t\t")},`), "\t},");
 	}
+	if (flat.length) body.push("\t// Plugin settings", ...flat.map(([k, v]) => `\t${key(k)}: ${literal(v, "\t")},`));
 	const plugins = (opts.plugins ?? []).map(({ constraints, ...p }) => ({
 		...p,
 		...(constraints?.some((c) => !c.check) && { constraints: constraints.filter((c) => !c.check) }),

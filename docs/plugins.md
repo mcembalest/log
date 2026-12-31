@@ -33,9 +33,27 @@ Only `name` and `setup` are required, so older `{ name, required?, setup }` plug
 | --- | --- |
 | `required` | A failed setup stops startup instead of being isolated. Keep it for plugins the instance cannot run without. |
 | `kind`, `description`, `version` | Public metadata, also shown on the plugin's status. |
-| `configSchema` | Declared settings. Never a secret: a secret is named by its Keychain item, never held. |
+| `configSchema` | The plugin's own live settings (see below). Never a secret: a secret is named by its Keychain item, never held. |
 | `ui` | Where the plugin appears: sidebar id, label and hash route. |
 | `docThread` | The thread that documents the plugin and owns its changes. |
+
+## Plugin settings
+
+A plugin's `configSchema` settings are real config settings, not just documentation. At startup, before the config file is reconciled, `log.ts` registers every installed plugin's declarations (`declaredConfigSchemas()` in `server/plugins.ts`) with `registerPluginSchema()` in `server/config.ts`. Core config never names a plugin or its keys. Once registered, a plugin setting:
+
+- is validated by `POST /api/config` exactly like a core setting (`set`, `replace` and rollback with `to`), against its own `type`, `min`/`max`, `options`, `match` and `problem`;
+- is kept in the immutable config generations in `log.sqlite`, so going back to an older generation restores it too, and is mirrored to `config.json`, `GET /api/config/file` and `bun server/config.ts export`;
+- appears in `GET /api/config`'s `settings` with its value, last change and a `plugin` field naming its owner, so the Plugins page (and the declared core `group`'s page) shows a live control for it;
+- is read by the plugin with `pluginConf("notes.max", home)`, which returns the live value or the declared default.
+
+Registration refuses what it can't keep safely, and reports it instead of throwing (`log.ts` logs each refusal):
+
+- A path already in the core `SCHEMA`: the core setting wins and is never shadowed.
+- A path that isn't dotted identifiers with at least two segments (such as `notes.max`), or that uses `__proto__`, `constructor` or `prototype`.
+- A path another plugin already declared: the first plugin to declare it owns it. Registering the same plugin again replaces its own declarations.
+- A declaration that doesn't fit `SettingDef`: an unknown `type` or `group`, no `label`, a number without `min ≤ max`, a choice or list without `options`, or a `default` its own declaration rejects.
+
+The Plugins page shows a refused declaration read-only, marked "declared, not live". Settings register whether or not the plugin is turned on, so turning a plugin off never makes its saved overrides invalid. If a process starts without a plugin installed, its overrides are carried over unchanged, both in generations and in `config.json`.
 
 `setup(ctx)` receives the Kernel's context (home, port, harness, `note`, `submitUser`, and so on) and may return:
 
@@ -53,7 +71,7 @@ Only `name` and `setup` are required, so older `{ name, required?, setup }` plug
 - `configSchemas()`: each enabled plugin's declared settings, by plugin name, as frozen JSON copies with validators removed. `/api/config` returns it as `pluginSchemas`.
 - `status()` and `failed()`: whether each plugin started, with its error and extension names. `/api/health` reports these, and `/api/config` returns `status()` as `pluginStatuses`.
 
-Each of the three is read separately on every `/api/config` request, so a registry that throws leaves out only its own part. The contact card's Plugins page (`web/src/components/settings/PluginsView.tsx`) lists them. An optional plugin named in `system.plugins`' options gets a switch. Each plugin opens to its declared settings: a live control when the core schema has the path, otherwise the declaration shown read-only. The activity snapshot (`/api/activity`) lists the registered plugins too, and falls back to the bundled options only when none are registered.
+Each of the three is read separately on every `/api/config` request, so a registry that throws leaves out only its own part. The contact card's Plugins page (`web/src/components/settings/PluginsView.tsx`) lists them. An optional plugin named in `system.plugins`' options gets a switch. Each plugin opens to its declared settings: a live control for each registered setting, and a read-only declaration for any setting the config refused. The activity snapshot (`/api/activity`) lists the registered plugins too, and falls back to the bundled options only when none are registered.
 - `extensions()`, `names()`, `handle()`, `ownsAuth()`, `isSpaPath()` and `stop()`.
 
 ## Fault isolation

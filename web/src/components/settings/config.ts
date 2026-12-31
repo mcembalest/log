@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { visualChanged } from "@/lib/visual"
 import { sidebarChanged } from "@/lib/sidebar"
 
-type Common = { path: string; group: string; label: string; help: string; pick?: string; applies?: "restart"; waiting?: boolean; last?: { n: number; at: number; by: string } }
+type Common = { path: string; group: string; label: string; help: string; pick?: string; applies?: "restart"; waiting?: boolean; last?: { n: number; at: number; by: string }; plugin?: string }
 export type Setting = Common &
   (
     | { type: "switch"; value: boolean; default: boolean }

@@ -105,6 +105,15 @@ const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : S
 // setup context type-check where the plugin is written.
 export const defineServerPlugin = <Ctx extends Record<string, unknown> = PluginSetupContext>(spec: LogPlugin<Ctx>): LogPlugin<Ctx> => spec;
 
+// Each listed plugin's settings as declared (validators kept), by plugin name: what log.ts registers with config.ts
+// (registerPluginSchema) so they are live, validated settings. Every installed plugin, on or off, so turning one off
+// never makes its kept overrides unreadable.
+export const declaredConfigSchemas = (list: readonly LogPlugin<any>[]): Record<string, Record<string, SettingDef>> => {
+	const out: Record<string, Record<string, SettingDef>> = {};
+	for (const p of list) if (p.configSchema && Object.keys(p.configSchema).length && !Object.hasOwn(out, p.name)) out[p.name] = { ...p.configSchema };
+	return out;
+};
+
 const isAll = (v: string) => v === "" || v === "all" || v === "*";
 
 export const parsePluginFilter = (env?: string, home?: string): PluginFilter => {

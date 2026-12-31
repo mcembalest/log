@@ -60,7 +60,7 @@ import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCou
 import { applyBoundaryCommitOnDoc, boundaryView, type BoundaryCommitResult } from "./todos/boundary-http.ts";
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
-import { createPluginRegistry } from "./server/plugins.ts";
+import { createPluginRegistry, declaredConfigSchemas } from "./server/plugins.ts";
 import { scopedMcp } from "./server/scoped-mcp.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { createGithubPrReader, createPrReconciler, gitOriginRepoSlug, type PrReconciler } from "./server/pr-reconcile.ts";
@@ -76,7 +76,7 @@ import { roomLiveContext, roomScopes } from "./files/folders.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
 import { drivers, notReady, signedIn, warmAccounts } from "./harness/drivers.ts";
 import { isThreadMuted } from "./server/activity.ts";
-import { conf, importOld } from "./server/config.ts";
+import { conf, importOld, registerPluginSchema } from "./server/config.ts";
 import { configRoutes } from "./server/config-api.ts";
 import { makeSidebarAiComplete } from "./server/sidebar-ai.ts";
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, writePlugin } from "./harness/agy.ts";
@@ -891,6 +891,9 @@ const secretsView = secrets(home, {
 	},
 });
 const workspaceTree = () => ({ root: root.id, rooms: artifacts.rooms(), artifacts: artifacts.list() });
+// Plugins' declared settings become live config (config.ts registerPluginSchema) before the config file is reconciled.
+const pluginList = [...(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, (id) => harnesses.stop(id))] : []), ...personalPlugins];
+for (const r of registerPluginSchema(declaredConfigSchemas(pluginList)).rejected) console.log(`log: plugin ${r.plugin} setting ${r.path} ignored: ${r.why}`);
 const configApi = configRoutes({
 	home, json, body, sender, watchers: listenerStore, tree: workspaceTree, plugins: () => plugins.manifests(), pluginSchemas: () => plugins.configSchemas(), pluginStatuses: () => plugins.status(), threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), currentModel: () => modelName(model),
 	sidebarAiComplete: makeSidebarAiComplete({ models, activeModel: () => model, isTripped: (p) => failover?.isTripped(p) ?? false }),
@@ -1007,8 +1010,7 @@ onTopicWrite((topic) => {
 	if (topic === "goals/index") invalidateBoundary?.();
 });
 const plugins = createPluginRegistry()
-	.registerAll(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, id => harnesses.stop(id))] : [])
-	.registerAll(personalPlugins)
+	.registerAll(pluginList)
 	.start({ home, dir, port: PORT, harness, thirdInput, ctx, token: API_TOKEN, submitUser: (text, from) => root.submit(userInput(text, from), ctx), note: (text) => root.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx) });
 for (const ext of plugins.extensions()) registry.install(ext);
 
