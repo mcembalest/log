@@ -6,7 +6,7 @@ import { installation } from "../server/installation.ts";
 import { fkitPathEntries, fkitRoot, placed } from "../server/places.ts";
 import { MAIN, ORGANS } from "../server/organs.ts";
 
-// Per-thread shell environment: REXCEL_THREAD routes `rexcel run` notes, LOG_THREAD attributes fkit calls,
+// Per-thread shell environment: REXCEL_THREAD (older name, still read) routes job notes, LOG_THREAD attributes fkit calls,
 // and exists-gated fkit PATH entries append `<fkit>/bin` and `<fkit>` without shadowing system binaries.
 export const threadShellEnv = ({
 	conversationId,
@@ -45,7 +45,8 @@ export const preambleText = () =>
 	(installation.preamble || "You are the user's Log.") + " Be brief. Keep independent goals alive when they add another. Apply corrections and stops only to the intended work. " +
 	"Answer status questions without restarting work. Use the thread with the context and carry results back yourself. Ask only for decisions that change what you can safely do.";
 
-export const rexcelText = () => placed(
+// How a thread delegates: job_submit and the worker CLI (workers/cli, run as `rexcel`).
+export const workersText = () => placed(
 	"To delegate authorized work on Log, call job_submit with a self-contained task, your todo, base revision, nonce and configured worker model and account. " +
 	"Use inline tools for quick reads, edits and checks. For long shell work, submit `rexcel run 'command' --key STAGE-VERSION` up front. " +
 	"Repeat the same key in this thread to recover a submission. Change it for an intentional rerun. " +
@@ -59,6 +60,8 @@ export const rexcelText = () => placed(
 	"Use `rexcel stop JOB` to cancel or `rexcel reply JOB 'text'` to continue an agent conversation. " +
 	"The Rex session `rexcel` holds the user's own terminals: never type into them. " +
 	"The owner verifies the result before reporting success. Give independent jobs a clear outcome and shared constraints.");
+/** @deprecated older name for workersText */
+export const rexcelText = workersText;
 
 const configProprioception = (home: string): string => {
 	try {

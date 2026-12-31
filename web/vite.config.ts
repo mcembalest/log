@@ -49,7 +49,7 @@ const aboutStats = () => {
       follow(m[1] ? path.posix.join(path.posix.dirname(f), m[1]) : m[2])
   }
   follow("log.ts")
-  const sheet = ["workers/runner.ts", "workers/jobs-worktree.ts", "rexcel"]
+  const sheet = ["workers/runner.ts", "workers/jobs-worktree.ts", "workers/cli"]
   return {
     server: server.map((file) => ({ file, lines: lines(file) })),
     sheet: sheet.map((file) => ({ file, lines: lines(file) })),

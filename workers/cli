@@ -1,0 +1,279 @@
+#!/bin/bash
+# Log's worker and Rex command line: jobs, and the few things that need a shell.
+# `rexcel` at the repo root is a compatibility alias that execs this file; commands below use that name.
+#
+#   rexcel run '> PROMPT' | 'COMMAND' [--cwd DIR] [--model haiku|sonnet|opus] [--name NAME] [--todo ID] [--from THREAD]
+#              [--heavy|--light] [--key KEY] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...]
+#              [--publish-from SRC --publish-to DST] [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained]
+#              [--notify wake|passive|waiter] [--wait]
+#                  one job: a program Rex starts, in a window of its `jobs` session (workers/runner.ts). A prompt runs
+#                  Claude in a container on its own worktree of the repo DIR is in; --uncontained runs it on the Mac.
+#                  --after waits for other jobs and fails if one of them did
+#                  --heavy shares one CPU slot and sets LOG_JOB_THREADS. Direct and wrapped encodes/renders opt in automatically.
+#                  --light bypasses detection for a cheap shell command.
+#                  --key KEY repeats a shell submission safely within the originating thread
+#                  --lane LANE supersedes earlier unsettled runs in the same lane before they publish
+#                  --checkpoint PATH reuses validated outputs whose digest and inputs still match
+#                  --notify says how its end reaches the thread: wake (default) starts a turn; passive never does, even if it
+#                  fails or asks, so check it with status; waiter resumes a parked await_signal, or wakes if none is parked
+#   rexcel status JOB          outcome, owner and what the job is waiting for
+#   rexcel metrics             queue time, wasted work, checkpoint savings and recovery counts
+#   rexcel jobs [N]              the latest jobs
+#   rexcel reply JOB 'TEXT'      answer a job that asked, or give an ended one more to do, in the same conversation
+#   rexcel open JOB              take over a job's conversation in a Rex window
+#   rexcel log|stop JOB          what it printed; end it
+#   rexcel land JOB              put a contained job's commits on main; refused if they conflict with uncommitted work
+#   rexcel revert JOB [--force]  undo a data-repo job's commit
+#   rexcel why COMMIT            the job behind a commit
+#   rexcel tidy                  remove what jobs that ended unlanded over 7 days ago left behind
+#
+#   rexcel open PATH... [--beside BLOCK | --tiled | --float] [--label TEXT] [--json]   show files in Rex
+#   rexcel local status|serve|tunnel|run                                              local models
+#   rexcel google | slides URL | decks [N] | gfile URL | mail search Q [N] | cal [DAYS]  read Google
+#   rexcel log | serve | daemon                                                       the app; the server
+#   rexcel root                                                                       the repo root this CLI runs from
+set -u
+DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd) # the repo root, the parent of workers/
+H=${LOG_HOME:-${REXCEL_HOME:-$HOME/.log-server}} # as server/home.ts logHome
+if [ -f "$DIR/release.json" ] && [ -d "$DIR/instance" ]; then
+  INST="$DIR/instance"
+else
+  INST=${LOG_INSTANCE:-$H/instance}
+fi
+NODE=$HOME/.local/share/pi-node/current/bin/node
+BUN=$HOME/.bun/bin/bun
+S=${REXCEL_SESSION:-rexcel}
+mkdir -p "$H"
+export REXCEL_HOME=$H LOG_HOME=$H
+RUNNER=$DIR/workers/runner.ts
+profile() {
+  local f
+  for f in "$INST/profile.json" "$DIR/installation/profile.json"; do
+    if [ -f "$f" ]; then
+      /usr/bin/plutil -extract "$1" raw -o - "$f" 2>/dev/null && return
+    fi
+  done
+  printf '%s' "$2"
+}
+agent_loaded() {
+  local l prefix
+  prefix=$(profile launchPrefix local.log.)
+  for l in "${prefix}log.server" "${prefix}rexcel.log"; do
+    launchctl print "gui/$(id -u)/$l" > /dev/null 2>&1 && { AGENT=$l; return 0; }
+  done
+  return 1
+}
+
+# The old spelling, `rexcel set ADDR FORMULA …`: the same job, without the address and the flags about cels.
+set_() {
+  local args=()
+  if [ "${1:-}" = --beside ]; then shift 2; else shift; fi
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --replace|--take|--detach|--restart|--contained|--worktree) shift ;;
+      --block|--host) shift 2 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  exec "$BUN" "$RUNNER" run "${args[@]}"
+}
+
+# Files, PDFs, images and folders in a Rex block (session.open_items); floats over the session unless placed.
+open_items() {
+  local beside="" direction="" flavor="" label="" index=0 tiled=0 force_float=0 as_json=0
+  local paths=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --beside|--opener) beside=${2:-}; shift 2 || { echo "usage: rexcel open PATH... [--beside BLOCK] [--tiled|--float]" >&2; return 2; } ;;
+      --direction|-d)
+        case "${2:-}" in
+          h|horizontal) direction=horizontal ;;
+          v|vertical) direction=vertical ;;
+          *) echo "? --direction must be horizontal or vertical" >&2; return 2 ;;
+        esac
+        shift 2 ;;
+      --index) index=${2:-0}; shift 2 || return 2 ;;
+      --with) flavor=${2:-}; shift 2 || return 2 ;;
+      --label) label=${2:-}; shift 2 || return 2 ;;
+      --tiled) tiled=1; shift ;;
+      --float) force_float=1; shift ;;
+      --json) as_json=1; shift ;;
+      --) shift; while [ $# -gt 0 ]; do paths+=("$1"); shift; done ;;
+      -*) echo "? unknown flag: $1" >&2; return 2 ;;
+      *) paths+=("$1"); shift ;;
+    esac
+  done
+  [ ${#paths[@]} -gt 0 ] || { echo "usage: rexcel open PATH... [--beside BLOCK | --tiled | --float] [--direction horizontal|vertical] [--index N] [--with FLAVOR] [--label TEXT] [--json]" >&2; return 2; }
+  [[ $index =~ ^[0-9]+$ ]] && [ "$index" -lt "${#paths[@]}" ] || { echo "? --index must be 0..$(( ${#paths[@]} - 1 ))" >&2; return 2; }
+
+  local opener=""
+  if [ -n "$beside" ]; then
+    opener=$beside
+  fi
+
+  local items_json="[]" p abs kind name size item
+  for p in "${paths[@]}"; do
+    p=${p/#\~/$HOME}
+    [ -e "$p" ] || { echo "? not found: $p" >&2; return 1; }
+    abs=$("$NODE" -e 'const fs=require("fs"); console.log(fs.realpathSync(process.argv[1]));' "$p") || return 1
+    name=$(basename "$abs")
+    if [ -d "$abs" ]; then
+      item=$(jq -nc --arg path "$abs" --arg name "$name" '{kind:"directory", path:$path, name:$name}')
+    else
+      size=$(stat -f%z "$abs" 2>/dev/null || echo "")
+      if [[ $size =~ ^[0-9]+$ ]]; then
+        item=$(jq -nc --arg path "$abs" --arg name "$name" --argjson size "$size" '{kind:"file", path:$path, name:$name, size:$size}')
+      else
+        item=$(jq -nc --arg path "$abs" --arg name "$name" '{kind:"file", path:$path, name:$name}')
+      fi
+    fi
+    items_json=$(jq -nc --argjson a "$items_json" --argjson b "$item" '$a + [$b]')
+  done
+
+  local payload
+  payload=$(jq -nc \
+    --argjson items "$items_json" \
+    --argjson index "$index" \
+    --arg opener "$opener" \
+    --arg direction "$direction" \
+    --arg flavor "$flavor" \
+    '{items:$items}
+     + (if $index > 0 then {index:$index} else {} end)
+     + (if $opener != "" then {opener:$opener} else {} end)
+     + (if $direction != "" then {direction:$direction} else {} end)
+     + (if $flavor != "" then {with:$flavor} else {} end)')
+
+  local out bid r_flavor r_mime
+  out=$(rex --timeout 15s api call -s "$S" session.open_items "$payload") || return 1
+  bid=$(jq -r '.block_id // empty' <<< "$out")
+  r_flavor=$(jq -r '.flavor // empty' <<< "$out")
+  r_mime=$(jq -r '.mime // empty' <<< "$out")
+  [ -n "$bid" ] || { echo "? Rex returned no block_id: $out" >&2; return 1; }
+
+  if [ -z "$label" ]; then
+    local first_name extra
+    first_name=$(jq -r --argjson i "$index" '.[$i].name' <<< "$items_json")
+    extra=$(( ${#paths[@]} - 1 ))
+    if [ "$extra" -gt 0 ]; then label="${first_name} (+${extra})"; else label="$first_name"; fi
+  fi
+  rex api call -s "$S" session.set_block_label "$(jq -nc --arg b "$bid" --arg l "$label" '{block_id:$b, label:$l}')" > /dev/null 2>&1 || true
+
+  local floated=false
+  if [ "$force_float" = 1 ] || { [ "$tiled" = 0 ] && [ -z "$opener" ]; }; then
+    if rex api call -s "$S" session.float_block "$(jq -nc --arg b "$bid" '{block_id:$b, bounds:[0.12, 0.08, 0.76, 0.84]}')" > /dev/null 2>&1; then
+      floated=true
+    fi
+  fi
+  rex api call -s "$S" session.focus_block "$(jq -nc --arg b "$bid" '{block_id:$b}')" > /dev/null 2>&1 || true
+
+  if [ "$as_json" = 1 ]; then
+    jq -nc --arg block_id "$bid" --arg flavor "$r_flavor" --arg mime "$r_mime" --arg label "$label" --argjson floated "$floated" \
+      '{block_id:$block_id, flavor:$flavor, mime:$mime, label:$label, floated:$floated}'
+  else
+    printf '%s\t%s\t%s\t%s\n' "$bid" "$r_flavor" "$r_mime" "$label"
+  fi
+}
+
+# ---- Google (read-only except Slides, read-write, writes guarded) ----
+# gws (~/.local/bin) does the API calls; google.ts formats them. The OAuth client (Desktop app, Internal) lives in
+# the Keychain as rexcel-google-login; gws keeps the refresh token in ~/.config/gws/credentials.enc, its AES key in
+# the Keychain. Neither is ever written in plain text here: login deletes the client_secret.json gws drops.
+# AP Google, so writes are guarded: `rexcel google install-guard` points ~/.local/bin/gws
+# at workers/gws-guard, which runs reads (get, list, export, search, schema, auth status/export) and refuses every other
+# method (exit 7) unless the caller passes --log-write "<the exact change, one line>"; each such write is appended to
+# log_state "google-writes" ($LOG_HOME/log.sqlite) first. Never pass --log-write for a change the user did not ask for. uninstall-guard puts
+# back the old link, which install-guard saved in $H/gws-guard.prev.
+GWS=$HOME/.local/bin/gws
+GUARD=$INST/plugins/gws-guard
+[ -x "$GUARD" ] || GUARD=$DIR/workers/gws-guard
+
+GSCOPES=https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/presentations,https://www.googleapis.com/auth/documents.readonly,https://www.googleapis.com/auth/spreadsheets.readonly,https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/calendar.readonly
+google() {
+  local account=${LOG_GOOGLE_ACCOUNT:-$(profile googleAccount "")}
+  local -a GKEY=(-s "$(profile googleItem rexcel-google-login)" -a "$account")
+  case ${1:-status} in
+    import) # rexcel google import ~/Downloads/client_secret_….json: into the Keychain, then delete the file
+      [ -n "$account" ] || { echo "Set LOG_GOOGLE_ACCOUNT first" >&2; return 2; }
+      local f=${2:-} j
+      [ -f "$f" ] || { echo "usage: rexcel google import CLIENT_SECRET.json" >&2; return 2; }
+      j=$(jq -ce '(.installed // .web) | {client_id, client_secret, project_id}' "$f") || { echo "? not an OAuth client JSON" >&2; return 1; }
+      jq -e '.installed' "$f" > /dev/null || echo "warning: not a Desktop app client; login may fail with redirect_uri_mismatch" >&2
+      /usr/bin/security add-generic-password -U "${GKEY[@]}" -T /usr/bin/security -w "$j" && rm -f "$f" &&
+        echo "OAuth client $(jq -r .client_id <<< "$j" | cut -c1-12)… (project $(jq -r .project_id <<< "$j")) saved to Keychain; $f deleted. Next: rexcel google login" ;;
+    login) # browser consent (read-only scopes, plus Slides read-write); a write to the guard, so it passes the flag
+      local j lw=()
+      [ "$(readlink "$GWS")" = "$GUARD" ] && lw=(--log-write "rexcel google login")
+      j=$(/usr/bin/security find-generic-password "${GKEY[@]}" -w 2>/dev/null) || { echo "? no OAuth client in Keychain: rexcel google import FILE.json first" >&2; return 1; }
+      GOOGLE_WORKSPACE_CLI_CLIENT_ID=$(jq -r .client_id <<< "$j") GOOGLE_WORKSPACE_CLI_CLIENT_SECRET=$(jq -r .client_secret <<< "$j") \
+        "$GWS" auth login --scopes "$GSCOPES" ${lw[@]+"${lw[@]}"}
+      local s=$?
+      rm -f "$HOME/.config/gws/client_secret.json"
+      return $s ;;
+    status) "$GWS" auth status ;;
+    install-guard) # ~/.local/bin/gws -> workers/gws-guard; the old target is printed and saved for uninstall-guard
+      local old
+      old=$(readlink "$GWS" 2>/dev/null) || old=
+      if [ "$old" = "$GUARD" ]; then echo "gws guard already installed: $GWS -> $GUARD"; return 0; fi
+      [ -x "$GUARD" ] || { echo "? $GUARD missing or not executable" >&2; return 1; }
+      [ -e "$GWS" ] && [ -z "$old" ] && { echo "? $GWS is not a link; not replacing it" >&2; return 1; }
+      local real=${GWS_REAL:-$HOME/.local/lib/node_modules/@googleworkspace/cli/bin/gws}
+      [ -n "$old" ] && [ "$(readlink -f "$GWS")" != "$(readlink -f "$real")" ] &&
+        echo "warning: $GWS resolves to $(readlink -f "$GWS"), but the guard will run $real" >&2
+      printf '%s\n' "$old" > "$H/gws-guard.prev" && mkdir -p "$(dirname "$GWS")" && ln -sfn "$GUARD" "$GWS" || return 1
+      echo "gws guard installed: $GWS -> $GUARD (was -> ${old:-nothing}; saved in $H/gws-guard.prev)"
+      echo "the guard runs $real" ;;
+    uninstall-guard)
+      local old
+      [ "$(readlink "$GWS")" = "$GUARD" ] || { echo "? gws guard not installed ($GWS -> $(readlink "$GWS"))" >&2; return 1; }
+      old=$(cat "$H/gws-guard.prev" 2>/dev/null)
+      [ -n "$old" ] || { echo "? no saved target in $H/gws-guard.prev" >&2; return 1; }
+      ln -sfn "$old" "$GWS" && rm -f "$H/gws-guard.prev" && echo "gws guard removed: $GWS -> $old" ;;
+    *) echo "usage: rexcel google [status|import FILE.json|login|install-guard|uninstall-guard]" >&2; return 2 ;;
+  esac
+}
+gnode() {
+  local g=$INST/plugins/google.ts
+  [ -f "$g" ] || g=$DIR/server/google.ts
+  LOG_CORE_DIR=$DIR LOG_INSTANCE=$INST "$NODE" --no-warnings=ExperimentalWarning "$g" "$@"
+}
+
+case ${1:-app} in
+  run|reply|stop|status|metrics) exec "$BUN" "$RUNNER" "$@" ;;
+  jobs) shift; exec "$BUN" "$RUNNER" list "$@" ;;
+  set) shift; set_ "$@" ;;
+  open|log) # a job by its id; else files, or the app
+    case ${2:-} in run-*) exec "$BUN" "$RUNNER" "$@" ;; esac
+    if [ $# -ge 2 ]; then shift; open_items "$@"; else open -a log; fi ;;
+  app) open -a log ;;
+  land|revert|why|tidy) exec "$NODE" --no-warnings=ExperimentalWarning "$DIR/workers/jobs.ts" "$@" ;;
+  local) shift; exec "$BUN" "$DIR/workers/local-compute.ts" "$@" ;;
+  server-channel) shift; exec "$BUN" "$DIR/scripts/rex-channel.ts" "$@" ;;
+  serve) # restarts the server whenever it exits, so the log can restart itself
+    if agent_loaded; then
+      echo "log runs under launchd ($AGENT); restart it with: launchctl kickstart -k gui/$(id -u)/$AGENT" >&2; exit 0
+    fi
+    export PATH="$(dirname "$NODE"):$PATH"
+    caffeinate -is -w $$ & # keep the Mac awake while log serves (display may still sleep), so the phone can reach it
+    # log.ts exits 3 when another log server holds port 4747: wait for it instead of spinning.
+    while :; do "$NODE" --no-warnings=ExperimentalWarning "$DIR/log.ts"; [ $? = 3 ] && sleep 10 || sleep 1; done ;;
+  daemon) # launchd's log (KeepAlive restarts it). Runs on Bun; $H/runtime "node" runs it on Node, and a Bun log that
+    # exits within a minute of starting writes "node" there, so the restart launchd makes is on Node.
+    export PATH="$(dirname "$NODE"):$PATH" REXCEL_LAUNCHD=1
+    caffeinate -is -w $$ &
+    if [ "$(cat "$H/runtime" 2>/dev/null)" != node ] && [ -x "$BUN" ]; then
+      t0=$(date +%s)
+      L=$DIR; [ -f "$H/live/log.ts" ] && L=$(cd "$H/live" && pwd -P) # pinned to the active immutable release (scripts/deploy.ts), else this checkout
+      "$BUN" "$L/log.ts" & pid=$!
+      trap 'kill $pid 2>/dev/null; wait $pid; exit 0' TERM INT
+      wait $pid; code=$?
+      [ $(( $(date +%s) - t0 )) -lt 60 ] && echo node > "$H/runtime" && echo "rexcel: log on bun exited ($code) within a minute; next start is on node" >&2
+      exit $code
+    fi
+    L=$DIR; [ -f "$H/live/log.ts" ] && L=$(cd "$H/live" && pwd -P)
+    exec "$NODE" --no-warnings=ExperimentalWarning "$L/log.ts" ;;
+  google) shift; google "$@" ;;
+  slides|decks|gfile|mail|cal) gnode "$@" ;;
+  root) printf '%s\n' "$DIR" ;;
+  help|-h|--help) sed -n '2,/^set -u$/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' ;;
+  *) echo "rexcel: no command $1 (rexcel help)" >&2; exit 2 ;;
+esac
