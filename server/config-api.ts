@@ -61,9 +61,11 @@ import {
 	latestGeneration,
 	type Overrides,
 	type Path,
+	pluginOfSetting,
 	reconcileFile,
 	type Refuser,
-	SCHEMA,
+	settingDef,
+	settingPaths,
 	type SettingDef,
 } from "./config.ts";
 
@@ -130,8 +132,11 @@ export type ConfigRead = {
 	pluginSchemas?: Record<string, Record<string, SettingDef>>;
 	pluginStatuses?: PluginStatus[];
 };
-export type ConfigSetting = Omit<(typeof SCHEMA)[Path], "match" | "problem"> & {
-	path: Path; value: unknown; last?: { n: number; at: number; by: string }; waiting?: boolean;
+// A setting's declaration as plain JSON: no `match` or `problem` validators.
+type PublicDef<F = SettingDef> = F extends unknown ? Omit<F, "match" | "problem"> : never;
+// A core setting, or a registered plugin's (then `plugin` names it).
+export type ConfigSetting = PublicDef & {
+	path: Path; value: unknown; last?: { n: number; at: number; by: string }; waiting?: boolean; plugin?: string;
 };
 export type ConfigFileRead = Overrides & { $ir?: ConfigSourceMeta };
 
@@ -173,12 +178,14 @@ export const configView = ({
 		sync: currentSync,
 		ui: { focusRooms: [...uiPrefs.focusRooms] },
 		groups: Object.entries(GROUPS).map(([id, g]) => ({ id, ...g })),
-		settings: (Object.keys(SCHEMA) as Path[]).map((path) => {
-			const { match: _, ...f } = SCHEMA[path] as (typeof SCHEMA)[Path] & { match?: RegExp };
+		settings: settingPaths().map((path): ConfigSetting => {
+			const { match: _, problem: __, ...f } = settingDef(path) as SettingDef & { match?: unknown; problem?: unknown };
 			const last = log.find((g) => g.changes.some((c) => c.path === path));
+			const plugin = pluginOfSetting(path);
 			return {
 				path,
-				...f,
+				...(f as PublicDef),
+				...(plugin !== undefined && { plugin }),
 				value: values[path],
 				...(last && { last: { n: last.n, at: last.at, by: last.by } }),
 				...(waiting.has(path) && { waiting: true }),
@@ -267,9 +274,11 @@ export const configRoutes = (o: Options): ConfigHandler => {
 	const syncStatus = (): SyncStatus => {
 		const desired = latestGeneration(o.home);
 		const values = config(o.home);
-		const pendingRestart = (Object.keys(SCHEMA) as Path[]).filter(
-			(p) => "applies" in SCHEMA[p] && SCHEMA[p].applies === "restart" && !same(values[p], bootValues[p]),
-		);
+		const pendingRestart = settingPaths().filter((p) => {
+			const f = settingDef(p);
+			// A plugin setting registered after boot has no boot value to differ from.
+			return "applies" in f && f.applies === "restart" && Object.hasOwn(bootValues, p) && !same(values[p], bootValues[p]);
+		});
 		const file = inspectFile(o.home, o.refuse);
 		const applied = tracker.appliedGeneration;
 		const inSync =

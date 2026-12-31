@@ -89,8 +89,8 @@ const shown = (v: unknown): string => {
   return typeof v === "object" ? JSON.stringify(v) : String(v)
 }
 
-// A plugin's declared settings: the live control when the core config knows the path, otherwise the declaration only
-// (nothing to POST, since the config would refuse an unknown path).
+// A plugin's declared settings: the live control when GET /api/config lists the path in settings (core settings and
+// every plugin setting config.ts registered), otherwise the declaration only (nothing to POST: the config refused it).
 export const pluginSettings = (c: Config, name: string): PluginSetting[] => {
   const declared: Record<string, PluginSettingDef> = c.pluginSchemas?.[name] ?? {}
   const fromManifest = c.plugins?.find((m) => m.name === name)?.settings ?? []

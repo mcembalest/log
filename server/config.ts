@@ -1,5 +1,5 @@
 // Log is a function of one config. Every setting is a line in SCHEMA with its default; code reads it with
-// conf("nightly.time"), and nowhere else decides it. What the user (or a thread) changed is a set of overrides, mirrored as
+// conf("nightly.time"), and nowhere else decides it. Plugins add their own settings at startup (registerPluginSchema). What the user (or a thread) changed is a set of overrides, mirrored as
 // a standalone declarative JSON file (<home>/config.json, or $LOG_CONFIG) and recorded as immutable generations in
 // log.sqlite: the whole set of overrides then, who made it and why. An authored source — <home>/log.config.ts (defineLog,
 // define-log.ts) or a JSON ConfigIR envelope (config-ir.ts) — is never mirrored over: live edits stay generations on top
@@ -276,11 +276,116 @@ export const allPluginsListed = (list: readonly string[]): boolean => {
 	return all.length > 0 && all.every((n) => names.includes(n));
 };
 
-const field = (p: string): Field => {
-	if (!Object.hasOwn(SCHEMA, p)) throw new Error(`no setting ${p}`);
-	return SCHEMA[p as Path];
-};
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+// ── Plugin settings ──────────────────────────────────────────────────────────────────────────────────────────────────
+// A plugin declares its own settings (LogPlugin.configSchema, plugins.ts) and log.ts registers them here at startup, so
+// they are validated, kept in generations, mirrored to config.json and shown on the card like core ones, while this file
+// never names a plugin. A core SCHEMA path always wins: a plugin can't shadow it. The first plugin to declare a path owns
+// it; a later one declaring the same path is refused (re-registering a plugin replaces its own declarations).
+const PLUGIN_PATH_RE = /^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+$/;
+const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+const pluginDefs = new Map<string, { plugin: string; def: Field }>();
+export type PluginSchemaReport = { registered: string[]; rejected: { plugin: string; path: string; why: string }[] };
+
+// Why a path can't name a plugin setting, or undefined when it can: two or more dotted identifier segments
+// ("notes.max"), none of them a prototype key.
+export const pluginPathProblem = (path: unknown): string | undefined => {
+	if (typeof path !== "string" || !path) return "a setting path must be a non-empty string";
+	if (path.split(".").some((seg) => UNSAFE_SEGMENTS.has(seg))) return "a setting path can't use __proto__, constructor or prototype";
+	if (!PLUGIN_PATH_RE.test(path)) return "a setting path is dotted identifiers, such as notes.max";
+	return undefined;
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+// A plugin's declaration as kept: a frozen copy, its default checked against itself. A `match` given as a string (the
+// JSON copies plugins.ts configSchemas() hands out) becomes a RegExp again.
+const pluginDef = (raw: unknown): Field => {
+	if (!isRecord(raw)) throw new Error("a declaration must be an object");
+	const d: Record<string, unknown> = { ...raw };
+	if (typeof d.group !== "string" || !Object.hasOwn(GROUPS, d.group)) throw new Error(`group must be one of ${Object.keys(GROUPS).join(", ")}`);
+	if (typeof d.label !== "string" || !d.label.trim()) throw new Error("needs a label");
+	if (d.help !== undefined && typeof d.help !== "string") throw new Error("help must be text");
+	d.help ??= "";
+	if (d.applies !== undefined && d.applies !== "restart") throw new Error('applies may only be "restart"');
+	switch (d.type) {
+		case "number":
+			if (typeof d.min !== "number" || typeof d.max !== "number" || !Number.isFinite(d.min) || !Number.isFinite(d.max) || d.min > d.max) throw new Error("a number needs min ≤ max");
+			break;
+		case "choice":
+		case "list":
+			if (!isRecord(d.options) || !Object.keys(d.options).length) throw new Error(`a ${d.type} needs options`);
+			d.options = { ...d.options };
+			break;
+		case "text":
+			if (typeof d.match === "string") d.match = new RegExp(d.match);
+			if (d.match !== undefined && !(d.match instanceof RegExp)) throw new Error("match must be a RegExp");
+			if (d.problem !== undefined && typeof d.problem !== "function") throw new Error("problem must be a function");
+			break;
+		case "switch":
+		case "time":
+		case "ids":
+			break;
+		default:
+			throw new Error(`unknown type ${JSON.stringify(d.type)}`);
+	}
+	if (Array.isArray(d.default)) d.default = [...d.default];
+	const f = d as unknown as Field;
+	checkedBy(f, f.default); // a default its own declaration refuses is refused
+	return Object.freeze(f);
+};
+
+// Registers plugins' declared settings ({ plugin name: { path: SettingDef } }). Never throws: what it refuses (a core
+// path, an unsafe or malformed path, a path another plugin owns, a bad declaration) is reported, not kept.
+export const registerPluginSchema = (schemas: Record<string, Record<string, SettingDef> | undefined>): PluginSchemaReport => {
+	const report: PluginSchemaReport = { registered: [], rejected: [] };
+	if (!isRecord(schemas)) return report;
+	for (const [plugin, decls] of Object.entries(schemas)) {
+		if (!isRecord(decls)) continue;
+		for (const path of Object.keys(decls)) {
+			const refuse = (why: string) => void report.rejected.push({ plugin, path, why });
+			const bad = pluginPathProblem(path);
+			if (bad) {
+				refuse(bad);
+				continue;
+			}
+			if (Object.hasOwn(SCHEMA, path)) {
+				refuse("a core setting; the core declaration wins");
+				continue;
+			}
+			const owner = pluginDefs.get(path)?.plugin;
+			if (owner !== undefined && owner !== plugin) {
+				refuse(`already declared by plugin ${owner}`);
+				continue;
+			}
+			try {
+				pluginDefs.set(path, { plugin, def: pluginDef(decls[path]) });
+				report.registered.push(path);
+			} catch (e) {
+				refuse(e instanceof Error ? e.message : String(e));
+			}
+		}
+	}
+	return report;
+};
+// Forgets one plugin's settings, or every plugin's with no name (tests). Their kept overrides stay in generations.
+export const unregisterPluginSchema = (plugin?: string): void => {
+	for (const [path, { plugin: owner }] of pluginDefs) if (plugin === undefined || owner === plugin) pluginDefs.delete(path);
+};
+// The plugin that declared a registered setting path, or undefined for a core or unknown path.
+export const pluginOfSetting = (path: string): string | undefined => (Object.hasOwn(SCHEMA, path) ? undefined : pluginDefs.get(path)?.plugin);
+
+// Every setting path: core SCHEMA order, then registered plugin settings in registration order.
+export const settingPaths = (): Path[] => [...(Object.keys(SCHEMA) as Path[]), ...(pluginDefs.keys() as Iterable<Path>)];
+export const isSetting = (p: string): boolean => Object.hasOwn(SCHEMA, p) || pluginDefs.has(p);
+// One setting's declaration, core or plugin; throws for an unknown path.
+export const settingDef = (p: string): SettingDef => {
+	if (Object.hasOwn(SCHEMA, p)) return SCHEMA[p as Path];
+	const d = pluginDefs.get(p);
+	if (!d) throw new Error(`no setting ${p}`);
+	return d.def;
+};
+const field = settingDef;
 
 // The declarative config file on disk: $LOG_CONFIG when explicitly aimed at another file, else <home>/log.config.ts when
 // it exists, else <home>/config.json.
@@ -292,8 +397,8 @@ export const configFile = (home = logHome()): string => {
 };
 
 // The value as it would be kept, or an error that says what is wrong with it.
-export const checked = (p: string, v: unknown): unknown => {
-	const f = field(p);
+export const checked = (p: string, v: unknown): unknown => checkedBy(field(p), v);
+const checkedBy = (f: Field, v: unknown): unknown => {
 	const bad = (want: string) => new Error(`${f.label}: ${want}`);
 	switch (f.type) {
 		case "switch":
@@ -342,25 +447,31 @@ const newest = (home: string): Overrides => {
 
 // One setting now. A kept value the schema no longer accepts counts as its default.
 export const conf = <P extends Path>(p: P, home = logHome()): Value<P> => valueIn(newest(home), p) as Value<P>;
+// A registered plugin setting now (its declared default when unset or no longer valid); undefined when no plugin has
+// registered the path. Plugins read their own live overrides with it.
+export const pluginConf = <T = unknown>(p: string, home = logHome()): T | undefined =>
+	(Object.hasOwn(SCHEMA, p) || !pluginDefs.has(p) ? undefined : valueIn(newest(home), p as Path)) as T | undefined;
 const valueIn = (set: Overrides, p: Path): unknown => {
-	if (!Object.hasOwn(set, p)) return SCHEMA[p].default;
+	if (!isSetting(p)) return undefined;
+	const f = field(p);
+	if (!Object.hasOwn(set, p)) return f.default;
 	try {
-		return checked(p, set[p]);
+		return checkedBy(f, set[p]);
 	} catch {
-		return SCHEMA[p].default;
+		return f.default;
 	}
 };
 export const config = (home = logHome()): Record<Path, unknown> => {
 	const set = newest(home);
-	return Object.fromEntries((Object.keys(SCHEMA) as Path[]).map((p) => [p, valueIn(set, p)])) as Record<Path, unknown>;
+	return Object.fromEntries(settingPaths().map((p) => [p, valueIn(set, p)])) as Record<Path, unknown>;
 };
 // The minimal declarative config object (only keys that differ from defaults, sorted by schema order), or all keys with full: true.
 export const exportConfig = (home = logHome(), { full = false } = {}): Record<string, unknown> => {
 	const set = newest(home);
 	const out: Record<string, unknown> = {};
-	for (const p of Object.keys(SCHEMA) as Path[]) {
+	for (const p of settingPaths()) {
 		const v = valueIn(set, p);
-		if (full || !same(v, SCHEMA[p].default)) out[p] = v;
+		if (full || !same(v, field(p).default)) out[p] = v;
 	}
 	return out;
 };
@@ -370,15 +481,18 @@ const writeConfigFile = (home: string, set: Overrides): void => {
 	const path = configFile(home);
 	if (!existsSync(dirname(path)) || isAuthoredSource(path)) return;
 	const sorted: Record<string, unknown> = {};
-	for (const p of Object.keys(SCHEMA) as Path[]) if (Object.hasOwn(set, p)) sorted[p] = set[p];
+	for (const p of settingPaths()) if (Object.hasOwn(set, p)) sorted[p] = set[p];
+	// Overrides kept for a plugin not registered in this process stay in the file as they are.
+	for (const p of Object.keys(set).filter((k) => !isSetting(k) && !pluginPathProblem(k)).sort()) sorted[p] = set[p as Path];
 	const tmp = `${path}.${process.pid}.tmp`;
 	writeFileSync(tmp, `${JSON.stringify(sorted, null, 2)}\n`, { mode: 0o644 });
 	renameSync(tmp, path);
 };
 
+// `path` is a core Path or a registered plugin setting's path.
 export type Change = { path: Path; from: unknown; to: unknown };
 const between = (a: Overrides, b: Overrides): Change[] =>
-	(Object.keys(SCHEMA) as Path[]).flatMap((path) => {
+	settingPaths().flatMap((path) => {
 		const from = valueIn(a, path), to = valueIn(b, path);
 		return same(from, to) ? [] : [{ path, from, to }];
 	});
@@ -405,6 +519,11 @@ export const plan = (ask: Ask, home = logHome()): { next: Overrides; changes: Ch
 		next = {};
 		for (const [p, v] of Object.entries(ask.replace)) {
 			if (p.startsWith("$")) continue; // ignore $schema / $comment if present
+			// An override kept for a plugin not registered in this process is carried over untouched, not refused.
+			if (!isSetting(p) && !pluginPathProblem(p) && Object.hasOwn(now, p) && same(now[p as Path], v)) {
+				next[p as Path] = v;
+				continue;
+			}
 			const f = field(p), kept = v === null ? f.default : checked(p, v);
 			if (!same(kept, f.default)) next[p as Path] = kept;
 		}
@@ -459,7 +578,7 @@ export const applyConfig = async (ask: Ask, { home = logHome(), by, why, refuse,
 		writeConfigFile(home, next);
 	}
 	const generation = latestGeneration(home);
-	const askedPaths = (Object.keys(ask.set ?? {}) as Path[]).filter((p) => Object.hasOwn(SCHEMA, p));
+	const askedPaths = (Object.keys(ask.set ?? {}) as Path[]).filter((p) => isSetting(p));
 	const paths = [...new Set([...changes.map((c) => c.path), ...askedPaths])];
 	if (effects && paths.length) {
 		try {

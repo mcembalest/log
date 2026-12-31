@@ -1,7 +1,7 @@
 // Plugins, in the contact card: every registered plugin with what it is (standard or local), whether its setup ran on
 // this start, and whether system.plugins turns it on. Optional ones have a switch (restart to apply); required ones
-// say so. Each opens to the settings it declares: the live control when the config knows the path, otherwise the
-// declaration itself, read-only. Rows from plugins.ts, so the logic is tested without a DOM.
+// say so. Each opens to the settings it declares: the live control (the config registers plugin settings), or, for a
+// declaration the config refused (a core path, a path another plugin owns, a bad declaration), the declaration, read-only. Rows from plugins.ts, so the logic is tested without a DOM.
 import { useState } from "react"
 import { ChevronRight } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -17,7 +17,7 @@ function Declared({ path, d }: { path: string; d: { label: string; help: string;
     <div className="flex min-w-0 flex-col gap-0.5 py-2" data-plugin-setting={path} data-declared>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         <span className="min-w-0 text-sm break-words">{d.label}</span>
-        <span className="text-xs text-muted-foreground">declared, not yet editable</span>
+        <span className="text-xs text-muted-foreground">declared, not live</span>
       </span>
       {d.help && <span className="text-xs text-pretty text-muted-foreground">{d.help}</span>}
       <span className="text-xs break-words text-muted-foreground">
