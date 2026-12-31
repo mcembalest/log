@@ -1,4 +1,4 @@
-// The Workers window: the cels of the rexcel sheet, and the jobs agents do in them for log. One sentence on whether
+// The Workers window: the cels of the Rex sheet, and the jobs agents do in them for log. One sentence on whether
 // anything needs the user, then Needs you (each blocked cel's answer one tap away), then three views of the same cels (the
 // last one used is kept on this device): Sheet (Excel-style formula bar + live value grid, with a spatial Panes toggle),
 // By state, By todo. A tap on a cel opens its panel (job, todo, thread, state, time, cost, direct actions; formula,

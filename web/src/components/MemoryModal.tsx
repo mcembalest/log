@@ -303,7 +303,7 @@ export function PromptView({ part }: { part: Part }) {
         .
       </p>
       <p className="text-muted-foreground">
-        They are written in harness/prompt.ts (the rexcel extension's sections) and rendered before every model request; only a section that changed is sent again.
+        They are written in harness/prompt.ts and rendered before every model request; only a section that changed is sent again.
         Pinned memory topics are the section <span className="font-mono text-xs">pinned</span>.
       </p>
       <Button variant="outline" size="sm" className="w-fit" onClick={() => openFile("~/Code/log/harness/prompt.ts")}>

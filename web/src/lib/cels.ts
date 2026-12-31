@@ -1,4 +1,4 @@
-// Opening Rexcel's Sheet (components/Sheet) from anywhere: its top-bar icon, a "watch" link on an [event] line, a
+// Opening the Workers sheet (components/Sheet) from anywhere: its top-bar icon, a "watch" link on an [event] line, a
 // todo's worker, or a cel(x) mention in the chat. Kept tiny: it is in the main bundle, the viewer is a lazy chunk.
 import { openModal } from "@/lib/modals"
 

@@ -98,7 +98,7 @@ The comparison uses registration order across structured runs in that thread and
 - `waiter`: a script in that thread parked on `await_signal` for this job resumes. If none is parked, the thread wakes.
 - `fail`: a job that ends DONE or VERIFIED leaves only its receipt. Any other end (failed, asking, stopped) wakes the thread.
 
-A thread whose own parked script took the result isn't woken as well. If the thread is gone, nobody else is woken for it. Jobs that threads start themselves (`rexcel run`) wake their thread unless started with `--notify`.
+A thread whose own parked script took the result isn't woken as well. If the thread is gone, nobody else is woken for it. Jobs that threads start themselves (`job_submit`, or the `rexcel run` shell shim) wake their thread unless started with `--notify`.
 
 A settled job always leaves its record. Unless it woke the thread, it also leaves one receipt on the blackboard, marked if it needs attention. A passive job that names a pull request still updates its todo, without waking anyone. The pull request's later news and its overdue reminder still go out as usual.
 
@@ -118,11 +118,11 @@ Use `job_control` to reply or stop. Preserve the job ID and inspect its worktree
 
 ### Review and land changes
 
-`job_land` takes a job ID and a mode. A direct MCP agent job from any owner app supports all three modes after DONE. A contained native thread job supports only `check` after DONE. Requests to publish or land it return `denied: native_check_only`. Any other job reads as `denied: unknown_job` or `denied: job_not_done`. Every mode goes through the same `rexcel land` code (landJob in `workers/jobs-worktree.ts`): the same lock, the same clean repo, the same rebase and the same repo check. Only `land` advances local main.
+`job_land` takes a job ID and a mode. A direct MCP agent job from any owner app supports all three modes after DONE. A contained native thread job supports only `check` after DONE. Requests to publish or land it return `denied: native_check_only`. Any other job reads as `denied: unknown_job` or `denied: job_not_done`. Every mode goes through the same landing code as the worker runner's own land (landJob in `workers/jobs-worktree.ts`): the same lock, the same clean repo, the same rebase and the same repo check. Only `land` advances local main.
 
 - `check` reports the branch, the commits and files it would land, the repo's own check (`land-check` in package.json or land-check.sh, as on main) and any conflict with main, as `canLand`. It changes nothing. It is the default.
 - `pr` publishes, so it must be asked for by name. It pushes the branch, rebased onto main, from the clean repo to `job/<id>` on the GitHub `origin` and opens a pull request. The repo may be public: the title and body hold only the commits' own subjects, whether the repo check passed and the job ID, never the job's name, thread, todo, app or payer. It returns the URL, records the pull request on the job and passes it to the PR reconciler, so the todo tracks it without waking anyone. A conflict with main is `denied: conflicts_with_main`. A repo check that didn't pass is `denied: repo_check_failed` unless `unverified` is true. A remote branch or pull request of that name at another commit is `denied: remote_branch_differs` or `denied: remote_pr_differs`, never overwritten. It never merges and never deploys.
-- `land` fast-forwards main, as `rexcel land` does. It only works in a repo with no remote (`denied: repo_has_a_remote`), so it never moves a protected main behind its remote's back.
+- `land` fast-forwards main, as the `rexcel land` shell shim does. It only works in a repo with no remote (`denied: repo_has_a_remote`), so it never moves a protected main behind its remote's back.
 
 A second call for the same job returns the same pull request or land, marked `replayed`. Calls for one job run one at a time. Replies never contain a host path, the remote's URL or credentials. The app's grant is checked again right before anything is published. The push and `gh pr create` use the host's own git and GitHub sign-in; if they fail, the reply is only `denied: publish_failed` and the reason goes to the host's log. The tests replace GitHub with a fake.
 
