@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,6 +13,12 @@ import {
 	findLogTestOrphans,
 	findScratchSpills,
 	insideTempRoot,
+	lastTidyAt,
+	observeDir,
+	observeHygiene,
+	TIDY_AFTER,
+	TIDY_COOLDOWN_MS,
+	tidyDue,
 	readCustodianReceipts,
 	reapCustodian,
 	RECEIPTS_FILE,
@@ -21,8 +27,11 @@ import {
 	type HostStats,
 	type HostVitals,
 	type PsRow,
+	type ReapDeps,
 	type ScratchFs,
+	type TidyRunner,
 } from "./custodian.ts";
+import { TIDY_AFTER as LIFECYCLE_TIDY_AFTER } from "../workers/jobs-lifecycle.ts";
 
 const GB = 2 ** 30;
 const NOW = 1_800_000_000_000;
@@ -266,7 +275,7 @@ const hostStats = (loadPerCore: number, freeFrac = 0.5): HostStats => ({
 });
 const vitalsOf = (loadPerCore: number, freeFrac = 0.5, extra: Partial<HostVitals> = {}): HostVitals => {
 	const host = hostStats(loadPerCore, freeFrac);
-	return { at: new Date(NOW).toISOString(), host, pressure: classifyPressure(host), orphans: [], scratchSpills: [], ...extra };
+	return { at: new Date(NOW).toISOString(), host, pressure: classifyPressure(host), orphans: [], scratchSpills: [], worktrees: { count: 0, staleCount: 0 }, contained: { count: 0, staleCount: 0 }, ...extra };
 };
 
 test("shouldShedBackground sheds only in the shedding and critical zones, naming the cause", () => {
@@ -345,6 +354,8 @@ test("custodianEvidenceSnapshot summarises vitals and the last 24h of real reaps
 		const sample = vitalsOf(2.0, 0.5, {
 			orphans: [{ pid: 101, home: "/tmp/log-gone", reason: "home-missing" }, { pid: 102, home: "/tmp/log-old", reason: "home-stale" }],
 			scratchSpills: [{ path: "/tmp/duckdb_temp_q", kind: "duckdb-temp", ageMs: 2 * H }],
+			worktrees: { count: 5, staleCount: 3 },
+			contained: { count: 2, staleCount: 1 },
 		});
 		const ev = custodianEvidenceSnapshot(home, { sample, receipts, now: NOW });
 		assert.deepEqual(ev, {
@@ -354,6 +365,8 @@ test("custodianEvidenceSnapshot summarises vitals and the last 24h of real reaps
 			diskFreePct: 50,
 			orphanCount: 2,
 			scratchSpillCount: 1,
+			staleWorktreeCount: 3,
+			staleContainedCount: 1,
 			reapedLast24h: { pids: 2, spills: 3, runs: 2 },
 			shouldShed: true,
 			shedReason: ev.shedReason,
@@ -368,6 +381,8 @@ test("custodianEvidenceSnapshot summarises vitals and the last 24h of real reaps
 		assert.equal(calm.shedReason, undefined);
 		assert.equal(calm.diskFreePct, null);
 		assert.equal(calm.lastReceiptAt, null);
+		assert.equal(calm.staleWorktreeCount, 0);
+		assert.equal(calm.staleContainedCount, 0);
 		assert.deepEqual(calm.reapedLast24h, { pids: 0, spills: 0, runs: 0 });
 
 		// Without injected receipts it reads <home>/custodian-receipts.jsonl.
@@ -377,4 +392,176 @@ test("custodianEvidenceSnapshot summarises vitals and the last 24h of real reaps
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
+});
+
+// ---- Worktree and contained-dir hygiene, and the daily tidy ----
+
+const D = 24 * H;
+const snapshot = (dir: string): string[] => readdirSync(dir, { recursive: true }).map(String).sort()
+	.map((p) => `${p}:${lstatSync(join(dir, p)).mtimeMs}`);
+
+test("TIDY_AFTER is jobs-lifecycle.ts's age limit, and the cooldown is a day", () => {
+	assert.equal(TIDY_AFTER, LIFECYCLE_TIDY_AFTER);
+	assert.equal(TIDY_COOLDOWN_MS, D);
+});
+
+test("observeDir counts top-level entries and stale ones, skips symlinks, and never changes anything", (t) => {
+	const home = mkdtempSync(join(tmpdir(), "custodian-hyg-"));
+	const outside = mkdtempSync(join(tmpdir(), "custodian-out-"));
+	t.after(() => { rmSync(home, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); });
+	const now = Date.now();
+	const wt = join(home, "worktrees"), ct = join(home, "contained");
+	for (const [dir, name, ageDays] of [[wt, "log-a", 10], [wt, "log-b", 8], [wt, "log-c", 1], [ct, "run-x", 9], [ct, "run-y", 0]] as const) {
+		mkdirSync(join(dir, name), { recursive: true });
+		writeFileSync(join(dir, name, "deep"), "x");
+		utimesSync(join(dir, name, "deep"), new Date(now - 30 * D), new Date(now - 30 * D)); // nested age never counts
+		utimesSync(join(dir, name), new Date(now - ageDays * D), new Date(now - ageDays * D));
+	}
+	writeFileSync(join(wt, "stray-file"), "x");
+	utimesSync(join(wt, "stray-file"), new Date(now - 20 * D), new Date(now - 20 * D));
+	// Old symlinks (to a dir and dangling) are neither counted nor followed.
+	mkdirSync(join(outside, "big"));
+	symlinkSync(join(outside, "big"), join(wt, "link-dir"));
+	symlinkSync(join(outside, "gone"), join(ct, "link-dangling"));
+	const before = [snapshot(home), snapshot(outside)];
+
+	assert.deepEqual(observeDir(wt, now), { count: 4, staleCount: 3 });
+	assert.deepEqual(observeHygiene(home, now), { worktrees: { count: 4, staleCount: 3 }, contained: { count: 2, staleCount: 1 } });
+	assert.deepEqual(observeDir(join(home, "missing"), now), { count: 0, staleCount: 0 });
+	assert.deepEqual(observeDir(wt, now, 30 * D), { count: 4, staleCount: 0 });
+	assert.deepEqual([snapshot(home), snapshot(outside)], before, "observation mutates nothing");
+
+	const v = sampleHostVitals({ home });
+	assert.deepEqual([v.worktrees, v.contained], [{ count: 4, staleCount: 3 }, { count: 2, staleCount: 1 }]);
+	assert.deepEqual(sampleHostVitals().worktrees, { count: 0, staleCount: 0 });
+	const ev = custodianEvidenceSnapshot(home);
+	assert.equal(ev.staleWorktreeCount, 3);
+	assert.equal(ev.staleContainedCount, 1);
+	assert.doesNotMatch(JSON.stringify(ev), /log-a|run-x|custodian-hyg|worktrees|contained/, "counts only");
+	assert.equal(existsSync(join(home, RECEIPTS_FILE)), false, "the snapshot writes no receipt");
+	assert.deepEqual([snapshot(home), snapshot(outside)], before);
+});
+
+test("observeDir tolerates entries that vanish between readdir and lstat", () => {
+	const fs: ScratchFs = {
+		readdirSync: () => ["ok", "gone", "a/b"],
+		lstatSync: (p) => {
+			if (p.endsWith("gone")) throw new Error("ENOENT");
+			return { mtimeMs: NOW - 8 * D, isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
+		},
+	};
+	assert.deepEqual(observeDir("/x", NOW, TIDY_AFTER, fs), { count: 1, staleCount: 1 });
+});
+
+test("lastTidyAt and tidyDue read the newest tidy receipt, ignoring non-tidy, bad and far-future ones", () => {
+	const r = (at: string, tidyRan?: boolean): CustodianReceipt => ({ at, dryRun: false, reapedPids: [], skippedPids: [], removedSpills: [], errors: [], ...(tidyRan ? { tidyRan } : {}) });
+	const iso = (ms: number) => new Date(ms).toISOString();
+	const receipts = [r(iso(NOW - 1 * H)), r(iso(NOW - 20 * H), true), r(iso(NOW - 30 * H), true), r("nope", true), r(iso(NOW + 5 * D), true)];
+	assert.equal(lastTidyAt(receipts, NOW), NOW - 20 * H);
+	assert.equal(lastTidyAt([], NOW), undefined);
+	assert.equal(tidyDue("/nonexistent", NOW, receipts), false);
+	assert.equal(tidyDue("/nonexistent", NOW + 4 * H, receipts), true);
+	assert.equal(tidyDue("/nonexistent", NOW, [r(iso(NOW - 2 * H))]), true, "no tidy yet: due");
+	assert.equal(tidyDue("/nonexistent", NOW, [r(iso(NOW + 5 * D), true)]), true, "a far-future stamp can't block tidy forever");
+});
+
+const tidyHarness = (opts: { pressure?: HostVitals["pressure"]; result?: Awaited<ReturnType<TidyRunner>>; throws?: boolean } = {}) => {
+	const calls: { home: string; now: number }[] = [];
+	let t = NOW;
+	const deps: Partial<ReapDeps> = {
+		listProcesses: () => [],
+		scratchFs: fakeFs({ "log-sql-old": { mtimeMs: NOW - 2 * H, type: "dir" } }),
+		tmpRoot: "/tmp",
+		now: () => t,
+		kill: () => assert.fail("no signal expected"),
+		pressure: () => opts.pressure ?? "nominal",
+		tidy: async (home, now) => {
+			calls.push({ home, now });
+			if (opts.throws) throw new Error("store locked");
+			return opts.result ?? { worktrees: 2, containers: 3, errors: [] };
+		},
+	};
+	return { deps, calls, advance: (ms: number) => { t += ms; } };
+};
+
+test("the daily tidy runs once per 24h cooldown and records its counts in the receipt", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "custodian-tidy-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const h = tidyHarness();
+	const r1 = await reapCustodian({ home, dryRun: false, tidy: true, deps: h.deps });
+	assert.deepEqual(h.calls, [{ home, now: NOW }]);
+	assert.equal(r1.tidyRan, true);
+	assert.equal(r1.tidiedWorktrees, 2);
+	assert.equal(r1.tidiedContainers, 3);
+	assert.deepEqual(r1.removedSpills, [], "scratch stays report-only");
+	assert.deepEqual(r1.pendingSpills, ["/tmp/log-sql-old"]);
+	assert.deepEqual(readCustodianReceipts(home)[0], r1);
+
+	h.advance(23 * H);
+	const r2 = await reapCustodian({ home, dryRun: false, tidy: true, deps: h.deps });
+	assert.equal(h.calls.length, 1, "inside the cooldown: no second tidy");
+	assert.equal(r2.tidyRan, undefined);
+	assert.equal(r2.tidySkipped, undefined);
+
+	h.advance(1 * H);
+	const r3 = await reapCustodian({ home, dryRun: false, tidy: true, deps: h.deps });
+	assert.equal(h.calls.length, 2, "24h on: due again");
+	assert.equal(r3.tidyRan, true);
+
+	// Without the tidy option nothing tidies, whatever the cooldown.
+	h.advance(3 * D);
+	await reapCustodian({ home, dryRun: false, deps: h.deps });
+	assert.equal(h.calls.length, 2);
+});
+
+test("the daily tidy is skipped on a dry run, a critical host or without a home, and its failures are recorded", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "custodian-tidy-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const dry = tidyHarness();
+	const r1 = await reapCustodian({ home, tidy: true, deps: dry.deps });
+	assert.equal(r1.dryRun, true);
+	assert.equal(r1.tidySkipped, "dry run");
+	assert.equal(r1.tidyRan, undefined);
+	assert.deepEqual(dry.calls, []);
+
+	const crit = tidyHarness({ pressure: "critical" });
+	const r2 = await reapCustodian({ home, dryRun: false, tidy: true, deps: crit.deps });
+	assert.equal(r2.tidySkipped, "host critical");
+	assert.deepEqual(crit.calls, []);
+
+	const nohome = tidyHarness();
+	const r3 = await reapCustodian({ dryRun: false, tidy: true, deps: nohome.deps });
+	assert.equal(r3.tidySkipped, "no home");
+	assert.deepEqual(nohome.calls, []);
+	assert.equal(lastTidyAt(readCustodianReceipts(home), NOW), undefined, "skips never start the cooldown");
+
+	// A skip alone isn't worth a receipt.
+	const quiet = mkdtempSync(join(tmpdir(), "custodian-tidy-"));
+	t.after(() => rmSync(quiet, { recursive: true, force: true }));
+	const q = tidyHarness({ pressure: "critical" });
+	q.deps.scratchFs = fakeFs({});
+	await reapCustodian({ home: quiet, dryRun: false, tidy: true, deps: q.deps });
+	assert.equal(existsSync(join(quiet, RECEIPTS_FILE)), false);
+
+	const partial = tidyHarness({ result: { worktrees: 1, containers: 0, errors: ["tidyContainers: container ls hung"] } });
+	const r4 = await reapCustodian({ home, dryRun: false, tidy: true, deps: partial.deps });
+	assert.deepEqual([r4.tidyRan, r4.tidiedWorktrees, r4.tidiedContainers, r4.errors], [true, 1, 0, ["tidyContainers: container ls hung"]]);
+
+	const boom = mkdtempSync(join(tmpdir(), "custodian-tidy-"));
+	t.after(() => rmSync(boom, { recursive: true, force: true }));
+	const b = tidyHarness({ throws: true });
+	const r5 = await reapCustodian({ home: boom, dryRun: false, tidy: true, deps: b.deps });
+	assert.deepEqual([r5.tidyRan, r5.tidiedWorktrees, r5.tidiedContainers, r5.errors], [true, 0, 0, ["tidy: store locked"]]);
+	assert.deepEqual(r5.removedSpills, []);
+	assert.equal(readCustodianReceipts(boom)[0].tidyRan, true, "a failed tidy still starts the cooldown");
+});
+
+test("historical receipts without tidy fields still read and summarise", () => {
+	const home = mkdtempSync(join(tmpdir(), "custodian-tidy-"));
+	try {
+		writeFileSync(join(home, RECEIPTS_FILE), JSON.stringify({ at: new Date(NOW - H).toISOString(), dryRun: false, reapedPids: [1], skippedPids: [], removedSpills: ["/tmp/old"], errors: [] }) + "\n");
+		assert.equal(tidyDue(home, NOW), true);
+		const ev = custodianEvidenceSnapshot(home, { sample: vitalsOf(0.1), now: NOW });
+		assert.deepEqual(ev.reapedLast24h, { pids: 1, spills: 1, runs: 1 });
+	} finally { rmSync(home, { recursive: true, force: true }); }
 });

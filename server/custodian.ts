@@ -1,4 +1,5 @@
-// Device custodian: host vitals, pressure zones, and a reaper for verified Log test-runner orphans.
+// Device custodian: host vitals, pressure zones, a reaper for verified Log test-runner orphans, worktree and contained-dir
+// hygiene counts, and an opt-in daily tidy that only calls jobs-lifecycle.ts's audited tidyWorktrees and tidyContainers.
 // Scratch matches are observations only. A temp name and mtime prove neither ownership nor inactivity.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync, writeFileSync } from "node:fs";
@@ -33,12 +34,18 @@ export interface ScratchCandidate {
 	ageMs: number;
 }
 
+/** Top-level entries of a folder (symlinks not counted), and how many are older than TIDY_AFTER by mtime. */
+export interface DirHygiene { count: number; staleCount: number }
+
 export interface HostVitals {
 	at: string;
 	host: HostStats;
 	pressure: Pressure;
 	orphans: OrphanCandidate[];
 	scratchSpills: ScratchCandidate[];
+	/** <home>/worktrees and <home>/contained (zeros without a home). */
+	worktrees: DirHygiene;
+	contained: DirHygiene;
 }
 
 export interface CustodianReceipt {
@@ -51,6 +58,12 @@ export interface CustodianReceipt {
 	errors: string[];
 	/** Report-only scratch candidates in either mode. No deletion is scheduled. */
 	pendingSpills?: string[];
+	/** Set when the daily tidy ran (its timestamp is the cooldown's clock), with what each pass removed. */
+	tidyRan?: boolean;
+	tidiedWorktrees?: number;
+	tidiedContainers?: number;
+	/** Why a requested tidy didn't run (dry run, critical pressure, no home). Never makes a receipt worth writing alone. */
+	tidySkipped?: string;
 }
 
 export interface PressureThresholds {
@@ -67,6 +80,9 @@ export const DEFAULT_THRESHOLDS: PressureThresholds = {
 export const DEFAULT_ORPHAN_MAX_AGE_MS = 2 * 60 * 60_000;
 export const DEFAULT_SCRATCH_TTL_MS = 60 * 60_000;
 export const RECEIPTS_FILE = "custodian-receipts.jsonl";
+/** The same age limit as workers/jobs-lifecycle.ts TIDY_AFTER (custodian.test.ts holds them equal). */
+export const TIDY_AFTER = 7 * 24 * 60 * 60_000;
+export const TIDY_COOLDOWN_MS = 24 * 60 * 60_000;
 const RECEIPTS_MAX = 500, RECEIPTS_KEEP = 250;
 const ZONES: Pressure[] = ["nominal", "elevated", "shedding", "critical"];
 
@@ -180,6 +196,67 @@ export function findScratchSpills(tmpRoot: string, nowMs: number, ttlMs = DEFAUL
 	return out;
 }
 
+// ---- Worktree and contained-dir hygiene ----
+
+/** Counts dir's top-level entries and the stale ones. Read-only: lstat only, symlinks skipped, a missing dir is zeros. */
+export function observeDir(dir: string, nowMs: number, staleAfterMs = TIDY_AFTER, fs: ScratchFs = realScratchFs): DirHygiene {
+	let names: string[];
+	try { names = fs.readdirSync(dir); } catch { return { count: 0, staleCount: 0 }; }
+	let count = 0, staleCount = 0;
+	for (const name of names) {
+		if (!name || name.includes("/") || name.includes(sep)) continue;
+		try {
+			const st = fs.lstatSync(join(dir, name));
+			if (st.isSymbolicLink()) continue;
+			count++;
+			if (nowMs - st.mtimeMs > staleAfterMs) staleCount++;
+		} catch {}
+	}
+	return { count, staleCount };
+}
+
+export function observeHygiene(home: string, nowMs: number, fs: ScratchFs = realScratchFs): Pick<HostVitals, "worktrees" | "contained"> {
+	return { worktrees: observeDir(join(home, "worktrees"), nowMs, TIDY_AFTER, fs), contained: observeDir(join(home, "contained"), nowMs, TIDY_AFTER, fs) };
+}
+
+/** When the daily tidy last ran, from receipts (ignoring ones dated more than a minute ahead), or undefined. */
+export function lastTidyAt(receipts: CustodianReceipt[], nowMs: number): number | undefined {
+	let last: number | undefined;
+	for (const r of receipts) {
+		const at = Date.parse(r.at);
+		if (r.tidyRan && Number.isFinite(at) && at <= nowMs + 60_000 && (last === undefined || at > last)) last = at;
+	}
+	return last;
+}
+
+/** Whether TIDY_COOLDOWN_MS has passed since the last tidy recorded in <home>/custodian-receipts.jsonl. */
+export function tidyDue(home: string, nowMs: number, receipts: CustodianReceipt[] = readCustodianReceipts(home, RECEIPTS_KEEP)): boolean {
+	const last = lastTidyAt(receipts, nowMs);
+	return last === undefined || nowMs - last >= TIDY_COOLDOWN_MS;
+}
+
+export type TidyRunner = (home: string, now: number) => Promise<{ worktrees: number; containers: number; errors: string[] }>;
+
+/**
+ * `rexcel tidy` in process: jobs-lifecycle.ts's tidyWorktrees then tidyContainers on <home>'s job store, each isolated
+ * so one failing still lets the other run. Loaded lazily so the scheduler's pressure checks don't pull in the job code.
+ */
+export const realTidy: TidyRunner = async (home, now) => {
+	const errors: string[] = [];
+	let worktrees = 0, containers = 0;
+	const fail = (e: unknown) => ({ worktrees, containers, errors: [`tidy: ${(e as Error).message}`] });
+	const loaded = await Promise.all([import("../workers/jobs-lifecycle.ts"), import("../workers/jobs-store.ts")]).catch((e: unknown) => ({ failed: e }));
+	if ("failed" in loaded) return fail(loaded.failed);
+	const [lib, storeLib] = loaded;
+	let store: ReturnType<typeof storeLib.openStore>;
+	try { store = storeLib.openStore(home); } catch (e) { return fail(e); }
+	let macros = "";
+	try { macros = readFileSync(join(home, "macros"), "utf8"); } catch {}
+	try { worktrees = lib.tidyWorktrees(store, macros, now).length; } catch (e) { errors.push(`tidyWorktrees: ${(e as Error).message}`); }
+	try { containers = lib.tidyContainers(store, home, now).filter((l: string) => !l.startsWith("nothing ")).length; } catch (e) { errors.push(`tidyContainers: ${(e as Error).message}`); }
+	return { worktrees, containers, errors };
+};
+
 // ---- Vitals ----
 
 function disk(path: string): { diskFreeBytes: number; diskTotalBytes: number } {
@@ -198,6 +275,7 @@ export function sampleHostVitals(opts: { home?: string; maxAgeMs?: number; scrat
 		pressure,
 		orphans: findLogTestOrphans(listProcesses(), existsSync, statSync, now, defaultTempRoots(), { maxAgeMs: opts.maxAgeMs, liveHome: opts.home }),
 		scratchSpills: findScratchSpills(tmpdir(), now, opts.scratchTtlMs),
+		...(opts.home ? observeHygiene(opts.home, now) : { worktrees: { count: 0, staleCount: 0 }, contained: { count: 0, staleCount: 0 } }),
 	};
 }
 
@@ -213,6 +291,9 @@ export interface ReapDeps {
 	tempRoots: string[];
 	tmpRoot: string;
 	scratchFs: ScratchFs;
+	/** The host's pressure zone, read only when a tidy is requested. */
+	pressure: () => Pressure;
+	tidy: TidyRunner;
 }
 
 const realDeps = (): ReapDeps => ({
@@ -225,6 +306,8 @@ const realDeps = (): ReapDeps => ({
 	tempRoots: defaultTempRoots(),
 	tmpRoot: tmpdir(),
 	scratchFs: realScratchFs,
+	pressure: () => samplePressure().pressure,
+	tidy: realTidy,
 });
 
 const alive = (kill: ReapDeps["kill"], pid: number): boolean => {
@@ -235,9 +318,11 @@ const alive = (kill: ReapDeps["kill"], pid: number): boolean => {
  * Report scratch candidates and, unless dryRun (the default), reap verified orphans. Each orphan is checked against a
  * fresh process list right before it's signalled: SIGTERM, then up to graceMs of polling, then SIGKILL. When `home`
  * is given and the receipt records anything, it is appended to <home>/custodian-receipts.jsonl.
+ * With `tidy` and a home, it also runs the daily tidy (deps.tidy) when TIDY_COOLDOWN_MS has passed since the last one,
+ * unless dryRun or the host is critical. Tidy failures land in receipt.errors; they never throw.
  */
-export async function reapCustodian(opts: { dryRun?: boolean; maxAgeMs?: number; home?: string; scratchTtlMs?: number; graceMs?: number; deps?: Partial<ReapDeps> } = {}): Promise<CustodianReceipt> {
-	const d: ReapDeps = { ...realDeps(), ...opts.deps };
+export async function reapCustodian(opts: { dryRun?: boolean; maxAgeMs?: number; home?: string; scratchTtlMs?: number; graceMs?: number; tidy?: boolean; deps?: Partial<ReapDeps> } = {}): Promise<CustodianReceipt> {
+	const d: ReapDeps = { ...realDeps(), ...(opts.home ? { pressure: () => samplePressure({ home: opts.home }).pressure } : {}), ...opts.deps };
 	const dryRun = opts.dryRun ?? true;
 	const graceMs = opts.graceMs ?? 2_000;
 	const find = (): OrphanCandidate[] => findLogTestOrphans(d.listProcesses(), d.exists, d.stat, d.now(), d.tempRoots, { maxAgeMs: opts.maxAgeMs, liveHome: opts.home });
@@ -261,11 +346,34 @@ export async function reapCustodian(opts: { dryRun?: boolean; maxAgeMs?: number;
 			}
 		}
 	}
-	const eventful = receipt.reapedPids.length + receipt.skippedPids.length + receipt.errors.length + (receipt.pendingSpills?.length ?? 0) > 0;
+	if (opts.tidy) await runTidy(opts.home, dryRun, d, receipt);
+	const eventful = receipt.reapedPids.length + receipt.skippedPids.length + receipt.errors.length + (receipt.pendingSpills?.length ?? 0) > 0 || !!receipt.tidyRan;
 	if (opts.home && eventful) {
 		try { appendCustodianReceipt(opts.home, receipt); } catch (e) { receipt.errors.push(`receipt: ${(e as Error).message}`); }
 	}
 	return receipt;
+}
+
+async function runTidy(home: string | undefined, dryRun: boolean, d: ReapDeps, receipt: CustodianReceipt): Promise<void> {
+	if (!home) { receipt.tidySkipped = "no home"; return; }
+	if (dryRun) { receipt.tidySkipped = "dry run"; return; }
+	const now = d.now();
+	try {
+		if (!tidyDue(home, now)) return;
+		const pressure = d.pressure();
+		if (pressure === "critical") { receipt.tidySkipped = "host critical"; return; }
+	} catch (e) { receipt.errors.push(`tidy: ${(e as Error).message}`); return; }
+	receipt.tidyRan = true;
+	try {
+		const t = await d.tidy(home, now);
+		receipt.tidiedWorktrees = t.worktrees;
+		receipt.tidiedContainers = t.containers;
+		receipt.errors.push(...t.errors);
+	} catch (e) {
+		receipt.tidiedWorktrees = 0;
+		receipt.tidiedContainers = 0;
+		receipt.errors.push(`tidy: ${(e as Error).message}`);
+	}
 }
 
 // ---- Receipts ----
@@ -352,6 +460,8 @@ export interface CustodianEvidence {
 	diskFreePct: number | null;
 	orphanCount: number;
 	scratchSpillCount: number;
+	staleWorktreeCount: number;
+	staleContainedCount: number;
 	reapedLast24h: { pids: number; spills: number; runs: number };
 	shouldShed: boolean;
 	shedReason?: string;
@@ -387,6 +497,8 @@ export function custodianEvidenceSnapshot(home: string, opts: { sample?: HostVit
 		diskFreePct: free === undefined ? null : Math.round(free * 1000) / 10,
 		orphanCount: v.orphans.length,
 		scratchSpillCount: v.scratchSpills.length,
+		staleWorktreeCount: v.worktrees?.staleCount ?? 0,
+		staleContainedCount: v.contained?.staleCount ?? 0,
 		reapedLast24h,
 		shouldShed: shed.shed,
 		...(shed.reason ? { shedReason: shed.reason } : {}),
