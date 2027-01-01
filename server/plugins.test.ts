@@ -353,3 +353,88 @@ test("a plugin's declared settings registered with config become live: validated
 	assert.equal(pluginConf("notes.max", home), 7);
 	assert.equal(pluginConf("notes.tag", home), "yes");
 });
+
+// ---- ownAuth dispatch and claim collisions ----
+
+const noHelpers: PluginHelpers = { json: () => {}, body: async () => "" };
+const at = (path: string) => new URL(`http://x${path}`);
+
+test("handleOwnAuth runs only the plugin that declared the path, never another, and isolates its errors", async () => {
+	const seen: string[] = [];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.register({ name: "greedy", setup: () => ({ handle: (_q, _r, url) => (seen.push(`greedy ${url.pathname}`), true) }) })
+		.register({ name: "hook", setup: () => ({ ownAuth: ["/hook"], handle: (_q, _r, url) => (seen.push(`hook ${url.pathname}`), url.pathname === "/hook") }) })
+		.register({ name: "crash", setup: () => ({ ownAuth: ["/crash"], handle: () => { throw new Error("boom"); } }) })
+		.register({ name: "quiet", setup: () => ({ ownAuth: ["/quiet"] }) })
+		.start({});
+	assert.equal(await reg.handleOwnAuth({} as any, {} as any, at("/hook"), noHelpers), true);
+	assert.deepEqual(seen, ["hook /hook"]);
+	// Not an ownAuth path (or not exactly one): nothing runs.
+	for (const p of ["/other", "/hook/", "/hook/x", "/Hook"]) assert.equal(await reg.handleOwnAuth({} as any, {} as any, at(p), noHelpers), false, p);
+	// An owner without a handler declines.
+	assert.equal(await reg.handleOwnAuth({} as any, {} as any, at("/quiet"), noHelpers), false);
+	assert.deepEqual(seen, ["hook /hook"]);
+	let status = 0, payload = "";
+	const res: any = { headersSent: false, writeHead: (c: number) => ((status = c), res), end: (d: string) => void (payload = d) };
+	assert.equal(await reg.handleOwnAuth({ method: "POST" } as any, res, at("/crash"), noHelpers), true);
+	assert.deepEqual([status, JSON.parse(payload)], [500, { error: "plugin crash failed" }]);
+	assert.deepEqual(seen, ["hook /hook"]);
+	// After frontDoor, handle() still runs every plugin in order.
+	assert.equal(await reg.handle({} as any, {} as any, at("/hook"), noHelpers), true);
+	assert.deepEqual(seen, ["hook /hook", "greedy /hook"]);
+});
+
+test("a plugin claiming an ownAuth path another plugin owns is refused, stopped and recorded; the owner keeps it", async () => {
+	const stopped: string[] = [];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.register({ name: "first", setup: () => ({ ownAuth: ["/hook"], handle: () => true }) })
+		.register({ name: "second", kind: "local", setup: () => ({ ownAuth: ["/mine", "/hook"], handle: () => true, extensions: [defineExtension({ name: "second-ext", tools: [] })], stop: () => void stopped.push("second") }) })
+		.register({ name: "third", setup: () => ({ ownAuth: ["/third"] }) })
+		.start({});
+	assert.deepEqual(reg.names(), ["first", "third"]);
+	assert.deepEqual(reg.failed(), [{ name: "second", ok: false, error: "ownAuth /hook already claimed by plugin first", extensions: [], kind: "local" }]);
+	assert.deepEqual(reg.extensions(), []);
+	assert.equal(reg.ownsAuth("/mine"), false);
+	assert.equal(reg.ownsAuth("/third"), true);
+	await new Promise((r) => setImmediate(r));
+	assert.deepEqual(stopped, ["second"]);
+
+	const must = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.register({ name: "first", setup: () => ({ ownAuth: ["/hook"] }) })
+		.register({ name: "must", required: true, setup: () => ({ ownAuth: ["/hook"] }) });
+	assert.throws(() => must.start({}), /ownAuth \/hook already claimed by plugin first/);
+});
+
+test("route claims: duplicates are refused before setup, distinct or method-split claims coexist, plugins without routes are unaffected", () => {
+	const ran: string[] = [];
+	const mk = (name: string, routes?: LogPlugin<Record<string, never>>["routes"]): LogPlugin<Record<string, never>> => ({ name, ...(routes && { routes }), setup: () => void ran.push(name) });
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.registerAll([
+			mk("a", [{ method: "GET", path: "/api/a" }, { prefix: "/api/p/" }]),
+			mk("legacy"),
+			mk("legacy-too"),
+			mk("post-a", [{ method: "post", path: "/api/a" }]),
+			mk("any-a", [{ path: "/api/a" }]),
+			mk("get-a", [{ method: "get", path: "/api/a" }]),
+			mk("prefix-dup", [{ method: "DELETE", prefix: "/api/p/" }]),
+			mk("path-under-prefix", [{ path: "/api/p/x" }]),
+			mk("bad", [{ method: "GET" }]),
+			mk("empty", []),
+		])
+		.start({});
+	assert.deepEqual(reg.names(), ["a", "legacy", "legacy-too", "post-a", "path-under-prefix", "empty"]);
+	assert.deepEqual(ran, reg.names(), "a refused plugin's setup never runs");
+	assert.deepEqual(reg.failed().map((s) => [s.name, s.error]), [
+		["any-a", "route /api/a already claimed by plugin a"],
+		["get-a", "route GET /api/a already claimed by plugin a"],
+		["prefix-dup", "route DELETE /api/p/* already claimed by plugin a"],
+		["bad", 'route claim {"method":"GET"} names neither path nor prefix'],
+	]);
+	assert.throws(
+		() => createPluginRegistry<Record<string, never>>({ enabled: ALL }).registerAll([mk("a", [{ path: "/x" }]), { ...mk("b", [{ path: "/x" }]), required: true }]).start({}),
+		/route \/x already claimed by plugin a/,
+	);
+	// A plugin turned off claims nothing.
+	const off = createPluginRegistry<Record<string, never>>({ enabled: parsePluginFilter("b") }).registerAll([mk("a", [{ path: "/x" }]), mk("b", [{ path: "/x" }])]).start({});
+	assert.deepEqual([off.names(), off.failed()], [["b"], []]);
+});

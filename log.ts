@@ -40,6 +40,7 @@ import { loadOptionalModules } from "./server/optional.ts";
 import { noticeJob } from "./workers/job-notify.ts";
 import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
+import { handleFiles } from "./library/files.ts";
 import { freshPrompt, handleMemory, pinnedLivePatch, pinnedSection, pinSections } from "./memory/memory.ts";
 import { del as stateDel, get as stateGet, set as stateSet } from "./server/state.ts";
 import { makeRefTrace } from "./library/provenance.ts";
@@ -894,7 +895,8 @@ const workspaceTree = () => ({ root: root.id, rooms: artifacts.rooms(), artifact
 export const media = join(home, "media");
 mkdirSync(media, { recursive: true });
 // Usage and Library (usage-plugin.ts, library-plugin.ts): standard plugins over log.ts's data, behind frontDoor like
-// every plugin route. Library stays after the personal plugins, where its routes were in the inline chain.
+// every plugin route. Library (mentions and provenance only) stays after the personal plugins; the file transport it
+// sits beside, /media/*, /api/file and /api/dir, is the kernel's (handleFiles in serve), on whatever plugins are on.
 const usage = usagePlugin({
 	home,
 	dir,
@@ -908,9 +910,6 @@ const usage = usagePlugin({
 	otel: (req, res, url) => handleOtel(req, res, url, { home }), // the laptops' Claude Code, OTLP logs (log_state "cc-otel")
 });
 const library = libraryPlugin({
-	media,
-	send,
-	pageOnEmbed: (q, r) => rendersAsPage(q) && (toEmbed(q, r), true),
 	// mentions & Library provenance (mentions.ts, provenance.ts)
 	refTrace: () => makeRefTrace({ dbPath, title: artifacts.title, artifacts: artifacts.list, readSnapshot: async (id) => (await harness.snapshot(Artifact, id as typeof root.id, ctx).catch(() => undefined))?.source, allTodos: async () => (await harness.snapshot(Todos, root.id, ctx))?.items ?? [] }),
 });
@@ -1109,8 +1108,9 @@ const serve = async (req, res) => {
 	// origin.ts frontDoor, before any route: what others wrote is served on the embed origin only (a 302 there); a
 	// state-changing request comes from the web view itself (sameOrigin) or carries the local token, or is refused
 	// (another site, a page on the embed origin, a sandboxed frame's "null", a script without the token).
-	// A plugin route that checks its own caller (voice.ts: the user's tailnet login) comes before the page-origin check.
-	if (plugins.ownsAuth(url.pathname) && (await plugins.handle(req, res, url, { json, body, send }))) return;
+	// A plugin route that checks its own caller (voice.ts: the user's tailnet login) comes before the page-origin check:
+	// only the one plugin that declared that path in ownAuth runs here, never any other.
+	if (await plugins.handleOwnAuth(req, res, url, { json, body, send })) return;
 	if (frontDoor(req, res, url, API_TOKEN)) return;
 	if (url.pathname === "/api/health") return serveHealth(res, { dir, home, build, startedAt, failure: harness.failure, plugins });
 	// A failed Session (log is about to restart, or holds): a send is answered now, not left hanging until the process
@@ -1361,6 +1361,7 @@ const serve = async (req, res) => {
 	if (await plugins.handle(req, res, url, { json, body, send })) return; // standard plugins (usage, library, custodian…) and personal organs (plugins/personal.ts)
 	if (await signals.handle(req, res, url, { json, body }) || await failover.handle(req, res, url, { json, body })) return;
 	if (await push.handle(req, res, url, { json, body })) return;
+	if (await handleFiles(req, res, url, { media, send, pageOnEmbed: (q, r) => rendersAsPage(q) && (toEmbed(q, r), true) })) return; // kernel file transport: /media/*, /api/file, /api/dir
 	if (await handleMemory(req, res, url, { json, dbPath, body })) return;
 	if (await handleView(req, res, url, { json, body, home })) return; // every view's remembered state, to log_state "view" (view.ts)
 	const file = normalize(join(dist, url.pathname === "/" || plugins.isSpaPath(url.pathname) ? "index.html" : url.pathname));

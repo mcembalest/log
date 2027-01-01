@@ -1,60 +1,94 @@
+// The usage and library standard plugins, alone and through log.ts's HTTP chain in its order: the ownAuth owner
+// (plugins.handleOwnAuth), origin.ts frontDoor, the plugins (plugins.handle), then the kernel's file transport
+// (library/files.ts handleFiles). The chain runs on a real HTTP server with the real frontDoor, handleFiles,
+// provenance, use and OTLP handlers; only log.ts's data callbacks are stubs.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
-import { libraryPlugin, type LibraryPluginDeps } from "./library-plugin.ts";
-import { createPluginRegistry, declaredConfigSchemas, type PluginHelpers } from "./plugins.ts";
-import { usagePlugin, type UsagePluginDeps } from "./usage-plugin.ts";
+import { after, before, test } from "node:test";
+
+// files.ts reads its viewable roots from the home folder when it loads: a temp home, set before it is imported.
+const home = mkdtempSync(join(tmpdir(), "usage-library-home-"));
+const savedEnv = { HOME: process.env.HOME, EMBED_ORIGIN: process.env.EMBED_ORIGIN, LOG_PLUGINS: process.env.LOG_PLUGINS };
+process.env.HOME = home;
+process.env.EMBED_ORIGIN = "http://embed.test";
+delete process.env.LOG_PLUGINS;
+
+const { handleFiles } = await import("../library/files.ts");
+const { makeRefTrace } = await import("../library/provenance.ts");
+const { handleOtel, handleUse } = await import("../usage/use-api.ts");
+const { change, SCHEMA } = await import("./config.ts");
+const { body, json, send } = await import("./http.ts");
+const { frontDoor, rendersAsPage, toEmbed, webOrigins, embedOrigins } = await import("./origin.ts");
+const { roots } = await import("./places.ts");
+const { createPluginRegistry, declaredConfigSchemas, parsePluginFilter } = await import("./plugins.ts");
+const { LIBRARY_ROUTES, libraryPlugin } = await import("./library-plugin.ts");
+const { USAGE_ROUTES, usagePlugin } = await import("./usage-plugin.ts");
+type LogPlugin = import("./plugins.ts").LogPlugin;
+type PluginHelpers = import("./plugins.ts").PluginHelpers;
+type PluginFilter = import("./plugins.ts").PluginFilter;
+type UsagePluginDeps = import("./usage-plugin.ts").UsagePluginDeps;
+type LibraryPluginDeps = import("./library-plugin.ts").LibraryPluginDeps;
 
 type Call = [string, ...unknown[]];
+const ALL: PluginFilter = { all: true, names: new Set() };
+const TOKEN = "t".repeat(64);
 
-const fakeRes = () => {
-	const r: any = { status: 0, headers: {} as Record<string, unknown>, bodyText: "", headersSent: false };
-	r.writeHead = (status: number, headers?: Record<string, unknown>) => ((r.status = status), (r.headers = headers ?? {}), (r.headersSent = true), r);
-	r.setHeader = (k: string, v: unknown) => void (r.headers[k.toLowerCase()] = v);
-	r.end = (b?: unknown) => ((r.bodyText = b === undefined ? "" : String(b)), r);
-	return r;
-};
+// The chat's media folder, under a viewable root of the temp home so /api/file reads it too.
+const media = join(roots(home)[0]!, "media");
+mkdirSync(media, { recursive: true });
+writeFileSync(join(media, "note.md"), "# hi\n");
+writeFileSync(join(media, "page.html"), "<p>x</p>");
+
+after(() => {
+	for (const [k, v] of Object.entries(savedEnv)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+	rmSync(home, { recursive: true, force: true });
+});
 
 const usageDeps = (calls: Call[], over: Partial<UsagePluginDeps> = {}): UsagePluginDeps => ({
-	home: "/home-x",
+	home,
 	dir: "/repo",
 	overview: (day) => (calls.push(["overview", day]), { overview: day ?? null }),
 	routingShadow: (threadId) => (calls.push(["shadow", threadId]), { shadow: threadId ?? null }),
 	congestion: (owner, fresh) => (calls.push(["congestion", owner, fresh]), { owner, fresh }),
 	quota: (since) => (calls.push(["quota", since]), { since: since ?? null }),
 	report: async () => (calls.push(["report"]), { report: true }),
-	cost: { handle: async (_req, res, url, { json }) => (url.pathname === "/api/cost/daily" ? (json(_req, res, { cost: "daily" }), true) : false) },
-	use: async (_req, res, url) => (url.pathname === "/api/use" ? (calls.push(["use"]), res.writeHead(204).end(), true) : false),
-	otel: async (_req, res, url) => (url.pathname === "/v1/logs" ? (calls.push(["otel"]), res.writeHead(200).end(), true) : false),
+	cost: { handle: async (req, res, url, { json }) => (url.pathname === "/api/cost/daily" ? (calls.push(["cost"]), json(req, res, { cost: "daily" }), true) : false) },
+	// The real use-api.ts and otel.ts handlers, as log.ts passes them.
+	use: (req, res, url) => handleUse(req, res, url, { home, sender: () => "test" }),
+	otel: (req, res, url) => handleOtel(req, res, url, { home }),
 	q: async (args, opts) => (calls.push(["q", args, opts]), { rows: [] }) as any,
 	...over,
 });
 
+// The real makeRefTrace over a database that isn't there: its validation answers before it reads anything.
+const realTrace = () => makeRefTrace({ dbPath: join(home, "none.sqlite"), userHome: home, title: () => undefined, artifacts: () => [], readSnapshot: async () => undefined, allTodos: async () => [] });
 const libraryDeps = (calls: Call[], over: Partial<LibraryPluginDeps> = {}): LibraryPluginDeps => ({
-	media: "/media-dir",
-	refTrace: () => {
-		calls.push(["refTrace:made"]);
-		return async (req, res, url, { json }) => (url.pathname === "/api/mentions" ? (json(req, res, { mentions: url.searchParams.get("id") }), true) : false);
-	},
+	refTrace: () => (calls.push(["refTrace:made"]), realTrace()),
 	...over,
 });
 
-const harness = (plugins: ReturnType<typeof usagePlugin>[]) => {
-	const reg = createPluginRegistry({ enabled: { all: true, names: new Set() } }).registerAll(plugins).start({ home: "/home-x" } as any);
+// ---- the plugins on their own ----
+
+const direct = (plugins: LogPlugin[]) => {
+	const reg = createPluginRegistry({ enabled: ALL }).registerAll(plugins).start({ home } as any);
 	let sent: unknown;
 	const helpers: PluginHelpers = { json: (_req, _res, v) => void (sent = v), body: async () => "" };
 	const call = async (path: string, method = "GET") => {
 		sent = undefined;
-		const res = fakeRes();
-		const handled = await reg.handle({ method, headers: {} } as any, res, new URL(path, "http://localhost"), helpers);
-		return { handled, sent, res };
+		const r: any = { status: 0, headers: {}, bodyText: "", headersSent: false };
+		r.writeHead = (s: number, h?: Record<string, unknown>) => ((r.status = s), (r.headers = h ?? {}), (r.headersSent = true), r);
+		r.end = (b?: unknown) => ((r.bodyText = b === undefined ? "" : String(b)), r);
+		const handled = await reg.handle({ method, headers: {} } as any, r, new URL(path, "http://localhost"), helpers);
+		return { handled, sent, res: r };
 	};
 	return { reg, call };
 };
 
-test("usage and library are standard plugins with public manifests and load cleanly", () => {
+test("usage and library are standard plugins with public manifests, route claims and no ownAuth", () => {
 	const usage = usagePlugin(usageDeps([])), library = libraryPlugin(libraryDeps([]));
 	for (const [p, name] of [[usage, "usage"], [library, "library"]] as const) {
 		assert.equal(p.name, name);
@@ -63,60 +97,28 @@ test("usage and library are standard plugins with public manifests and load clea
 		assert.ok(p.description && p.description.length > 10);
 		assert.equal(p.required, undefined);
 	}
-	// No settings of their own: nothing for config.ts to register.
+	assert.equal(library.description, "Library: mentions and provenance of Library files");
+	assert.equal(usage.routes, USAGE_ROUTES);
+	assert.deepEqual(library.routes, [
+		{ method: "GET", path: "/api/mentions" },
+		{ method: "GET", path: "/api/ref/provenance" },
+		{ method: "GET", path: "/api/library/provenance" },
+	]);
+	assert.equal(library.routes, LIBRARY_ROUTES);
+	// Library claims nothing of the kernel's file transport.
+	for (const r of [...USAGE_ROUTES, ...LIBRARY_ROUTES]) assert.ok(!/^\/(media\/|api\/(file|dir)$)/.test(r.path ?? r.prefix ?? ""), JSON.stringify(r));
 	assert.deepEqual(declaredConfigSchemas([usage, library]), {});
-	const { reg } = harness([usage, library]);
+	const { reg } = direct([usage, library]);
 	assert.deepEqual(reg.names(), ["usage", "library"]);
 	assert.deepEqual(reg.failed(), []);
 	assert.deepEqual(reg.status().map((s) => [s.name, s.ok, s.kind]), [["usage", true, "standard"], ["library", true, "standard"]]);
 	assert.deepEqual(reg.manifests().map((m) => [m.name, m.kind, m.version, m.settings]), [["usage", "standard", "1.0.0", []], ["library", "standard", "1.0.0", []]]);
-	assert.equal(reg.ownsAuth("/api/usage"), false);
-	assert.equal(reg.ownsAuth("/api/file"), false);
-});
-
-test("a narrowed plugin filter leaves usage and library out, like any plugin", () => {
-	const reg = createPluginRegistry({ enabled: { all: false, names: new Set(["usage"]) } })
-		.registerAll([usagePlugin(usageDeps([])), libraryPlugin(libraryDeps([]))]).start({ home: "/h" } as any);
-	assert.deepEqual(reg.names(), ["usage"]);
-});
-
-test("usage routes dispatch to their callbacks with the inline chain's parsing", async () => {
-	const calls: Call[] = [];
-	const { call } = harness([usagePlugin(usageDeps(calls))]);
-
-	assert.deepEqual(await call("/api/usage").then((r) => [r.handled, r.sent]), [true, { report: true }]);
-	assert.deepEqual((await call("/api/usage/overview?day=2026-01-02")).sent, { overview: "2026-01-02" });
-	assert.deepEqual((await call("/api/usage/overview")).sent, { overview: null });
-	assert.deepEqual((await call("/api/usage/routing-shadow?thread=42")).sent, { shadow: 42 });
-	assert.deepEqual((await call("/api/usage/routing-shadow?thread=4x")).sent, { shadow: null });
-	assert.deepEqual((await call("/api/usage/congestion?owner=7&fresh=1")).sent, { owner: "7", fresh: true });
-	assert.deepEqual((await call("/api/usage/congestion")).sent, { owner: null, fresh: false });
-	assert.deepEqual((await call("/api/usage/quota?since=1000")).sent, { since: 1000 });
-	assert.deepEqual((await call("/api/usage/quota?since=nope")).sent, { since: null });
-	assert.deepEqual((await call("/api/cost/daily")).sent, { cost: "daily" });
-
-	const use = await call("/api/use", "POST");
-	assert.equal(use.handled, true);
-	assert.equal(use.res.status, 204);
-	const otel = await call("/v1/logs", "POST");
-	assert.equal(otel.handled, true);
-	assert.equal(otel.res.status, 200);
-	assert.deepEqual(calls.filter((c) => c[0] === "use" || c[0] === "otel").map((c) => c[0]), ["use", "otel"]);
-});
-
-test("usage congestion answers 503 when its reader throws", async () => {
-	const { call } = harness([usagePlugin(usageDeps([], { congestion: () => { throw new Error("db locked"); } }))]);
-	const r = await call("/api/usage/congestion");
-	assert.equal(r.handled, true);
-	assert.equal(r.sent, undefined);
-	assert.equal(r.res.status, 503);
-	assert.equal(r.res.headers["content-type"], "application/json");
-	assert.deepEqual(JSON.parse(r.res.bodyText), { error: "congestion unavailable" });
+	for (const p of ["/api/usage", "/api/file", "/media/a.png", "/api/mentions"]) assert.equal(reg.ownsAuth(p), false, p);
 });
 
 test("usage /api/q/<name> validates name, day and filters before running the cached query", async () => {
 	const calls: Call[] = [];
-	const { call } = harness([usagePlugin(usageDeps(calls))]);
+	const { call } = direct([usagePlugin(usageDeps(calls))]);
 	for (const bad of ["/api/q/a%20b", "/api/q/..%2Fx", "/api/q/daily?day=2026-1-2", "/api/q/daily?day=yesterday"]) {
 		const r = await call(bad);
 		assert.equal(r.handled, true, bad);
@@ -128,75 +130,270 @@ test("usage /api/q/<name> validates name, day and filters before running the cac
 	assert.deepEqual(r.sent, { rows: [] });
 	assert.deepEqual(calls, [["q",
 		["/repo/usage/view.ts", "by-thread", "--api", "--day", "2026-01-02", "--thread", "12", "--from", "2026-01-01", "--to", "99", "--todo", "a.b-c", "--job", "run-20260102-030405-abc123", "--rows"],
-		{ day: "2026-01-02", to: "99", home: "/home-x" }]]);
+		{ day: "2026-01-02", to: "99", home }]]);
 
 	calls.length = 0;
 	await call("/api/q/plain?thread=1;rm&todo=" + "x".repeat(81));
-	assert.deepEqual(calls[0][1], ["/repo/usage/view.ts", "plain", "--api"]);
-	assert.deepEqual(calls[0][2], { day: null, to: null, home: "/home-x" });
+	assert.deepEqual(calls[0]![1], ["/repo/usage/view.ts", "plain", "--api"]);
+	assert.deepEqual(calls[0]![2], { day: null, to: null, home });
 });
 
-test("usage falls through on paths it doesn't own, including unknown /api/cost/*", async () => {
+test("usage and library fall through on paths they don't own; library builds refTrace only for its own routes", async () => {
 	const calls: Call[] = [];
-	const { call } = harness([usagePlugin(usageDeps(calls))]);
-	for (const p of ["/api/cost/unknown", "/api/usagex", "/api/quota", "/api/file", "/v1/other", "/api/mentions", "/"]) {
+	const { call } = direct([usagePlugin(usageDeps(calls)), libraryPlugin(libraryDeps(calls))]);
+	for (const p of ["/api/cost/unknown", "/api/usagex", "/api/quota", "/api/file", "/api/dir", "/media/note.md", "/v1/other", "/api/custodian", "/api/config", "/"]) {
 		const r = await call(p);
 		assert.equal(r.handled, false, p);
 		assert.equal(r.res.status, 0, p);
 	}
 	assert.deepEqual(calls, []);
-});
-
-test("library serves /api/file through library/files.ts with the media folder and falls through elsewhere", async (t) => {
-	const root = mkdtempSync(join(tmpdir(), "library-plugin-"));
-	t.after(() => rmSync(root, { recursive: true, force: true }));
-	const file = join(root, "note.md");
-	writeFileSync(file, "# hi\n");
-	const calls: Call[] = [];
-	const { call } = harness([libraryPlugin(libraryDeps(calls, { media: root }))]);
-
-	const missing = await call("/api/file");
-	assert.equal(missing.handled, true);
-	assert.equal(missing.res.status, 400);
-	const traversal = await call(`/api/file?path=${encodeURIComponent(root + "/../x")}`);
-	assert.equal(traversal.res.status, 403);
-	// /media/<name> resolves into the plugin's media folder; a temp folder sits outside files.ts's viewable roots, so
-	// the real check refuses it (the roots live under the real home, which tests don't touch).
-	const media = await call(`/api/file?meta=1&path=${encodeURIComponent("/media/note.md")}`);
-	assert.equal(media.handled, true);
-	assert.equal(media.res.status, 403);
-	assert.deepEqual(JSON.parse(media.res.bodyText), { error: "not viewable", path: file });
-	// No refTrace built for file routes.
-	assert.deepEqual(calls, []);
-
-	const other = await call("/api/usage");
-	assert.equal(other.handled, false);
-});
-
-test("library passes its file options through and builds refTrace once, on first use", async () => {
-	const calls: Call[] = [];
-	const seen: unknown[] = [];
-	const pageOnEmbed = () => false;
-	const send = () => {};
-	const { call } = harness([libraryPlugin(libraryDeps(calls, {
-		media: "/m", send, pageOnEmbed,
-		files: async (_req, _res, url, opts) => (seen.push(opts), url.pathname === "/media/a.png"),
-	}))]);
-
-	assert.equal((await call("/media/a.png")).handled, true);
-	assert.deepEqual(seen, [{ media: "/m", send, pageOnEmbed }]);
-	assert.deepEqual(calls, []);
-
-	const m = await call("/api/mentions?id=5");
-	assert.deepEqual([m.handled, m.sent], [true, { mentions: "5" }]);
-	await call("/api/mentions?id=6");
-	assert.equal((await call("/api/nothing")).handled, false);
+	assert.equal((await call("/api/mentions")).handled, true);
+	assert.equal((await call("/api/ref/provenance")).handled, true);
 	assert.deepEqual(calls, [["refTrace:made"]]);
 });
 
-test("usage and library together leave other routes to the rest of the chain", async () => {
-	const { call } = harness([usagePlugin(usageDeps([])), libraryPlugin(libraryDeps([], { files: async () => false }))]);
-	for (const p of ["/api/custodian", "/api/config", "/api/health", "/api/todos", "/"]) assert.equal((await call(p)).handled, false, p);
-	assert.equal((await call("/api/usage")).handled, true);
-	assert.equal((await call("/api/mentions")).handled, true);
+// ---- log.ts's chain ----
+
+// log.ts serve's order: the ownAuth owner, frontDoor, the plugins, the kernel's handleFiles. Anything else: 404.
+const chain = (reg: ReturnType<typeof createPluginRegistry>) => async (req: IncomingMessage, res: ServerResponse) => {
+	const url = new URL(req.url ?? "/", "http://localhost");
+	if (await reg.handleOwnAuth(req, res, url, { json, body, send })) return;
+	if (frontDoor(req, res, url, TOKEN)) return;
+	if (await reg.handle(req, res, url, { json, body, send })) return;
+	if (await handleFiles(req, res, url, { media, send, pageOnEmbed: (q, r) => rendersAsPage(q) && (toEmbed(q, r), true) })) return;
+	res.writeHead(404).end();
+};
+
+type Reply = { status: number; headers: Headers; text: string; body: unknown };
+const servers: Server[] = [];
+after(() => servers.forEach((s) => s.close()));
+const listen = async (reg: ReturnType<typeof createPluginRegistry>) => {
+	const server = createServer((req, res) => void chain(reg)(req, res).catch((e) => (res.headersSent ? res.end() : res.writeHead(599).end(String(e)))));
+	servers.push(server);
+	await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	return async (path: string, init: RequestInit = {}): Promise<Reply> => {
+		const r = await fetch(base + path, { redirect: "manual", ...init });
+		const text = await r.text();
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(text);
+		} catch {
+			parsed = undefined;
+		}
+		return { status: r.status, headers: r.headers, text, body: parsed };
+	};
+};
+
+// What `system.plugins` decides, read the way log.ts does (parsePluginFilter with LOG_PLUGINS unset).
+const filterFor = (list: string[] | "default"): PluginFilter => {
+	const h = mkdtempSync(join(tmpdir(), "usage-library-conf-"));
+	try {
+		change({ set: { "system.plugins": list === "default" ? [...SCHEMA["system.plugins"].default] : list } }, "test", h, undefined, { mirror: false });
+		return parsePluginFilter(undefined, h);
+	} finally {
+		rmSync(h, { recursive: true, force: true });
+	}
+};
+
+const start = async (filter: PluginFilter, extra: LogPlugin[] = [], over: Partial<UsagePluginDeps> = {}) => {
+	const calls: Call[] = [];
+	const reg = createPluginRegistry({ enabled: filter }).registerAll([...extra, usagePlugin(usageDeps(calls, over)), libraryPlugin(libraryDeps(calls))]).start({ home } as any);
+	return { reg, calls, fetch: await listen(reg) };
+};
+
+const VIEW = () => [...webOrigins()][0]!;
+const EVIL = "https://evil.example";
+const REFUSED = { error: "not from log's own page (Origin), and no token" };
+const GUARDED = ["/api/usage", "/api/usage/overview", "/api/usage/congestion", "/api/usage/quota", "/api/q/daily", "/api/cost/daily", "/api/use", "/api/mentions", "/api/ref/provenance", "/api/library/provenance", "/media/note.md", "/api/file?path=/media/note.md", `/api/dir?path=${encodeURIComponent(media)}`];
+
+let all: Awaited<ReturnType<typeof start>>;
+before(async () => {
+	assert.equal(filterFor("default").all, true);
+	all = await start(filterFor("default"));
+});
+
+test("chain: frontDoor refuses another site's, the embed origin's and a tokenless script's writes alike for Usage, Library and /media", async () => {
+	const embed = [...embedOrigins()][0]!;
+	for (const path of GUARDED) {
+		for (const headers of [{ origin: EVIL }, { origin: embed }, { origin: "null" }, {}, { origin: VIEW(), "sec-fetch-site": "cross-site" }, { "x-log-token": "wrong" }] as Record<string, string>[]) {
+			for (const method of ["POST", "PUT", "DELETE"]) {
+				const r = await all.fetch(path, { method, headers, body: method === "DELETE" ? undefined : "{}" });
+				assert.equal(r.status, 403, `${method} ${path} ${JSON.stringify(headers)}`);
+				assert.deepEqual(r.body, REFUSED, `${method} ${path}`);
+				assert.equal(r.headers.get("cache-control"), "no-store");
+			}
+		}
+	}
+	// No handler behind frontDoor ran, and the Library's handler was never built.
+	assert.deepEqual(all.calls, []);
+});
+
+test("chain: active media and page-rendered files go to the embed origin before any plugin or file handler", async () => {
+	for (const path of ["/media/page.html", "/media/x.svg", "/media/a%2", "/api/file?path=/media/page.html", "/api/file?path=/media/x.pdf"]) {
+		const r = await all.fetch(path);
+		assert.equal(r.status, 302, path);
+		assert.equal(r.headers.get("location"), `http://embed.test${path}`, path);
+		assert.equal(r.headers.get("cache-control"), "no-store");
+	}
+	// The view's own fetch of the same file stays on the main port (handleFiles then sends it to the embed origin by
+	// the type it serves, pageOnEmbed, only when it would render as a page).
+	const own = await all.fetch("/api/file?meta=1&path=/media/page.html", { headers: { "sec-fetch-dest": "empty" } });
+	assert.equal(own.status, 200);
+	assert.equal((own.body as { name: string }).name, "page.html");
+});
+
+test("chain: usage endpoints answer as the inline chain did", async () => {
+	const { fetch, calls } = all;
+	calls.length = 0;
+	const ok = async (path: string, want: unknown) => {
+		const r = await fetch(path);
+		assert.equal(r.status, 200, path);
+		assert.match(r.headers.get("content-type") ?? "", /application\/json/, path);
+		assert.deepEqual(r.body, want, path);
+	};
+	await ok("/api/usage", { report: true });
+	await ok("/api/usage/overview?day=2026-01-02", { overview: "2026-01-02" });
+	await ok("/api/usage/overview", { overview: null });
+	await ok("/api/usage/routing-shadow?thread=42", { shadow: 42 });
+	await ok("/api/usage/routing-shadow?thread=4x", { shadow: null });
+	await ok("/api/usage/congestion?owner=7&fresh=1", { owner: "7", fresh: true });
+	await ok("/api/usage/congestion", { owner: null, fresh: false });
+	await ok("/api/usage/quota?since=1000", { since: 1000 });
+	await ok("/api/usage/quota?since=nope", { since: null });
+	await ok("/api/q/a%20b", { error: "bad name or day" });
+	await ok("/api/q/daily?day=yesterday", { error: "bad name or day" });
+	await ok("/api/q/daily?day=2026-01-02", { rows: [] });
+	await ok("/api/cost/daily", { cost: "daily" });
+	assert.deepEqual(calls.map((c) => c[0]), ["report", "overview", "overview", "shadow", "shadow", "congestion", "congestion", "quota", "quota", "q", "cost"]);
+	// An /api/cost/* route the cost view doesn't answer falls through the plugins and the files to the 404.
+	assert.equal((await fetch("/api/cost/unknown")).status, 404);
+
+	// POST /api/use (use-api.ts): GET is 405; a token-carrying script that isn't the view is 403 (fromView).
+	assert.equal((await fetch("/api/use")).status, 405);
+	assert.equal((await fetch("/api/use", { method: "POST", headers: { "x-log-token": TOKEN }, body: "x" })).status, 403);
+	// OTLP (otel.ts) behind frontDoor: refused without the token, then metrics ack {} and logs want JSON.
+	const bare = await fetch("/v1/metrics", { method: "POST", body: "{}" });
+	assert.deepEqual([bare.status, bare.body], [403, REFUSED]);
+	const metrics = await fetch("/v1/metrics", { method: "POST", headers: { "x-log-token": TOKEN }, body: "{}" });
+	assert.deepEqual([metrics.status, metrics.text], [200, "{}"]);
+	const logs = await fetch("/v1/logs", { method: "POST", headers: { "x-log-token": TOKEN, "content-type": "text/plain" }, body: "x" });
+	assert.deepEqual([logs.status, logs.body], [415, { error: "send OTLP as http/json" }]);
+	assert.equal((await fetch("/v1/other", { method: "POST", headers: { "x-log-token": TOKEN }, body: "{}" })).status, 404);
+});
+
+test("chain: usage congestion answers 503 with its JSON error when its reader throws", async () => {
+	const { fetch } = await start(ALL, [], { congestion: () => { throw new Error("db locked"); } });
+	const r = await fetch("/api/usage/congestion");
+	assert.equal(r.status, 503);
+	assert.equal(r.headers.get("content-type"), "application/json");
+	assert.deepEqual(r.body, { error: "congestion unavailable" });
+});
+
+test("chain: library endpoints answer with provenance.ts's own errors", async () => {
+	for (const path of ["/api/mentions", "/api/ref/provenance", "/api/library/provenance", "/api/mentions?path=a%00b"]) {
+		const r = await all.fetch(path);
+		assert.deepEqual([r.status, r.text], [400, "path"], path);
+	}
+	// GET only: another method (with the token, past frontDoor) isn't Library's, and nothing else answers it.
+	assert.equal((await all.fetch("/api/mentions?path=x", { method: "POST", headers: { "x-log-token": TOKEN } })).status, 404);
+	assert.deepEqual(all.calls.filter((c) => c[0] === "refTrace:made"), [["refTrace:made"]]);
+});
+
+test("chain: the kernel serves /media, /api/file and /api/dir with every plugin on", async () => {
+	await assertFiles(all.fetch);
+});
+
+const assertFiles = async (fetch: Awaited<ReturnType<typeof listen>>) => {
+	const m = await fetch("/media/note.md");
+	assert.deepEqual([m.status, m.text], [200, "# hi\n"]);
+	const f = await fetch("/api/file?path=/media/note.md");
+	assert.deepEqual([f.status, f.text], [200, "# hi\n"]);
+	const meta = await fetch("/api/file?meta=1&path=/media/note.md");
+	assert.equal(meta.status, 200);
+	assert.equal((meta.body as { name: string }).name, "note.md");
+	const dir = await fetch(`/api/dir?path=${encodeURIComponent(media)}`);
+	assert.equal(dir.status, 200);
+	assert.deepEqual((dir.body as { entries: { name: string }[] }).entries.map((e) => e.name), ["note.md", "page.html"]);
+	assert.deepEqual([(await fetch("/media/missing.png")).status, (await fetch("/media/.env")).status], [404, 404]);
+	const none = await fetch("/api/file");
+	assert.deepEqual([none.status, none.body], [400, { error: "no path" }]);
+	const up = await fetch(`/api/file?path=${encodeURIComponent("/media/../x")}`);
+	assert.deepEqual([up.status, up.body], [403, { error: "not viewable" }]);
+};
+
+// `system.plugins` lists only the optional plugins (its options), so any narrowed list leaves both usage and library
+// off; LOG_PLUGINS, read by the same parsePluginFilter, names any plugin and turns one off alone.
+test("chain: a narrowed system.plugins turns usage and library off; chat media and file reads keep working", async () => {
+	const filter = filterFor(["tweets"]);
+	assert.equal(filter.all, false);
+	const { reg, fetch, calls } = await start(filter);
+	assert.deepEqual(reg.names(), []);
+	await assertFiles(fetch);
+	for (const path of ["/api/mentions?path=x", "/api/ref/provenance?path=x", "/api/library/provenance?path=x", "/api/usage", "/api/usage/congestion", "/api/q/daily", "/api/cost/daily"]) {
+		assert.equal((await fetch(path)).status, 404, path);
+	}
+	assert.deepEqual(calls, []);
+	// Writes to media are still behind frontDoor with the plugins off.
+	assert.deepEqual((await fetch("/media/note.md", { method: "POST", headers: { origin: EVIL } })).body, REFUSED);
+});
+
+test("chain: with library off alone, chat media and file reads still work; mentions and provenance are gone", async () => {
+	const { reg, fetch, calls } = await start(parsePluginFilter("usage,custodian"));
+	assert.deepEqual(reg.names(), ["usage"]);
+	await assertFiles(fetch);
+	for (const path of ["/api/mentions?path=x", "/api/ref/provenance?path=x", "/api/library/provenance?path=x"]) assert.equal((await fetch(path)).status, 404, path);
+	assert.deepEqual((await fetch("/api/usage")).body, { report: true });
+	assert.deepEqual(calls, [["report"]]);
+});
+
+test("chain: with usage off alone, usage and cost routes are gone; core and library routes continue", async () => {
+	const { reg, fetch, calls } = await start(parsePluginFilter("library"));
+	assert.deepEqual(reg.names(), ["library"]);
+	for (const path of ["/api/usage", "/api/usage/overview", "/api/usage/routing-shadow", "/api/usage/congestion", "/api/usage/quota", "/api/q/daily", "/api/q/a%20b", "/api/cost/daily"]) {
+		assert.equal((await fetch(path)).status, 404, path);
+	}
+	assert.equal((await fetch("/api/use", { method: "POST", headers: { "x-log-token": TOKEN }, body: "x" })).status, 404);
+	assert.equal((await fetch("/v1/metrics", { method: "POST", headers: { "x-log-token": TOKEN }, body: "{}" })).status, 404);
+	assert.deepEqual(calls.filter((c) => c[0] !== "refTrace:made"), []);
+	await assertFiles(fetch);
+	assert.deepEqual((await fetch("/api/mentions")).text, "path");
+});
+
+test("chain: before frontDoor only the ownAuth owner runs, never another plugin", async () => {
+	const seen: string[] = [];
+	// Registered first and answers everything: with a whole-registry pass before frontDoor it would take /hook.
+	const greedy: LogPlugin = { name: "greedy", setup: () => ({ handle: (_q, res, url) => (seen.push(`greedy ${url.pathname}`), res.writeHead(299).end(), true) }) };
+	const hook: LogPlugin = {
+		name: "hook",
+		setup: () => ({ ownAuth: ["/hook"], handle: (_q, res, url) => url.pathname === "/hook" && (seen.push("hook"), res.writeHead(200).end("hooked"), true) }),
+	};
+	const { reg, fetch } = await start(ALL, [greedy, hook]);
+	assert.deepEqual(reg.names(), ["greedy", "hook", "usage", "library"]);
+	// Another site's POST to the owned path reaches its owner only.
+	const r = await fetch("/hook", { method: "POST", headers: { origin: EVIL }, body: "x" });
+	assert.deepEqual([r.status, r.text], [200, "hooked"]);
+	assert.deepEqual(seen, ["hook"]);
+	// Another site's POST anywhere else stops at frontDoor: no plugin ran.
+	for (const path of ["/api/usage", "/api/mentions", "/media/note.md", "/hook/x", "/HOOK"]) {
+		assert.deepEqual((await fetch(path, { method: "POST", headers: { origin: EVIL }, body: "x" })).body, REFUSED, path);
+	}
+	assert.deepEqual(seen, ["hook"]);
+});
+
+test("chain: a colliding ownAuth or route claim is refused at start and the first owner keeps it", async () => {
+	const rival: LogPlugin = { name: "rival", routes: [{ method: "GET", path: "/api/mentions" }], setup: () => ({ handle: (_q, res) => (res.writeHead(299).end(), true) }) };
+	const thief: LogPlugin = { name: "thief", setup: () => ({ ownAuth: ["/api/usage"], handle: (_q, res) => (res.writeHead(298).end(), true) }) };
+	const owner: LogPlugin = { name: "owner", setup: () => ({ ownAuth: ["/api/usage"], handle: () => false }) };
+	const reg = createPluginRegistry({ enabled: ALL }).registerAll([owner, thief, usagePlugin(usageDeps([])), libraryPlugin(libraryDeps([])), rival]).start({ home } as any);
+	assert.deepEqual(reg.names(), ["owner", "usage", "library"]);
+	assert.deepEqual(reg.failed().map((s) => [s.name, s.error]), [
+		["thief", "ownAuth /api/usage already claimed by plugin owner"],
+		["rival", "route GET /api/mentions already claimed by plugin library"],
+	]);
+	const fetch = await listen(reg);
+	// owner declines its ownAuth path, so the request goes through frontDoor and on to usage.
+	assert.deepEqual((await fetch("/api/usage")).body, { report: true });
+	assert.deepEqual((await fetch("/api/usage", { method: "POST", headers: { origin: EVIL } })).body, REFUSED);
+	assert.deepEqual((await fetch("/api/mentions")).text, "path");
 });

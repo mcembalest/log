@@ -7,7 +7,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { qCached } from "../usage/qcache.ts";
-import { defineServerPlugin, type LogPlugin, type PluginHelpers } from "./plugins.ts";
+import { defineServerPlugin, type LogPlugin, type PluginHelpers, type PluginRoute } from "./plugins.ts";
 
 type Json = PluginHelpers["json"];
 type Route = (req: IncomingMessage, res: ServerResponse, url: URL) => boolean | Promise<boolean>;
@@ -43,11 +43,26 @@ const Q_PASS: [string, RegExp][] = [
 	["job", /^(run-\d{8}-\d{6}-[0-9a-f]+|\d{8}-\d{6}-[.\d]+)$/],
 ];
 
+export const USAGE_ROUTES: readonly PluginRoute[] = Object.freeze([
+	{ path: "/api/usage" },
+	{ path: "/api/usage/overview" },
+	{ path: "/api/usage/routing-shadow" },
+	{ path: "/api/usage/congestion" },
+	{ path: "/api/usage/quota" },
+	{ prefix: "/api/q/" },
+	{ prefix: "/api/cost/" },
+	{ path: "/api/use" },
+	{ method: "POST", path: "/v1/logs" },
+	{ method: "POST", path: "/v1/metrics" },
+	{ method: "POST", path: "/v1/traces" },
+]);
+
 export const usagePlugin = (deps: UsagePluginDeps): LogPlugin => defineServerPlugin({
 	name: "usage",
 	kind: "standard",
 	description: "Usage and cost: usage reports, quota, congestion, saved queries, cost explorer, view-use and OTLP intake",
 	version: "1.0.0",
+	routes: USAGE_ROUTES,
 	setup() {
 		const q = deps.q ?? qCached;
 		return {
