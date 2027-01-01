@@ -1,8 +1,11 @@
-// Strictly read-only, bounded summary of unread queued mail in log_state (store = 'mail').
+// Strictly read-only summary of unread queued mail in log_state (store = 'mail').
+// Each SQLite row is capped at MAX_MAIL_ROW_BYTES (256 KiB per row) before JSON parsing,
+// and returned mailbox entries are bounded by limit.
 // Never initializes or mutates SQLite, never includes raw letter body text or secrets.
 import type { DatabaseSync } from "node:sqlite";
 
 export const MAX_MAIL_ROW_BYTES = 262_144;
+const MAX_SAFE_DATE_MS = 8.64e15;
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 50;
 const MAX_SENDERS = 4;
@@ -49,10 +52,12 @@ function sanitizeLabel(v: unknown): string | null {
 }
 
 function parseTimestamp(v: unknown): number | null {
-	if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+	if (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= MAX_SAFE_DATE_MS) {
+		return Number.isFinite(new Date(v).getTime()) ? v : null;
+	}
 	if (typeof v === "string" && v.trim()) {
 		const parsed = Date.parse(v);
-		if (Number.isFinite(parsed) && parsed > 0) return parsed;
+		if (Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_SAFE_DATE_MS) return parsed;
 	}
 	return null;
 }
@@ -161,6 +166,8 @@ export function readMailSummary(db: DatabaseSync, opts: ReadMailSummaryOptions =
 
 		if (parsed.length === 0) continue;
 
+		let validCount = 0;
+		let hasMalformedItem = false;
 		let asks = 0;
 		let reports = 0;
 		let fyis = 0;
@@ -168,7 +175,11 @@ export function readMailSummary(db: DatabaseSync, opts: ReadMailSummaryOptions =
 		const senderSet = new Set<string>();
 
 		for (const item of parsed) {
-			if (!item || typeof item !== "object") continue;
+			if (!item || typeof item !== "object" || Array.isArray(item)) {
+				hasMalformedItem = true;
+				continue;
+			}
+			validCount++;
 			const letter = item as Record<string, unknown>;
 			const data = letter.data && typeof letter.data === "object" ? (letter.data as Record<string, unknown>) : null;
 
@@ -189,7 +200,10 @@ export function readMailSummary(db: DatabaseSync, opts: ReadMailSummaryOptions =
 			}
 		}
 
-		const count = parsed.length;
+		if (hasMalformedItem) note?.("mail");
+		if (validCount === 0) continue;
+
+		const count = validCount;
 		totalUnread += count;
 		totalAsks += asks;
 		collected.push({

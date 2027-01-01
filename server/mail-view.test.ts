@@ -258,3 +258,60 @@ test("zero raw body leakage and secret-like sender sanitization", () => {
 		f.cleanup();
 	}
 });
+
+test("out-of-range finite numeric timestamps do not throw and yield null or valid fallback", () => {
+	const f = makeDb();
+	try {
+		// Only out-of-range timestamp -> must not throw RangeError in toISOString()
+		f.put("11", [{ by: "alice", at: 1e20, data: { kind: "fyi" }, text: "far future" }]);
+		const onlyOutOfRange = readMailSummary(f.db, { now: NOW });
+		assert.equal(onlyOutOfRange.totalUnread, 1);
+		assert.equal(onlyOutOfRange.oldestAt, null);
+		assert.equal(onlyOutOfRange.oldestAgeMs, null);
+		assert.equal(onlyOutOfRange.mailboxes[0].oldestAgeMs, null);
+
+		// Out-of-range letter.at falls back to valid data.at
+		f.put("12", [
+			{ by: "bob", at: 1e20, data: { kind: "ask", at: NOW - 3000 }, text: "fallback" },
+			{ by: "carol", at: 8.64e15 + 1, data: { kind: "fyi" }, text: "just past max date" },
+		]);
+		const withFallback = readMailSummary(f.db, { now: NOW });
+		assert.equal(withFallback.totalUnread, 3);
+		assert.equal(withFallback.oldestAt, new Date(NOW - 3000).toISOString());
+		assert.equal(withFallback.oldestAgeMs, 3000);
+		assert.equal(withFallback.mailboxes.find((m) => m.thread === 12)?.oldestAgeMs, 3000);
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("malformed non-object items in mailbox arrays are not counted and trigger mail note", () => {
+	const f = makeDb();
+	try {
+		f.put("21", [null, 42, "bad", { by: "alice", at: NOW - 2000, data: { kind: "ask" }, text: "valid" }]);
+		f.put("22", [null, "bad"]);
+
+		const notes: string[] = [];
+		const res = readMailSummary(f.db, { now: NOW, note: (r) => notes.push(r) });
+		assert.equal(res.totalMailboxes, 1);
+		assert.equal(res.totalUnread, 1);
+		assert.equal(res.totalAsks, 1);
+		assert.equal(res.oldestAt, new Date(NOW - 2000).toISOString());
+		assert.equal(res.oldestAgeMs, 2000);
+		assert.deepEqual(res.mailboxes, [
+			{
+				thread: 21,
+				title: null,
+				count: 1,
+				asks: 1,
+				reports: 0,
+				fyis: 0,
+				oldestAgeMs: 2000,
+				senders: ["alice"],
+			},
+		]);
+		assert.deepEqual(notes, ["mail", "mail"]);
+	} finally {
+		f.cleanup();
+	}
+});
