@@ -3,11 +3,26 @@
 //   export default defineLog({ …, instance: { profile: { legacyName: "…" }, ui: { focusRooms: ["12"] }, schemes: […], mesh: { accounts: […] } } });
 //
 // One set of sanitizers serves both homes of this data: the legacy <instanceDir>/*.json side-files (installation.ts,
-// mesh-stream.ts) and the `instance` section of a Config IR (config-ir.ts). Precedence, field by field:
-//   log.config.ts `instance` > <instanceDir>/{profile,ui,schemes,mesh}.json > built-in defaults.
-// The per-home registry holds the section of the last config source that compiled cleanly (define-log.ts
-// loadConfigSource sets and clears it); runtime readers consult it first. mcp-grants.json (token hashes) is never here.
-import { resolve } from "node:path";
+// mesh-stream.ts; tolerant, for migration) and the `instance` section of a Config IR (config-ir.ts; strict: anything
+// malformed is a compile error). Precedence, field by field:
+//   adopted log.config.ts `instance` > <instanceDir>/{profile,ui,schemes,mesh}.json > built-in defaults.
+//
+// Compiling is pure: reading, compiling, dry-running or showing a config source never changes what runs. The running
+// section is an immutable snapshot published only by adoptConfigInstance(), which config.ts reconcileFile (startup and
+// live reconcile) and a written bake call after a clean compile, and which is persisted in log.sqlite (log_state
+// "config-instance") so a fresh process — a CLI, the watchdog, a worker — reads the last adopted snapshot on boot
+// without evaluating log.config.ts. An invalid edit adopts nothing, so the previous snapshot stays active.
+//
+// `profile` names launch identity and Keychain items, so it is restart-required: a live adoption keeps the profile this
+// process booted with and reports `pendingRestart: ["profile"]`; `ui`, `schemes` and `mesh` apply live.
+//
+// null resets: `instance: null`, `instance.<section>: null` or a field set to null means "not declared here", so that
+// section or field falls back to its side-file and then the built-in default (and, when layers are composed, clears
+// what a lower layer declared). An empty list (`focusRooms: []`, `devices: []`) is declared and shows none.
+// mcp-grants.json (token hashes) and every secret stay out of this section.
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { get as getState, set as setState } from "./state.ts";
 import { parseVisualSchemes, SAFE_SCHEME_ID_RE, type VisualScheme } from "../web/src/lib/visual-tokens.ts";
 import type { MeshAccountSpec, MeshDeviceLink, MeshDeviceSpec } from "./mesh-stream.ts";
 
@@ -75,35 +90,68 @@ export const sanitizeSchemes = (raw: unknown, { requireList = false, strict = fa
 	};
 };
 
-// ── mesh ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// Public display metadata only (accounts & devices): every string clipped, unknown fields dropped, entries without an
-// id and label skipped. A side-file that isn't an object reads as none; the IR (strict) reports wrong shapes instead.
+// ── mesh ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Public display metadata only (accounts & devices). Tolerant (side-file): every string clipped, unknown fields dropped,
+// entries without an id and label or with bad links skipped, a file that isn't an object reads as none. Strict (an
+// authored config): every malformed entry, field, kind or link is an error, so the config fails to compile.
 export type InstanceMesh = { accounts?: MeshAccountSpec[]; devices?: MeshDeviceSpec[] };
-const optText = (v: unknown, max = 120): string | undefined => {
+const ACCOUNT_KINDS = ["mcp", "host", "unconnected"] as const;
+const LINK_KINDS = ["device", "pwa", "direct"] as const;
+const ACCOUNT_FIELDS = ["id", "label", "sub", "clientId", "target", "kind", "role"];
+const DEVICE_FIELDS = ["id", "label", "sub", "role", "links"];
+const clip = (v: unknown, max: number): string | undefined => {
 	if (typeof v !== "string") return undefined;
 	const s = v.replace(/\s+/g, " ").trim();
 	return s ? (s.length > max ? s.slice(0, max) : s) : undefined;
 };
-const meshAccount = (item: unknown): MeshAccountSpec | undefined => {
-	if (!isObject(item)) return undefined;
-	const id = optText(item.id, 64), label = optText(item.label, 80);
+class MeshProblem extends Error {}
+// A text field: clipped; in strict mode a present field must be a non-blank string (required ones must be present).
+const text = (item: Record<string, unknown>, key: string, max: number, where: string, strict: boolean, required = false): string | undefined => {
+	const v = item[key];
+	const out = clip(v, max);
+	if (strict && (required ? !out : v !== undefined && !out)) throw new MeshProblem(`${where}.${key}: ${required ? "required, " : ""}must be a non-empty string`);
+	return out;
+};
+const unknownFields = (item: Record<string, unknown>, allowed: string[], where: string) => {
+	for (const k of Object.keys(item)) if (!allowed.includes(k)) throw new MeshProblem(`${where}.${k}: no such field`);
+};
+const meshAccount = (item: unknown, where: string, strict: boolean): MeshAccountSpec | undefined => {
+	if (!isObject(item)) {
+		if (strict) throw new MeshProblem(`${where}: must be an object`);
+		return undefined;
+	}
+	if (strict) unknownFields(item, ACCOUNT_FIELDS, where);
+	const id = text(item, "id", 64, where, strict, true), label = text(item, "label", 80, where, strict, true);
+	const sub = text(item, "sub", 120, where, strict), clientId = text(item, "clientId", 64, where, strict);
+	const target = text(item, "target", 64, where, strict), role = text(item, "role", 64, where, strict);
+	const kind = (ACCOUNT_KINDS as readonly unknown[]).includes(item.kind) ? (item.kind as MeshAccountSpec["kind"]) : undefined;
+	if (strict && item.kind !== undefined && !kind) throw new MeshProblem(`${where}.kind: must be one of ${ACCOUNT_KINDS.join(", ")}`);
 	if (!id || !label) return undefined;
-	const sub = optText(item.sub, 120), clientId = optText(item.clientId, 64), target = optText(item.target, 64), role = optText(item.role, 64);
-	const kind = item.kind === "mcp" || item.kind === "host" || item.kind === "unconnected" ? item.kind : undefined;
 	return { id, label, ...(sub ? { sub } : {}), ...(clientId ? { clientId } : {}), ...(target ? { target } : {}), ...(kind ? { kind } : {}), ...(role ? { role } : {}) };
 };
-const meshDevice = (item: unknown): MeshDeviceSpec | undefined => {
-	if (!isObject(item)) return undefined;
-	const id = optText(item.id, 64), label = optText(item.label, 80);
-	if (!id || !label) return undefined;
-	const sub = optText(item.sub, 120), role = optText(item.role, 64);
+const meshDevice = (item: unknown, where: string, strict: boolean): MeshDeviceSpec | undefined => {
+	if (!isObject(item)) {
+		if (strict) throw new MeshProblem(`${where}: must be an object`);
+		return undefined;
+	}
+	if (strict) unknownFields(item, DEVICE_FIELDS, where);
+	const id = text(item, "id", 64, where, strict, true), label = text(item, "label", 80, where, strict, true);
+	const sub = text(item, "sub", 120, where, strict), role = text(item, "role", 64, where, strict);
+	if (strict && item.links !== undefined && !Array.isArray(item.links)) throw new MeshProblem(`${where}.links: must be a list`);
 	const links: MeshDeviceLink[] = [];
-	for (const l of Array.isArray(item.links) ? item.links : []) {
-		if (!isObject(l)) continue;
-		const to = optText(l.to, 64);
-		const kind = l.kind === "device" || l.kind === "pwa" || l.kind === "direct" ? l.kind : undefined;
+	for (const [i, l] of (Array.isArray(item.links) ? item.links : []).entries()) {
+		const at = `${where}.links[${i}]`;
+		if (!isObject(l)) {
+			if (strict) throw new MeshProblem(`${at}: must be an object`);
+			continue;
+		}
+		if (strict) unknownFields(l, ["to", "kind"], at);
+		const to = text(l, "to", 64, at, strict, true);
+		const kind = (LINK_KINDS as readonly unknown[]).includes(l.kind) ? (l.kind as MeshDeviceLink["kind"]) : undefined;
+		if (strict && !kind) throw new MeshProblem(`${at}.kind: must be one of ${LINK_KINDS.join(", ")}`);
 		if (to && kind) links.push({ to, kind });
 	}
+	if (!id || !label) return undefined;
 	return { id, label, ...(sub ? { sub } : {}), ...(role ? { role } : {}), links };
 };
 export const sanitizeMesh = (raw: unknown, { strict = false } = {}): InstanceMesh => {
@@ -117,13 +165,21 @@ export const sanitizeMesh = (raw: unknown, { strict = false } = {}): InstanceMes
 			if (strict) throw Error("Invalid mesh field: " + k);
 			continue;
 		}
-		if (v === undefined) continue;
+		if (v === undefined || v === null) continue; // null: not declared, falls back to mesh.json
 		if (!Array.isArray(v)) {
 			if (strict) throw Error(`Invalid mesh ${k}: must be a list`);
 			continue;
 		}
-		const mapped: (MeshAccountSpec | MeshDeviceSpec | undefined)[] = k === "accounts" ? v.map(meshAccount) : v.map(meshDevice);
+		const mapped: (MeshAccountSpec | MeshDeviceSpec | undefined)[] =
+			k === "accounts" ? v.map((x, i) => meshAccount(x, `accounts[${i}]`, strict)) : v.map((x, i) => meshDevice(x, `devices[${i}]`, strict));
 		const keep = mapped.filter((x) => x !== undefined);
+		if (strict) {
+			const seen = new Set<string>();
+			for (const [i, x] of keep.entries()) {
+				if (seen.has(x.id)) throw Error(`${k}[${i}].id: duplicate id ${JSON.stringify(x.id)}`);
+				seen.add(x.id);
+			}
+		}
 		// A side-file's empty list is the same as none; a declared empty list deliberately shows none.
 		if (strict || keep.length) (out as Record<string, unknown>)[k] = keep;
 	}
@@ -147,8 +203,9 @@ export type ConfigInstanceInput = {
 	mesh?: { accounts?: Partial<MeshAccountSpec>[]; devices?: Partial<MeshDeviceSpec>[] };
 };
 
-// The validated section: sections in fixed order, empty ones dropped; undefined when nothing is declared.
-// Problems land in `errors` (prefixed instance.<section>) and that section is dropped.
+// The validated (strict) section: sections in fixed order, empty ones dropped; undefined when nothing is declared.
+// Problems land in `errors` (prefixed instance.<section>), which fails the compile. A null section or field is not
+// declared: it is dropped here and falls back to its side-file, then the built-in default.
 export const normalizeInstance = (raw: unknown, errors: string[]): ConfigInstance | undefined => {
 	if (raw === undefined || raw === null) return undefined;
 	if (!isObject(raw)) {
@@ -161,7 +218,7 @@ export const normalizeInstance = (raw: unknown, errors: string[]): ConfigInstanc
 		const v = raw[section];
 		if (v === undefined || v === null) return;
 		try {
-			const s = fn(v);
+			const s = fn(isObject(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null)) : v);
 			if (s && Object.keys(s).length) out[section] = s;
 		} catch (e) {
 			errors.push(`instance.${section}: ${e instanceof Error ? e.message : String(e)}`);
@@ -203,24 +260,123 @@ export const mergeInstances = (...layers: unknown[]): Record<string, unknown> | 
 	return any ? out : undefined;
 };
 
-// ── registry ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-const registry = new Map<string, ConfigInstance>();
+// ── the adopted snapshot ─────────────────────────────────────────────────────────────────────────────────────────
+// What runs, per home: the instance section of the last config source that was adopted (reconciled) after compiling
+// cleanly. Deep-frozen; replaced whole, never edited. `declared` is what was adopted (and persisted); `instance` is what
+// this process runs, which differs only in `profile` after a live adoption changed it (held until restart).
+export const RESTART_SECTIONS: readonly InstanceSection[] = ["profile"];
+export type ActiveInstance = Readonly<{
+	instance: Readonly<ConfigInstance> | undefined; // active in this process
+	declared: Readonly<ConfigInstance> | undefined; // last adopted (what a fresh process will run)
+	pendingRestart: readonly InstanceSection[]; // sections adopted but held until restart
+	adoptedAt: number | undefined; // undefined: nothing adopted yet, side-files and defaults only
+}>;
+const STORE = "config-instance";
+const NONE: ActiveInstance = Object.freeze({ instance: undefined, declared: undefined, pendingRestart: Object.freeze([]), adoptedAt: undefined });
+const active = new Map<string, ActiveInstance>();
 const keyOf = (home: string): string => resolve(home);
-export const setConfigInstance = (home: string, instance: ConfigInstance | undefined): void => {
-	if (instance && Object.keys(instance).length) registry.set(keyOf(home), instance);
-	else registry.delete(keyOf(home));
+const hasDb = (home: string): boolean => existsSync(join(home, "log.sqlite"));
+const freeze = <T>(v: T): T => {
+	if (v && typeof v === "object") {
+		for (const x of Object.values(v)) freeze(x);
+		Object.freeze(v);
+	}
+	return v;
 };
-export const getConfigInstance = (home: string): ConfigInstance | undefined => registry.get(keyOf(home));
-export const clearConfigInstance = (home: string): void => void registry.delete(keyOf(home));
+const snapshot = (instance: ConfigInstance | undefined): Readonly<ConfigInstance> | undefined =>
+	instance && Object.keys(instance).length ? freeze(structuredClone(instance)) : undefined;
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-// Where each section comes from, with the names of the declared fields only (never their values).
-export type InstanceSourceSummary = Record<InstanceSection, { source: "log.config" | "log.config+side-file" | "side-file" | "default"; declared: string[] }>;
-export const summarizeInstance = (instance: ConfigInstance | undefined, sideFiles: Partial<Record<InstanceSection, boolean>>): InstanceSourceSummary => {
+// The persisted snapshot, re-validated (a row written by another release is checked again). Undefined when none.
+const readPersisted = (home: string): { instance: ConfigInstance | undefined; at: number } | undefined => {
+	if (!hasDb(home)) return undefined;
+	try {
+		const row = getState(STORE, "", undefined, home) as { instance?: unknown; at?: number } | undefined;
+		if (!row) return undefined;
+		const errors: string[] = [];
+		const instance = normalizeInstance(row.instance ?? undefined, errors);
+		if (errors.length) {
+			console.error(`[instance-config] ignoring the persisted instance snapshot: ${errors.join("; ")}`);
+			return undefined;
+		}
+		return { instance, at: typeof row.at === "number" ? row.at : 0 };
+	} catch {
+		return undefined;
+	}
+};
+
+// The running snapshot for a home. The first read in a process boots from the persisted snapshot (synchronously; no
+// config evaluation), so every entry point — server, CLI, worker — starts on the last adopted section.
+export const activeConfigInstance = (home: string): ActiveInstance => {
+	const key = keyOf(home);
+	let a = active.get(key);
+	if (!a) {
+		const p = readPersisted(home);
+		const instance = snapshot(p?.instance);
+		a = p ? Object.freeze({ instance, declared: instance, pendingRestart: Object.freeze([]), adoptedAt: p.at }) : NONE;
+		active.set(key, a);
+	}
+	return a;
+};
+export const getConfigInstance = (home: string): Readonly<ConfigInstance> | undefined => activeConfigInstance(home).instance;
+
+// Publishes a cleanly compiled section as the running snapshot (undefined: the source declares none, so side-files and
+// defaults apply) and persists it. Only reconcile (config.ts reconcileFile) and a written bake call this, and only when
+// the compile is ok. `startup` adopts everything; otherwise restart-required sections keep their boot value and are
+// listed in pendingRestart until the process restarts (the persisted snapshot already has the new value).
+export const adoptConfigInstance = (home: string, instance: ConfigInstance | undefined, { startup = false, persist = true } = {}): ActiveInstance => {
+	const declared = snapshot(instance);
+	const running = activeConfigInstance(home).instance;
+	const pendingRestart: InstanceSection[] = [];
+	let next = declared;
+	if (!startup) {
+		const held: ConfigInstance = { ...declared };
+		for (const s of RESTART_SECTIONS) {
+			if (same(running?.[s], declared?.[s])) continue;
+			pendingRestart.push(s);
+			if (running?.[s]) (held as Record<string, unknown>)[s] = running[s];
+			else delete held[s];
+		}
+		if (pendingRestart.length) next = snapshot(Object.fromEntries(INSTANCE_SECTIONS.filter((s) => held[s]).map((s) => [s, held[s]])) as ConfigInstance);
+	}
+	const at = Date.now();
+	if (persist && hasDb(home)) setState(STORE, "", { instance: declared ?? null, at }, home, at);
+	const a: ActiveInstance = Object.freeze({ instance: next, declared, pendingRestart: Object.freeze(pendingRestart), adoptedAt: at });
+	active.set(keyOf(home), a);
+	return a;
+};
+// Forgets this process's snapshot for a home (the persisted one is kept), so the next read boots from it again.
+// For tests and tools that simulate a fresh process; never called on a read path.
+export const forgetActiveConfigInstance = (home: string): void => void active.delete(keyOf(home));
+
+// Where each running section comes from, with the names of its declared fields only (never values). `applies` says
+// whether an adopted change takes effect live or at the next restart; `pendingRestart` marks an adopted change this
+// process is still holding back; `pendingFile` marks a config source whose (clean) section differs from the adopted one
+// and is not running until a reconcile adopts it.
+export type InstanceSectionSummary = {
+	source: "log.config" | "log.config+side-file" | "side-file" | "default";
+	declared: string[];
+	applies: "live" | "restart";
+	pendingRestart: boolean;
+	pendingFile: boolean;
+};
+export type InstanceSourceSummary = Record<InstanceSection, InstanceSectionSummary>;
+export const summarizeInstance = (
+	instance: ConfigInstance | undefined,
+	sideFiles: Partial<Record<InstanceSection, boolean>>,
+	{ pendingRestart = [], file }: { pendingRestart?: readonly InstanceSection[]; file?: { instance: ConfigInstance | undefined; adopted: ConfigInstance | undefined } } = {},
+): InstanceSourceSummary => {
 	const out = {} as InstanceSourceSummary;
 	for (const s of INSTANCE_SECTIONS) {
 		const declared = Object.keys(instance?.[s] ?? {});
-		const file = !!sideFiles[s];
-		out[s] = { source: declared.length ? (file ? "log.config+side-file" : "log.config") : file ? "side-file" : "default", declared };
+		const onDisk = !!sideFiles[s];
+		out[s] = {
+			source: declared.length ? (onDisk ? "log.config+side-file" : "log.config") : onDisk ? "side-file" : "default",
+			declared,
+			applies: RESTART_SECTIONS.includes(s) ? "restart" : "live",
+			pendingRestart: pendingRestart.includes(s),
+			pendingFile: !!file && !same(file.instance?.[s], file.adopted?.[s]),
+		};
 	}
 	return out;
 };

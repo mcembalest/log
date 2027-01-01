@@ -29,7 +29,7 @@ import {
 	type ConfigIR,
 	type PluginDeclaration,
 } from "./config-ir.ts";
-import { INSTANCE_SECTIONS, setConfigInstance, summarizeInstance, type ConfigInstanceInput, type InstanceSourceSummary } from "./instance-config.ts";
+import { activeConfigInstance, adoptConfigInstance, INSTANCE_SECTIONS, summarizeInstance, type ConfigInstanceInput, type InstanceSourceSummary } from "./instance-config.ts";
 import { adoptAuthored, adoptedAuthored, configFile, isAuthoredSource, exportConfig, type Change, type Group, type Overrides, type Path, type SCHEMA, type Value } from "./config.ts";
 
 export { compileConfigIR, composeConfigs, renderLogConfigTs };
@@ -95,14 +95,10 @@ export type LoadedConfigSource = { path: string; kind: ConfigFileKind; mtime: nu
 // Evaluates the active config file and compiles it. Script sources are imported fresh whenever their bytes change
 // (?t=<mtimeMs>&h=<hash>), and may export the config as default, as `config`, or as a zero-arg (async) factory.
 // Undefined when no file exists; throws when the file can't be read, parsed or imported.
-// Keeps the per-home `instance` registry (instance-config.ts) in step: a clean compile sets it (or clears it when the
-// source declares none), a missing file clears it, and a source that fails keeps the last good one, like the live config.
+// Pure: it changes no running state. The compiled `instance` runs only once reconcile adopts it (instance-config.ts).
 export const loadConfigSource = async (home = logHome()): Promise<LoadedConfigSource | undefined> => {
 	const { path, kind, exists } = resolveConfigFile(home);
-	if (!exists) {
-		setConfigInstance(home, undefined);
-		return undefined;
-	}
+	if (!exists) return undefined;
 	const mtime = statSync(path).mtimeMs;
 	const bytes = readFileSync(path);
 	let value: unknown;
@@ -117,7 +113,6 @@ export const loadConfigSource = async (home = logHome()): Promise<LoadedConfigSo
 		if (value === undefined) throw new Error(`${path}: export the config as default (export default defineLog({ … })) or as \`config\``);
 	}
 	const compiled = compileConfigIR(value, { sourceKind: kind === "json" ? "json" : kind });
-	if (compiled.ok) setConfigInstance(home, compiled.instance);
 	return { path, kind, mtime, compiled };
 };
 
@@ -143,7 +138,7 @@ export type ConfigSourceMeta = {
 	adoptedOverrides?: Overrides;
 	driftedFromAuthored: boolean;
 	drift: Change[]; // authored → live (what bake would fold into the file)
-	instance: InstanceSourceSummary; // per side-file section: declared in the config source, on disk, both or neither (names only)
+	instance: InstanceSourceSummary; // per section of the adopted (running) snapshot: source, field names, live/restart, pending (names only)
 };
 
 // The side-file directory for this home: installation.ts's resolution for the running home, else <home>/instance.
@@ -155,13 +150,17 @@ const instanceDirFor = async (home: string): Promise<string> => {
 		return join(home, "instance");
 	}
 };
-// Which instance sections the config source declares and which side-files exist. Field names only, never values.
+// Which instance sections the running (adopted) snapshot declares and which side-files exist, plus what is held until
+// restart and which sections of a cleanly compiled source aren't adopted yet. Field names only, never values.
 // mesh.json is always read from <home>/instance (mesh-stream.ts); the others from the resolved instance dir.
-export const configInstanceStatus = (home: string, instance: CompiledConfig["instance"], dir = join(home, "instance")): InstanceSourceSummary =>
-	summarizeInstance(instance, Object.fromEntries(INSTANCE_SECTIONS.map((s) => [s, existsSync(join(s === "mesh" ? join(home, "instance") : dir, `${s}.json`))])));
+export const configInstanceStatus = (home: string, compiled: CompiledConfig | undefined, dir = join(home, "instance")): InstanceSourceSummary => {
+	const a = activeConfigInstance(home);
+	const sideFiles = Object.fromEntries(INSTANCE_SECTIONS.map((s) => [s, existsSync(join(s === "mesh" ? join(home, "instance") : dir, `${s}.json`))]));
+	return summarizeInstance(a.instance, sideFiles, { pendingRestart: a.pendingRestart, ...(compiled?.ok && { file: { instance: compiled.instance, adopted: a.declared } }) });
+};
 
 // The source behind the running config: what it is, what it says, whether its constraints hold for the live config,
-// and how far live edits have drifted from it. Read-only.
+// and how far live edits have drifted from it. Read-only: `instance` describes the adopted snapshot, never the file's.
 export const configSourceMeta = async (home = logHome()): Promise<ConfigSourceMeta> => {
 	const file = resolveConfigFile(home);
 	let compiled: CompiledConfig | undefined, loadError: string | undefined;
@@ -189,7 +188,7 @@ export const configSourceMeta = async (home = logHome()): Promise<ConfigSourceMe
 		...(adopted && { adoptedOverrides: adopted }),
 		driftedFromAuthored: drift.length > 0,
 		drift,
-		instance: configInstanceStatus(home, compiled?.instance, await instanceDirFor(home)),
+		instance: configInstanceStatus(home, compiled, await instanceDirFor(home)),
 	};
 };
 
@@ -245,6 +244,9 @@ export const bakeLogConfig = async (home = logHome(), { dryRun = false, importFr
 	const active = configFile(home) === path;
 	// Adopt what the written file evaluates to, so the next reconcile sees no author delta and the live layer no drift.
 	const baked = active ? await loadConfigSource(home) : undefined;
-	if (baked?.compiled.ok && existsSync(join(home, "log.sqlite"))) adoptAuthored(home, path, baked.compiled.values, baked.mtime);
+	if (baked?.compiled.ok && existsSync(join(home, "log.sqlite"))) {
+		adoptAuthored(home, path, baked.compiled.values, baked.mtime);
+		adoptConfigInstance(home, baked.compiled.instance);
+	}
 	return { path, source, written: true, ok, errors, active, changes, dropped };
 };

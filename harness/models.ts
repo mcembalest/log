@@ -1,4 +1,4 @@
-import { installation } from "../server/installation.ts";
+import { currentInstallation } from "../server/installation.ts";
 import { readSecretSync } from "../server/secrets.ts";
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
@@ -6,12 +6,25 @@ import { DEFAULT_EFFORT, neonEffort } from "./agy.ts";
 
 const piDir = `${homedir()}/.pi/agent`;
 export const authPath = `${piDir}/auth.json`;
-export const GOOGLE_KEY_ITEM = installation.geminiWork;
-export const ANTHROPIC_WORK_KEY_ITEM = installation.claudeWork;
-export const ANTHROPIC_PERSONAL_KEY_ITEM = installation.claudePersonal;
+// Payer and credential names come from the adopted installation snapshot at use time (installation.ts), so they can't
+// be frozen at import from a stale profile. The constants below are kept for older callers: they hold the snapshot
+// this process booted on. Prefer the functions.
+export const googleKeyItem = (): string => currentInstallation().geminiWork;
+export const anthropicWorkKeyItem = (): string => currentInstallation().claudeWork;
+export const anthropicPersonalKeyItem = (): string => currentInstallation().claudePersonal;
+export const cloudflareKeyItem = (): string => currentInstallation().cloudflareItem;
+export const cloudflareAccountId = (): string => process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || currentInstallation().cloudflareAccount;
+/** @deprecated boot snapshot; use googleKeyItem() */
+export const GOOGLE_KEY_ITEM = googleKeyItem();
+/** @deprecated boot snapshot; use anthropicWorkKeyItem() */
+export const ANTHROPIC_WORK_KEY_ITEM = anthropicWorkKeyItem();
+/** @deprecated boot snapshot; use anthropicPersonalKeyItem() */
+export const ANTHROPIC_PERSONAL_KEY_ITEM = anthropicPersonalKeyItem();
 export const TYPESAFE_KEY_ITEM = "typesafe-api";
-export const CLOUDFLARE_KEY_ITEM = installation.cloudflareItem;
-export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || installation.cloudflareAccount;
+/** @deprecated boot snapshot; use cloudflareKeyItem() */
+export const CLOUDFLARE_KEY_ITEM = cloudflareKeyItem();
+/** @deprecated boot snapshot; use cloudflareAccountId() */
+export const CLOUDFLARE_ACCOUNT_ID = cloudflareAccountId();
 
 const keychainCache = new Map<string, string | null>();
 export const keychainSecret = (item: string, account?: string): string | undefined => {
@@ -21,10 +34,10 @@ export const keychainSecret = (item: string, account?: string): string | undefin
 	keychainCache.set(cacheKey, k ?? null);
 	return k;
 };
-export const googleApiKey = (): string | undefined => keychainSecret(GOOGLE_KEY_ITEM);
+export const googleApiKey = (): string | undefined => keychainSecret(googleKeyItem());
 export const typesafeApiKey = (): string | undefined =>
 	process.env.TYPESAFE_API_KEY?.trim() || keychainSecret(TYPESAFE_KEY_ITEM) || keychainSecret("typesafe", "jev");
-export const cloudflareApiKey = (): string | undefined => process.env.CLOUDFLARE_API_KEY?.trim() || process.env.CLOUDFLARE_API_TOKEN?.trim() || keychainSecret(CLOUDFLARE_KEY_ITEM);
+export const cloudflareApiKey = (): string | undefined => process.env.CLOUDFLARE_API_KEY?.trim() || process.env.CLOUDFLARE_API_TOKEN?.trim() || keychainSecret(cloudflareKeyItem());
 
 import { MODELS, type ModelRef } from "./model-catalog.ts";
 export { MODELS, type ModelRef };
@@ -60,7 +73,7 @@ export interface EffectiveAnthropicAuth {
 }
 
 export const anthropicKeychainItem = (account: AnthropicAccount): string =>
-	account === "personal" ? ANTHROPIC_PERSONAL_KEY_ITEM : ANTHROPIC_WORK_KEY_ITEM;
+	account === "personal" ? anthropicPersonalKeyItem() : anthropicWorkKeyItem();
 export const anthropicKeychainToken = (account: AnthropicAccount = anthropicAccount()): string | undefined =>
 	keychainSecret(anthropicKeychainItem(account));
 export const isExpiredOAuth = (cred: any, now = Date.now()): boolean =>
@@ -216,7 +229,7 @@ export const credentialStore = (account?: AnthropicAccount, path = authPath) => 
 			}
 			if (id === "cloudflare-workers-ai") {
 				const key = cloudflareApiKey();
-				if (key) return { type: "api_key", key, env: { CLOUDFLARE_ACCOUNT_ID } };
+				if (key) return { type: "api_key", key, env: { CLOUDFLARE_ACCOUNT_ID: cloudflareAccountId() } };
 			}
 			if (id === LOCAL_PROVIDER_ID) {
 				const cfg = readLocalConfig();
@@ -334,7 +347,7 @@ export const piAdapters = (home?: string): any[] => {
 			models: [{ alias: "NeonApi", ...MODELS.NeonApi }],
 			capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "implicit" },
 			describe: (m: any) =>
-				`Model: Gemini 4 Neon (${m?.modelId ?? "gemini-4-neon"}), direct via pi-ai on AP's paid Gemini API key (Keychain ${GOOGLE_KEY_ITEM}, billed per token). `,
+				`Model: Gemini 4 Neon (${m?.modelId ?? "gemini-4-neon"}), direct via pi-ai on AP's paid Gemini API key (Keychain ${googleKeyItem()}, billed per token). `,
 		} as any),
 		piAiAdapter({ id: "pi-ai-openai", provider: openaiProvider(), models: [{ alias: "GPT", ...MODELS.GPT }], capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "implicit" } } as any),
 		piAiAdapter({ id: "pi-ai-typesafe", provider: typesafe, models: [], capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "none" } } as any),

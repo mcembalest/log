@@ -349,7 +349,8 @@ export const configRoutes = (o: Options): ConfigHandler => {
 		why = `loaded from ${sourceName()}`,
 		materializeIfMissing = false,
 		reset = false,
-	}: { by?: string; why?: string; materializeIfMissing?: boolean; reset?: boolean } = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
+		startup = false,
+	}: { by?: string; why?: string; materializeIfMissing?: boolean; reset?: boolean; startup?: boolean } = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
 		const res = await reconcileFile({
 			home: o.home,
 			by,
@@ -358,6 +359,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			effects: runEffects,
 			materializeIfMissing,
 			reset,
+			startup,
 		});
 		if (res.ok) {
 			if (res.changes.length) {
@@ -378,7 +380,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 	};
 
 	const reconcileStartup = async (): Promise<ApplyOutcome & { file: FileStatus }> => {
-		const fileRes = await reconcileFromFile({ by: sourceName(), why: `loaded from ${sourceName()}`, materializeIfMissing: true });
+		const fileRes = await reconcileFromFile({ by: sourceName(), why: `loaded from ${sourceName()}`, materializeIfMissing: true, startup: true });
 		// Even if config.json had no changes (or was refused), ensure the running model aligns with the active generation.
 		if (o.currentModel) {
 			const live = o.currentModel();

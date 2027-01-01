@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_HOME_DIR, logHome, logInstance } from "./home.ts";
@@ -18,7 +18,7 @@ import {
 	resolveVisualSchemes,
 	uiPrefs,
 } from "./installation.ts";
-import { clearConfigInstance, getConfigInstance, normalizeInstance, setConfigInstance } from "./instance-config.ts";
+import { adoptConfigInstance, forgetActiveConfigInstance, normalizeInstance, PROFILE_DEFAULTS } from "./instance-config.ts";
 import { loadOptionalModules, MAX_LOGINS, shareLine } from "./optional.ts";
 
 test("fresh installs default to ~/.log-server and ~/.log-server/instance without colliding with ~/.log", () => {
@@ -162,10 +162,10 @@ test("optional <instance>/schemes.json loads private schemes (array or { schemes
 	}
 });
 
-// log.config.ts `instance` > <instanceDir>/*.json side-file > built-in defaults, field by field, per home.
+// adopted log.config.ts `instance` > <instanceDir>/*.json side-file > built-in defaults, field by field, per home.
 const declare = (home: string, raw: unknown) => {
 	const errors: string[] = [];
-	setConfigInstance(home, normalizeInstance(raw, errors));
+	adoptConfigInstance(home, normalizeInstance(raw, errors), { startup: true, persist: false }); // in memory only
 	assert.deepEqual(errors, []);
 };
 
@@ -191,13 +191,13 @@ test("profile precedence: log.config.ts instance.profile over profile.json over 
 		assert.ok(Object.isFrozen(p));
 		// Another home is unaffected; clearing restores the side-file.
 		assert.equal(resolveInstallation(join(root, "other"), file).legacyName, "FileName");
-		clearConfigInstance(home);
+		forgetActiveConfigInstance(home);
 		assert.equal(resolveInstallation(home, file).legacyName, "FileName");
 		// readInstallation(path) itself never looks at the config.
 		declare(home, { profile: { workDomain: "config.example" } });
 		assert.equal(readInstallation(path).workDomain, "file.example");
 	} finally {
-		clearConfigInstance(home);
+		forgetActiveConfigInstance(home);
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -228,11 +228,11 @@ test("ui and schemes precedence: declared fields override ui.json / schemes.json
 		assert.deepEqual(c.schemes.map((s) => [s.id, s.source]), [["config-scheme", "instance"]]);
 		assert.equal(c.defaultPreset, "file-scheme", "undeclared defaultPreset falls back to schemes.json");
 		assert.ok(Object.isFrozen(c) && Object.isFrozen(c.schemes));
-		clearConfigInstance(home);
+		forgetActiveConfigInstance(home);
 		assert.deepEqual(resolveUiPrefs(home, fileUi), fileUi);
 		assert.equal(resolveVisualSchemes(home, fileSchemes), fileSchemes);
 	} finally {
-		clearConfigInstance(home);
+		forgetActiveConfigInstance(home);
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -258,9 +258,8 @@ test("side-file readers keep their shapes and errors after sharing sanitizers wi
 	}
 });
 
-test("live installation and uiPrefs views follow the running home's config instance", () => {
+test("live installation and uiPrefs views follow the running home's adopted config instance", () => {
 	const home = logHome();
-	const before = getConfigInstance(home);
 	try {
 		declare(home, { profile: { legacyName: "Relay Tester" }, ui: { focusRooms: ["42"] } });
 		assert.equal(installation.legacyName, "Relay Tester");
@@ -268,9 +267,204 @@ test("live installation and uiPrefs views follow the running home's config insta
 		assert.ok(isRelay("Not Relay Tester speaking: hello"));
 		assert.equal({ ...installation }.legacyName, "Relay Tester", "spreads like a plain profile");
 		assert.ok(Object.isFrozen(installation));
-		clearConfigInstance(home);
+		forgetActiveConfigInstance(home);
 		assert.notEqual(installation.legacyName, "Relay Tester");
 	} finally {
-		setConfigInstance(home, before);
+		forgetActiveConfigInstance(home);
 	}
+});
+
+// ── Fresh processes: an adopted log.config.ts `instance` is what every entry point runs, and nothing else changes it ──
+// Each child is a new Node/Bun process on a synthetic LOG_HOME holding only log.config.ts (no side-files). It runs the
+// given steps and prints what it sees. Every Keychain read (/usr/bin/security, with the platform reported as darwin so
+// the real read path would run) and every LOG_SECRET_* lookup is recorded, so the test can prove none happens.
+const REPO = join(import.meta.dirname, "..");
+const CHILD = String.raw`
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { copyFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const keychain = [];
+for (const fn of ["execFile", "execFileSync", "spawn", "spawnSync", "exec", "execSync"]) {
+	const real = childProcess[fn];
+	childProcess[fn] = (cmd, ...rest) => {
+		if (String(cmd).includes("security")) {
+			keychain.push(fn + " " + String(cmd));
+			throw new Error("keychain access blocked in test");
+		}
+		return real(cmd, ...rest);
+	};
+}
+syncBuiltinESMExports();
+const env = process.env;
+process.env = new Proxy(env, {
+	get: (t, k) => (typeof k === "string" && k.startsWith("LOG_SECRET_") && keychain.push("env " + k), t[k]),
+	set: (t, k, v) => ((t[k] = v), true),
+});
+Object.defineProperty(process, "platform", { value: "darwin" });
+const repo = (p) => import(pathToFileURL(process.argv[2] + "/" + p).href);
+const home = env.LOG_HOME;
+const [{ currentInstallation, installation, uiPrefs, resolveVisualSchemes }, models, drivers, mesh, ic] = await Promise.all([
+	repo("server/installation.ts"), repo("harness/models.ts"), repo("harness/drivers.ts"), repo("server/mesh-stream.ts"), repo("server/instance-config.ts"),
+]);
+const snap = () => ({
+	profile: { ...currentInstallation() },
+	installation: { ...installation },
+	keyItems: {
+		google: models.googleKeyItem(), work: models.anthropicWorkKeyItem(), personal: models.anthropicPersonalKeyItem(), cloudflare: models.cloudflareKeyItem(),
+		bootConstants: [models.GOOGLE_KEY_ITEM, models.ANTHROPIC_WORK_KEY_ITEM, models.ANTHROPIC_PERSONAL_KEY_ITEM, models.CLOUDFLARE_KEY_ITEM],
+	},
+	keyOwners: drivers.keyOwners(),
+	ui: [...uiPrefs.focusRooms],
+	schemes: resolveVisualSchemes(home),
+	mesh: mesh.readInstanceMesh(home),
+	active: ic.activeConfigInstance(home),
+});
+const out = { snaps: {}, results: {}, same: {} };
+let route, last;
+const api = async () => {
+	if (!route) {
+		const { configRoutes } = await repo("server/config-api.ts");
+		route = configRoutes({
+			home, refuse: () => undefined, effects: async () => {}, body: async () => "", sender: async () => "User", picks: async () => ({}),
+			watchers: { all: () => [], setPaused: () => {} }, threadTitle: () => undefined, json: (_q, _s, v) => void (last = v),
+		});
+	}
+	return route;
+};
+for (const step of process.argv.slice(3)) {
+	const [name, arg] = step.split("=");
+	const op = name.split("#")[0]; // "startup#2": a second step of the same kind, reported under its own key
+	const before = ic.activeConfigInstance(home);
+	if (op === "db") (await repo("server/state.ts")).stateDb(home);
+	else if (op === "write") copyFileSync(arg, home + "/log.config.ts");
+	else if (op === "startup") out.results[step] = await (await api()).reconcileStartup();
+	else if (op === "reconcile") out.results[step] = await (await api()).reconcileFile();
+	else if (op === "load") out.results[step] = (await (await repo("server/define-log.ts")).loadConfigSource(home))?.compiled;
+	else if (op === "meta") out.results[step] = await (await repo("server/define-log.ts")).configSourceMeta(home);
+	else if (op === "get") {
+		last = undefined;
+		await (await api())({ method: "GET" }, { writeHead() { return this; }, end(c) { last = c ? JSON.parse(c) : last; } }, new URL("http://localhost/api/config"));
+		out.results[step] = last;
+	}
+	else if (op === "dry") out.results[step] = await (await repo("server/define-log.ts")).bakeLogConfig(home, { dryRun: true });
+	else if (op === "snap") out.snaps[arg] = snap();
+	else throw new Error("unknown step " + step);
+	out.same[step] = ic.activeConfigInstance(home) === before; // the very same immutable snapshot object
+}
+out.keychain = keychain;
+process.stdout.write("\n@@" + JSON.stringify(out));
+`;
+
+test("fresh processes run the adopted log.config.ts instance: invalid edits change nothing, profile waits for restart", async (t) => {
+	const { spawnSync } = await import("node:child_process");
+	const { DEFINE_LOG_MODULE } = await import("./define-log.ts");
+	const root = mkdtempSync(join(tmpdir(), "log-fresh-instance-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const home = join(root, "home");
+	mkdirSync(home);
+	const child = join(root, "child.mjs");
+	writeFileSync(child, CHILD);
+	const src = (name: string, body: string) => {
+		const p = join(root, name);
+		writeFileSync(p, `import { defineLog } from ${JSON.stringify(DEFINE_LOG_MODULE)};\nexport default defineLog(${body});\n`);
+		return p;
+	};
+	const PROFILE = { workDomain: "fresh.example", claudeWork: "fresh-claude-work", claudePersonal: "fresh-claude-personal", geminiWork: "fresh-gemini-work", geminiPersonal: "fresh-gemini-personal", cloudflareItem: "fresh-cf", legacyName: "Fresh" };
+	const MESH = { accounts: [{ id: "laptop-app", label: "Laptop", kind: "mcp" }], devices: [{ id: "phone", label: "Phone", links: [{ to: "log-web", kind: "pwa" }] }] };
+	const SCHEMES = { schemes: [{ id: "fresh-desk", base: "studio", label: "Fresh desk" }], defaultPreset: "fresh-desk" };
+	const valid = src("valid.ts", JSON.stringify({ threads: { model: "Fable" }, instance: { profile: PROFILE, ui: { focusRooms: ["12", "7"] }, schemes: SCHEMES, mesh: MESH } }));
+	// Invalid: a malformed mesh entry (no label) and an unknown link kind, alongside edits that would change ui and profile.
+	const invalid = src("invalid.ts", JSON.stringify({ threads: { model: "Fable" }, instance: { profile: { ...PROFILE, claudeWork: "hijacked" }, ui: { focusRooms: ["99"] }, mesh: { accounts: [{ id: "no-label" }], devices: [{ id: "d", label: "D", links: [{ to: "x", kind: "wormhole" }] }] } } }));
+	const liveEdit = src("live.ts", JSON.stringify({ threads: { model: "Fable" }, instance: { profile: { ...PROFILE, claudeWork: "next-claude-work", geminiWork: "next-gemini-work" }, ui: { focusRooms: ["3"] }, schemes: SCHEMES, mesh: { devices: [] } } }));
+	const resets = src("resets.ts", JSON.stringify({ threads: { model: "Fable" }, instance: { profile: { ...PROFILE, legacyName: null }, ui: null, schemes: null, mesh: { accounts: null, devices: [] } } }));
+	const env: NodeJS.ProcessEnv = { ...process.env, LOG_HOME: home };
+	for (const k of ["LOG_INSTANCE", "LOG_CONFIG", "LOG_PORT"]) delete env[k];
+	for (const k of Object.keys(env)) if (k.startsWith("LOG_SECRET_")) delete env[k];
+	const run = (...steps: string[]) => {
+		const args = process.versions.bun ? [child, REPO, ...steps] : ["--experimental-strip-types", "--no-warnings", child, REPO, ...steps];
+		const r = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 120_000, cwd: root });
+		const at = r.stdout.lastIndexOf("\n@@");
+		assert.ok(at >= 0, `child failed (${r.status}): ${r.stderr}\n${r.stdout}`);
+		const out = JSON.parse(r.stdout.slice(at + 3));
+		assert.deepEqual(out.keychain, [], "no Keychain item or secret is read");
+		return out;
+	};
+	const expectProfile = (snap: any, p: Record<string, string>) => {
+		for (const [k, v] of Object.entries(p)) {
+			assert.equal(snap.profile[k], v, k);
+			assert.equal(snap.installation[k], v, `installation.${k}`);
+		}
+	};
+
+	// 1. Boot: startup reconcile adopts log.config.ts; every reader sees it.
+	writeFileSync(join(home, "log.config.ts"), readFileSync(valid, "utf8"));
+	const boot = run("db", "startup", "snap=boot", `write=${invalid}`, "load", "meta", "get", "dry", "reconcile", "startup#2", "snap=after");
+	assert.equal(boot.results.startup.ok, true, JSON.stringify(boot.results.startup));
+	const b = boot.snaps.boot;
+	expectProfile(b, PROFILE);
+	assert.deepEqual(b.keyItems, { google: "fresh-gemini-work", work: "fresh-claude-work", personal: "fresh-claude-personal", cloudflare: "fresh-cf", bootConstants: [PROFILE_DEFAULTS.geminiWork, PROFILE_DEFAULTS.claudeWork, PROFILE_DEFAULTS.claudePersonal, PROFILE_DEFAULTS.cloudflareItem] });
+	assert.deepEqual(b.keyOwners, { "fresh-gemini-work": "AP", "fresh-gemini-personal": "Personal" });
+	assert.deepEqual(b.ui, ["12", "7"]);
+	assert.equal(b.schemes.defaultPreset, "fresh-desk");
+	assert.deepEqual(b.schemes.schemes.map((s: any) => s.id), ["fresh-desk"]);
+	assert.deepEqual(b.mesh, MESH);
+	assert.deepEqual(b.active.pendingRestart, []);
+
+	// 2. An invalid edit: load, GET /api/config (meta + view), dry-run bake and both reconciles report it; the adopted
+	//    snapshot is the same object throughout and every reader is unchanged.
+	assert.equal(boot.results.load.ok, false);
+	assert.match(boot.results.load.errors.join("; "), /instance\.mesh: accounts\[0\]\.label: required/);
+	assert.match(boot.results.meta.errors.join("; "), /instance\.mesh/);
+	assert.deepEqual(Object.values(boot.results.meta.instance).map((s: any) => s.pendingFile), [false, false, false, false], "an invalid file is never pending adoption");
+	assert.match(boot.results.get.ir.errors.join("; "), /instance\.mesh/);
+	assert.deepEqual(boot.results.get.ui.focusRooms, ["12", "7"], "GET shows the adopted ui, not the file's");
+	assert.equal(boot.results.get.ir.instance.ui.source, "log.config");
+	assert.equal(boot.results.dry.ok, false);
+	assert.equal(boot.results.reconcile.ok, false);
+	assert.equal(boot.results["startup#2"].ok, false, "a restart on the invalid file adopts nothing either");
+	for (const step of [`write=${invalid}`, "load", "meta", "get", "dry", "reconcile", "startup#2"]) assert.equal(boot.same[step], true, step);
+	assert.deepEqual(boot.snaps.after, b, "100% unchanged");
+
+	// 3. A fresh CLI process (no reconcile, invalid file on disk) boots on the last adopted snapshot, even for the
+	//    import-time constants: never the defaults, never the invalid edit.
+	const cli = run("snap=cli");
+	assert.deepEqual({ ...cli.snaps.cli, keyItems: { ...cli.snaps.cli.keyItems, bootConstants: [] } }, { ...b, keyItems: { ...b.keyItems, bootConstants: [] } });
+	assert.deepEqual(cli.snaps.cli.keyItems.bootConstants, ["fresh-gemini-work", "fresh-claude-work", "fresh-claude-personal", "fresh-cf"]);
+
+	// 4. A running server: a valid live edit adopts ui and mesh at once, holds the profile (payer and Keychain names)
+	//    until restart and flags it; after a restart the new profile runs.
+	writeFileSync(join(home, "log.config.ts"), readFileSync(valid, "utf8"));
+	const server = run("startup", `write=${liveEdit}`, "reconcile", "snap=live", "get");
+	assert.equal(server.results.reconcile.ok, true, JSON.stringify(server.results.reconcile));
+	const l = server.snaps.live;
+	assert.deepEqual(l.ui, ["3"]);
+	assert.deepEqual(l.mesh, {}, "a declared empty device list and no accounts: none shown");
+	expectProfile(l, PROFILE);
+	assert.equal(l.keyItems.work, "fresh-claude-work");
+	assert.equal(l.keyItems.google, "fresh-gemini-work");
+	assert.deepEqual(l.keyOwners, b.keyOwners);
+	assert.deepEqual(l.active.pendingRestart, ["profile"]);
+	assert.equal(l.active.declared.profile.claudeWork, "next-claude-work");
+	assert.equal(server.results.get.ir.instance.profile.pendingRestart, true);
+	assert.equal(server.results.get.ir.instance.profile.applies, "restart");
+	assert.equal(server.results.get.ir.instance.ui.pendingRestart, false);
+	const restarted = run("snap=restart");
+	assert.equal(restarted.snaps.restart.keyItems.work, "next-claude-work");
+	assert.equal(restarted.snaps.restart.keyItems.google, "next-gemini-work");
+	assert.deepEqual(restarted.snaps.restart.active.pendingRestart, []);
+
+	// 5. null resets: a null section or field falls back to the side-file, then the default; an invalid authored mesh
+	//    fails while the same entries in the legacy mesh.json are tolerated.
+	mkdirSync(join(home, "instance"));
+	writeFileSync(join(home, "instance", "ui.json"), JSON.stringify({ focusRooms: ["side"] }));
+	writeFileSync(join(home, "instance", "mesh.json"), JSON.stringify({ accounts: [{ id: "file-acct", label: "File", token: "x" }, { id: "no-label" }], devices: [{ id: "fd", label: "FD", links: [{ to: "x", kind: "wormhole" }] }] }));
+	const reset = run(`write=${resets}`, "startup", "snap=reset");
+	assert.equal(reset.results.startup.ok, true, JSON.stringify(reset.results.startup));
+	const r = reset.snaps.reset;
+	assert.deepEqual(r.ui, ["side"], "ui: null falls back to ui.json");
+	assert.equal(r.profile.legacyName, PROFILE_DEFAULTS.legacyName, "legacyName: null falls back to the default");
+	assert.equal(r.profile.workDomain, "fresh.example");
+	assert.deepEqual(r.schemes, { schemes: [] }, "schemes: null falls back to (no) schemes.json");
+	assert.deepEqual(r.mesh, { accounts: [{ id: "file-acct", label: "File" }] }, "accounts: null falls back to mesh.json, sanitized tolerantly; devices: [] shows none");
 });

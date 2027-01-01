@@ -3,8 +3,10 @@
 //   2. LOG_INSTANCE (explicit private instance dir),
 //   3. <LOG_HOME>/instance (default: ~/.log-server/instance),
 //   4. legacy <repo>/installation/ if present.
-// Each side-file (profile.json, ui.json, schemes.json) can instead be declared in log.config.ts under `instance`, which
-// wins field by field for the running home (instance-config.ts); the side-file and then the built-in default fill the rest.
+// Each side-file (profile.json, ui.json, schemes.json) can instead be declared in log.config.ts under `instance`. Once a
+// reconcile adopts it, that snapshot (persisted in log.sqlite, so any fresh process boots on it) wins field by field
+// (instance-config.ts); the side-file and then the built-in default fill the rest. The profile is restart-required:
+// a live adoption keeps the profile this process booted with.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { logHome, logInstance } from "./home.ts";
@@ -99,10 +101,22 @@ const schemesFile = loadInstanceSchemes(join(instanceDir, "schemes.json"));
 export const instanceSchemes: readonly VisualScheme[] = schemesFile.schemes;
 export const instanceDefaultScheme: string | undefined = schemesFile.defaultPreset;
 
-// Precedence for each field: log.config.ts `instance` (for this home) > side-file > built-in default.
+// Precedence for each field: adopted log.config.ts `instance` (for this home) > side-file > built-in default.
 export function resolveInstallation(home = logHome(), file: Readonly<Profile> = fileProfile): Readonly<Profile> {
 	const declared = getConfigInstance(home)?.profile;
 	return declared ? Object.freeze({ ...file, ...declared }) : file;
+}
+// The profile a home runs on right now, as one immutable snapshot: the adopted `instance.profile`, else that home's
+// profile.json, else the defaults. Payer and credential names (Keychain items, work domain) read it at use time.
+export function currentInstallation(home = logHome()): Readonly<Profile> {
+	if (resolve(home) === resolve(logHome())) return resolveInstallation(home);
+	let file: Readonly<Profile>;
+	try {
+		file = readInstallation(join(home, "instance", "profile.json"));
+	} catch {
+		file = Object.freeze({ ...defaults });
+	}
+	return resolveInstallation(home, file);
 }
 export function resolveUiPrefs(home = logHome(), file: UiPrefs = fileUiPrefs): UiPrefs {
 	const focus = getConfigInstance(home)?.ui?.focusRooms;
@@ -116,10 +130,11 @@ export function resolveVisualSchemes(home = logHome(), file: VisualSchemesFile =
 	return Object.freeze({ schemes, ...(defaultPreset !== undefined && { defaultPreset }) });
 }
 
-// Live views for the running home: every read resolves against the current config source. Code that copies a field at
-// import time (a module-level const) sees the side-file, because log.config.ts loads after modules are evaluated.
+// Live views for the running home: every read resolves against the adopted snapshot. A field copied at import time (a
+// module-level const) sees the snapshot adopted before this process started (the profile doesn't change live anyway);
+// prefer reading at use time, e.g. currentInstallation().claudeWork.
 export const installation: Readonly<Profile> = Object.freeze(
-	Object.defineProperties({} as Profile, Object.fromEntries(PROFILE_FIELDS.map((k) => [k, { enumerable: true, get: () => resolveInstallation()[k] }]))),
+	Object.defineProperties({} as Profile, Object.fromEntries(PROFILE_FIELDS.map((k) => [k, { enumerable: true, get: () => currentInstallation()[k] }]))),
 );
 export const uiPrefs: UiPrefs = Object.freeze(Object.defineProperty({} as UiPrefs, "focusRooms", { enumerable: true, get: () => resolveUiPrefs().focusRooms }));
 export const isRelay = (text: string) => {

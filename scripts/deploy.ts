@@ -25,7 +25,7 @@ import {
 	verifyLiveRelease,
 } from "./deploy-gates.ts";
 import { logHome, logInstance } from "../server/home.ts";
-import { readInstallation } from "../server/installation.ts";
+import { readInstallation, resolveInstallation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -580,7 +580,8 @@ export const runRestart = (p: DeployPaths): { ok: true } | { ok: false; error: s
 		join(p.repo, "installation", "profile.json"),
 	];
 	const profileFile = profileCandidates.find((f) => existsSync(f));
-	const launchPrefix = profileFile ? readInstallation(profileFile).launchPrefix : "local.log.";
+	// The profile adopted from log.config.ts for that home (persisted in its log.sqlite) wins over the side-file.
+	const launchPrefix = resolveInstallation(p.home, readInstallation(profileFile ?? join(p.home, "instance", "profile.json"))).launchPrefix;
 	const agent = `gui/${process.getuid?.()}/${launchPrefix}log.server`;
 	const r = spawnSync("launchctl", ["kickstart", "-k", agent], { encoding: "utf8" });
 	if (r.error) return { ok: false, error: `launchctl error: ${r.error.message}` };

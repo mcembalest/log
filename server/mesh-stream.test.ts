@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { change } from "./config.ts";
 import { createMeshStream, entryToMeshEvent, parseThinking, parseThirdSender, readInstanceMesh, readMcpClients } from "./mesh-stream.ts";
-import { clearConfigInstance, normalizeInstance, setConfigInstance } from "./instance-config.ts";
+import { adoptConfigInstance, forgetActiveConfigInstance, normalizeInstance } from "./instance-config.ts";
 import {
 	ROLES,
 	membraneThreadsFor,
@@ -406,7 +406,7 @@ describe("mesh-stream", () => {
 describe("instance mesh topology", () => {
 	const declare = (home: string, mesh: unknown) => {
 		const errors: string[] = [];
-		setConfigInstance(home, normalizeInstance({ mesh }, errors));
+		adoptConfigInstance(home, normalizeInstance({ mesh }, errors), { startup: true, persist: false }); // in memory only
 		assert.deepEqual(errors, []);
 	};
 	const withHome = (fn: (home: string) => void) => {
@@ -414,7 +414,7 @@ describe("instance mesh topology", () => {
 		try {
 			fn(home);
 		} finally {
-			clearConfigInstance(home);
+			forgetActiveConfigInstance(home);
 			rmSync(home, { recursive: true, force: true });
 		}
 	};
@@ -455,8 +455,31 @@ describe("instance mesh topology", () => {
 			rmSync(join(home, "instance", "mesh.json"));
 			declare(home, { devices: [{ id: "cfg-dev", label: "Config device", links: [] }] });
 			assert.deepEqual(readInstanceMesh(home), { devices: [{ id: "cfg-dev", label: "Config device", links: [] }] });
-			clearConfigInstance(home);
+			forgetActiveConfigInstance(home);
 			assert.deepEqual(readInstanceMesh(home), {});
+		});
+	});
+
+	it("an authored mesh is strict (malformed entries are errors, nothing adopted); mesh.json stays tolerant", () => {
+		withHome((home) => {
+			mkdirSync(join(home, "instance"));
+			writeFileSync(join(home, "instance", "mesh.json"), JSON.stringify({ ...FILE, accounts: [...FILE.accounts, { id: "no-label" }, "junk"] }));
+			declare(home, { accounts: [{ id: "cfg-acct", label: "Config account" }] });
+			const before = readInstanceMesh(home);
+			for (const mesh of [
+				{ accounts: [{ id: "no-label" }] },
+				{ accounts: [{ id: "a", label: "A", kind: "bridge" }] },
+				{ accounts: ["junk"] },
+				{ devices: [{ id: "d", label: "D", links: [{ to: "x", kind: "wormhole" }] }] },
+				{ devices: [{ id: "d", label: "D", links: [{ kind: "pwa" }] }] },
+			]) {
+				const errors: string[] = [];
+				const section = normalizeInstance({ mesh }, errors);
+				assert.match(errors.join("; "), /^instance\.mesh: /, JSON.stringify(mesh));
+				assert.equal(section, undefined, "the broken section is dropped, and the compile is not ok");
+			}
+			assert.deepEqual(readInstanceMesh(home), before, "nothing was adopted");
+			assert.deepEqual(before.devices, [{ id: "file-dev", label: "File device", links: [{ to: "file-acct", kind: "direct" }] }], "the tolerant file still fills undeclared lists");
 		});
 	});
 
@@ -473,7 +496,7 @@ describe("instance mesh topology", () => {
 				stream.close();
 			}
 		} finally {
-			clearConfigInstance(home);
+			forgetActiveConfigInstance(home);
 			cleanup();
 		}
 	});
