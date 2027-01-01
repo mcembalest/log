@@ -10,17 +10,17 @@ import {
   type OrganigramGeometry,
   type OrganigramShape,
   type OrganigramStage,
-} from "@/lib/organigram-layout"
-import { recentVolume, seatThreads, shownSources } from "@/components/explorer/topos-ring"
-import type { ToposEntities } from "@/components/explorer/topos-types"
-import type { MereoOverlap, OmegaTruth, SheafClient, SheafData, SheafNode } from "@/components/explorer/sheaf-layout"
+} from "../../lib/organigram-layout.ts"
+import { recentVolume, seatThreads, shownSources } from "./topos-ring.ts"
+import type { ToposEntities } from "./topos-types.ts"
+import type { MereoOverlap, OmegaTruth, SheafClient, SheafData, SheafNode } from "./sheaf-types.ts"
 import {
   classifyFlowKind,
   inferClientBrand,
   type BrandMarkName,
   type EdgeKind,
   type PrincipalBarLayout,
-} from "@/components/explorer/visual-grammar"
+} from "./visual-grammar.ts"
 
 export type MeshPacketKind = "mcp" | "ask" | "report" | "fyi" | "worker"
 

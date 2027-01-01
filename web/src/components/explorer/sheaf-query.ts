@@ -1,7 +1,7 @@
 // Pure general query parser, time-window zoom/slide/squeeze math, and activity histogram builder
 // for the Topos Timeline (#topos/timeline). Zero DOM or React imports so every invariant is unit-tested.
-import type { EdgeKind } from "@/components/explorer/visual-grammar"
-import type { OmegaTruth, SheafState } from "@/components/explorer/sheaf-layout"
+import type { EdgeKind } from "./visual-grammar.ts"
+import type { OmegaTruth, SheafState } from "./sheaf-types.ts"
 
 export type SheafSpan = "1h" | "7h" | "1" | "7" | "30" | "90" | "all"
 

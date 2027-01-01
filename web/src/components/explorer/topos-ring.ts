@@ -1,8 +1,8 @@
 // Where everything in Topos sits, decided once. Main is the core, organs ring it, folders fill the gaps outside them, and
 // devices and accounts stand on the right. Organigram draws this from above; Timewire is the same picture pulled out
 // through time, so a cut across its cable is an Organigram. Pure: no DOM, no React.
-import { folderGaps, orderOrgans } from "@/lib/organigram-layout"
-import type { ToposEntities, ToposSource, ToposThread } from "@/components/explorer/topos-types"
+import { folderGaps, orderOrgans } from "../../lib/organigram-layout.ts"
+import type { ToposEntities, ToposSource, ToposThread } from "./topos-types.ts"
 
 export interface ToposSeat {
   /** "main", "organ:<role>", "folder:<id>" or "other". */
