@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compileReference } from "./module-reference.ts";
+import { compileReference, previewReference } from "./module-reference.ts";
 import { isModule, matchesDocsInput, moduleAliases } from "./inputs.ts";
 
 test("compiler resolves public declarations, overloads, local edges, typed React props and scope without executing source", { timeout: 30_000 }, () => {
@@ -68,4 +68,20 @@ test("old reference links point to current modules only, including both files.ts
 		"ref/files.ts": "library/files.ts", "web/artifact-runtime/ui.ts": "web/file-runtime/ui.ts", "explorer/atlas.ts": "explorer/threads.ts",
 	});
 	for (const path of Object.keys(aliases)) if (path.endsWith(".ts") && !path.startsWith("explorer/")) assert.equal(isModule(path), false);
+});
+
+test("preview reuses exact compiler inputs only and agrees with cold generation", { timeout: 30_000 }, () => {
+	const files = new Map([["server/a.ts", "export type Item = number;"]]);
+	const first = previewReference(files);
+	assert.equal(previewReference(new Map(files), first), first);
+	files.set("server/a.ts", "export type Item = string;");
+	const edit = previewReference(files, first);
+	assert.notDeepEqual(edit.refs, first.refs);
+	assert.deepEqual(edit.refs, compileReference(files));
+	files.set("server/b.ts", files.get("server/a.ts")!);
+	files.delete("server/a.ts");
+	const rename = previewReference(files, edit);
+	assert.deepEqual(rename.refs.map(r => r.path), ["server/b.ts"]);
+	files.clear();
+	assert.deepEqual(previewReference(files, rename).refs, []);
 });
