@@ -5,7 +5,7 @@ import type { Publication } from "./publication.ts";
 export const PUBLICATION: Publication = {
 	profile: "public",
 	chapters: [
-		{ id: "introduction", title: "Introduction", figures: ["headline", "versions"] },
+		{ id: "introduction", title: "Introduction", figures: ["headline"] },
 		{ id: "running-your-own", title: "Devices & accounts", parts: ["account-routing"] },
 		{ id: "architecture", title: "Chat & threads", figures: ["todos", "usage"], parts: ["history-memory-library", "codemode"] },
 		{ id: "files-folders", title: "Files & folders", figures: ["overview"] },
