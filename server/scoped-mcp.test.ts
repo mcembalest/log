@@ -539,3 +539,77 @@ test("exact canonical address lookup on scoped MCP read tools: numeric fallback,
 	assert.equal((await call("thread_activity", { thread: "log-room/final-paper" })).structuredContent.thread, 20);
 	assert.equal((await call("thread_activity", { thread: 20 })).structuredContent.thread, 20);
 });
+
+test("scoped address lookup is no oracle for a hidden ancestor: granted thread under an ungranted room is numeric-only", async t => {
+	const home = mkdtempSync(tmpdir() + "/log-mcp-hidden-");
+	const db = new DatabaseSync(":memory:");
+	db.exec(`
+		CREATE TABLE entries(id,conversation_id,commit_seq,record);
+		INSERT INTO entries VALUES(4,20,1,'{"kind":"log.user"}');
+		CREATE TABLE standing(id,cid,key,state,history);
+		CREATE TABLE tasks(id,status,conversation_id);
+		CREATE TABLE runs(id,kind,status,started,thread TEXT);
+	`);
+	const key = randomBytes(32).toString("hex");
+	writeFileSync(home + "/mcp-grants.json", JSON.stringify([{
+		app: "hidden", sha256: createHash("sha256").update(key).digest("hex"), threads: [10, 20], observe: true,
+	}]));
+	const state = {
+		root: 1,
+		rooms: [{ id: 10, title: "Log Room", home: 1 }, { id: 11, title: "Secret Room", home: 1 }],
+		artifacts: [{ id: 20, title: "Final Paper", home: 10 }],
+	};
+	const harness = { conversation: () => ({ entries: async () => ({ items: [] }) }), snapshot: () => ({ versions: [], items: [] }) };
+	const http = listener({ home, harness, ctx: BACKGROUND_CONTEXT } as any, () => state, db);
+	t.after(() => { http.close(); db.close(); rmSync(home, { recursive: true, force: true }); });
+	http.listen(0, "127.0.0.1");
+	await once(http, "listening");
+	const url = "http://127.0.0.1:" + (http.address() as { port: number }).port + "/mcp";
+	const call = async (name: string, args: object) => {
+		const res = await fetch(url, {
+			method: "POST",
+			headers: { authorization: "Bearer " + key, accept: "application/json, text/event-stream", "content-type": "application/json" },
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+		});
+		const raw = await res.text();
+		return JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw).result;
+	};
+
+	// Move granted 20 under ungranted 11: no address, no parent.
+	state.artifacts[0].home = 11;
+	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [
+		{ id: 10, title: "Log Room", kind: "room", address: "log-room" },
+		{ id: 20, title: "Final Paper", kind: "artifact" },
+	]);
+
+	// The true hidden path fails exactly like a wrong or nonexistent one.
+	const hidden = await call("thread_activity", { thread: "secret-room/final-paper" });
+	assert.equal(hidden.isError, true);
+	assert.deepEqual(hidden, await call("thread_activity", { thread: "wrong-room/final-paper" }));
+	assert.deepEqual(hidden, await call("thread_activity", { thread: "does-not-exist" }));
+	assert.deepEqual(hidden, await call("thread_activity", { thread: "Secret Room/Final Paper" }));
+	const hiddenState = await call("thread_tree", { projection: "state", threads: ["secret-room/final-paper"] });
+	assert.equal(hiddenState.isError, true);
+	assert.deepEqual(hiddenState, await call("thread_tree", { projection: "state", threads: ["wrong-room/final-paper"] }));
+	// Ungranted ids fail the same way, numeric or string.
+	assert.deepEqual(hiddenState, await call("thread_tree", { projection: "state", threads: [11] }));
+	assert.deepEqual(hiddenState, await call("thread_tree", { projection: "state", threads: ["11"] }));
+	assert.deepEqual(hidden, await call("thread_activity", { thread: 11 }));
+	assert.deepEqual(hidden, await call("thread_activity", { thread: "11" }));
+
+	// Numeric ids (and numeric strings) still reach the granted thread.
+	assert.equal((await call("thread_activity", { thread: 20 })).structuredContent.thread, 20);
+	assert.equal((await call("thread_activity", { thread: "20" })).structuredContent.thread, 20);
+	for (const ref of [20, "20"]) {
+		const res = (await call("thread_tree", { projection: "state", threads: [ref] })).structuredContent;
+		assert.deepEqual(res.threads.map((x: any) => ({ id: x.id, address: x.address, parent: x.parent })), [{ id: 20, address: undefined, parent: undefined }]);
+	}
+
+	// Back under granted 10: the address returns.
+	state.artifacts[0].home = 10;
+	assert.equal((await call("thread_activity", { thread: "log-room/final-paper" })).structuredContent.thread, 20);
+	assert.equal((await call("thread_activity", { thread: "secret-room/final-paper" })).isError, true);
+	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads[1],
+		{ id: 20, title: "Final Paper", kind: "artifact", parent: 10, address: "log-room/final-paper" });
+	assert.equal((await call("thread_tree", { projection: "state", threads: ["log-room/final-paper"] })).structuredContent.threads[0].id, 20);
+});

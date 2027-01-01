@@ -35,7 +35,7 @@ import { jobLandInput, landMcpJob } from "./mcp-job-land.ts";
 import { registerOrganigramApp, sharpRasterizer } from "./mcp-organigram-app.ts";
 import { Todos } from "../todos/todos.ts";
 import { Artifact } from "../files/docs.ts";
-import { addressMap, resolveAddress } from "../files/address.ts";
+import { addressMap, normalizeAddress } from "../files/address.ts";
 import { homePath, type ArtifactIndexView } from "../files/folders.ts";
 import { AttachmentError, MCP_MAX_FILE, readStoredAttachmentBytes } from "../files/media.ts";
 import { resolveTitles } from "../usage/congestion.ts";
@@ -80,11 +80,6 @@ const treeView = (t: ReturnType<Tree>): ArtifactIndexView => ({
 	rooms: t.rooms.map(r => ({ id: r.id, title: r.title ?? "", home: r.home })),
 	items: t.artifacts.map(a => ({ id: a.id, title: a.title ?? "", home: a.home })),
 });
-const resolveThreadRef = (t: ReturnType<Tree>, raw: number | string): number | undefined => {
-	const resolved = resolveAddress(treeView(t), raw);
-	return resolved !== undefined && Number.isSafeInteger(resolved) && resolved > 0 ? resolved : undefined;
-};
-
 function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 	const snapshot = tree();
 	const { root, rooms, artifacts } = snapshot;
@@ -119,6 +114,22 @@ function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 	return result;
 }
 
+// A thread reference resolved strictly against one grant-filtered index() snapshot: numeric ids by membership, and
+// addresses only when index() exposes them (never through a hidden ancestor, never for archived threads), so an
+// ungranted ancestor's name can't be confirmed by probing paths. Anything else is undefined, indistinguishably.
+function resolveScopedRef(items: ReturnType<typeof index>, raw: number | string): number | undefined {
+	if (typeof raw === "number") return Number.isSafeInteger(raw) && raw > 0 && items.has(raw) ? raw : undefined;
+	const text = String(raw).trim();
+	if (/^[1-9]\d*$/.test(text)) {
+		const n = Number(text);
+		return Number.isSafeInteger(n) && items.has(n) ? n : undefined;
+	}
+	const norm = normalizeAddress(text);
+	if (!norm) return undefined;
+	for (const item of items.values()) if (item.address !== undefined && item.address === norm) return item.id;
+	return undefined;
+}
+
 function api(c: McpContext, tree: Tree, db: DatabaseSync, auth: () => Grant, events?: ReturnType<typeof polling>,
 	features: ReturnType<typeof featureFlags> & { legacyJobPoll?: boolean; apps?: boolean } = featureFlags()) {
 	const principal = auth();
@@ -134,8 +145,8 @@ function api(c: McpContext, tree: Tree, db: DatabaseSync, auth: () => Grant, eve
 				options?.authorize(a, g);
 				const items = index(tree, g, db, !!a.archived);
 				if (a.thread !== undefined) {
-					const resolved = typeof a.thread === "number" ? a.thread : resolveThreadRef(tree(), a.thread);
-					if (resolved === undefined || !items.has(resolved)) throw Error();
+					const resolved = resolveScopedRef(items, a.thread);
+					if (resolved === undefined) throw Error();
 					a.thread = resolved;
 				}
 				const data = await run(a, items, g);
@@ -154,8 +165,8 @@ function api(c: McpContext, tree: Tree, db: DatabaseSync, auth: () => Grant, eve
 		treeInput, async (a, items, g) => {
 			if (!a.projection) return { threads: [...items.values()] };
 			const threads = a.threads?.map(ref => {
-				const cid = typeof ref === "number" ? ref : resolveThreadRef(tree(), ref);
-				if (cid === undefined || !allowsId(g.threads, cid)) throw Error();
+				const cid = resolveScopedRef(items, ref);
+				if (cid === undefined || !items.has(cid) || !allowsId(g.threads, cid)) throw Error();
 				return cid;
 			});
 			return projectThreadState(c, db, items, tree().root, { ...a, threads }, isPrincipalAdmin(g));
@@ -351,7 +362,7 @@ function api(c: McpContext, tree: Tree, db: DatabaseSync, auth: () => Grant, eve
 			});
 		}
 		const resolveOwnerThread = (ref: number | string) => {
-			const cid = typeof ref === "number" ? ref : resolveThreadRef(tree(), ref);
+			const cid = resolveScopedRef(index(tree, auth(), db, false), ref);
 			if (cid === undefined) throw Error("Unavailable");
 			return cid;
 		};
