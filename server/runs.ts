@@ -666,10 +666,13 @@ export function beginRunResume(
 // An ordinary queued/waiting row is handled by the normal sweep, not by this path.
 export function retireUnlaunchedResumes(home: string, before: number): string[] {
 	if (!existsSync(`${home}/log.sqlite`)) return [];
+	const candidates = db(home).prepare(`SELECT s.key AS id FROM log_state s JOIN runs r ON r.id=s.key
+		WHERE s.store=? AND s.at<? AND json_extract(s.value,'$.state')='pending'
+		AND json_extract(r.record,'$.end') IS NOT NULL`);
+	// An idle sweep needs no writer. A continuation may commit before we acquire the lock.
+	if (!candidates.get(GATE_STORE, before)) return [];
 	return immediate(home, d => {
-		const rows = d.prepare(`SELECT s.key AS id FROM log_state s JOIN runs r ON r.id=s.key
-			WHERE s.store=? AND s.at<? AND json_extract(s.value,'$.state')='pending'
-			AND json_extract(r.record,'$.end') IS NOT NULL`).all(GATE_STORE, before) as { id: string }[];
+		const rows = candidates.all(GATE_STORE, before) as { id: string }[];
 		const retired: string[] = [];
 		for (const {id} of rows) {
 			const g = getState(d, GATE_STORE, id) as RunAttemptGate;

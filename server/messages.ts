@@ -1,3 +1,4 @@
+import type { EntryRecord, InputSubmissionDraft } from "@earendil-works/pi-durable";
 import { THIRD } from "../files/docs.ts";
 import { artifactStep, tellStep } from "../files/tool.ts";
 import { EVENT, USER } from "./inputs.ts";
@@ -112,3 +113,50 @@ export const recent = <T extends { role: string }>(list: readonly T[], turns = i
 // The thinking of the answer streaming now (a LiveDoc value), for the view's trace while it runs.
 export const liveThinking = (value: any) =>
 	(value?.generation?.message?.content ?? []).flatMap((c: any) => (c.type === "thinking" && c.thinking ? [c.thinking] : [])).join("\n\n");
+
+// An empty answer (stopReason "stop", no content, a few output tokens: the user would otherwise wait for nothing) is
+// retried once; a second one, or a retry that fails, says so plainly in the chat.
+// Aborted answers are not empty answers (Stop, a steer, a restart), and an error has its own Retry.
+const RETRY_NOTE = "[event · retry] Your last answer came back empty";
+export function emptyAnswerRetry(
+	submit: (input: InputSubmissionDraft) => Promise<unknown>,
+	tellUser: (line: string, tag: "failed") => void,
+	delay: (fn: () => void, ms: number) => void = setTimeout,
+) {
+	let emptyRetry: number | undefined; // the empty answer's entry id while its retry runs
+	let retryPlaced = false; // the retry's input is in the chat: the next answer is the retry's
+	return (entry: EntryRecord) => {
+		if (entry.kind === EVENT && emptyRetry !== undefined && (entry.data as { text?: string } | undefined)?.text?.startsWith(RETRY_NOTE)) return void (retryPlaced = true);
+		const m = entry.model?.[0];
+		if (m?.role !== "assistant" || m.stopReason === "aborted") return;
+		const said = (m.content ?? []).some((c) => (c.type === "text" && c.text?.trim()) || c.type === "toolCall");
+		if (said) {
+			emptyRetry = undefined;
+			retryPlaced = false;
+			return;
+		}
+		const how = `${m.stopReason}${m.errorMessage ? `: ${String(m.errorMessage).slice(0, 120)}` : ""}, ${m.usage?.output ?? "?"} output tokens${m.responseId ? `, ${m.responseId}` : ""}`;
+		if (m.stopReason === "error" && !retryPlaced) return; // a plain error: its own Retry button
+		if (emptyRetry !== undefined && !retryPlaced) return; // another turn answered before the retry: it covers this too
+		if (emptyRetry === undefined) {
+			const id = entry.id;
+			emptyRetry = id;
+			retryPlaced = false;
+			console.log(`log: empty answer ${entry.id} (${how}); retrying once`);
+			// An input, not a "continue": after a finished turn pi has nothing to continue (it sends no request).
+			const note = `${RETRY_NOTE} (${how}). Answer the user's last message again.`;
+			delay(() => {
+				// A later answer may have cleared this retry or started a different one.
+				if (emptyRetry !== id || retryPlaced) return;
+				submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at: Date.now() } }, whenBusy: "followUp" })
+					.catch((e) => console.log("log: empty-answer retry failed", e?.message ?? e));
+			}, 300);
+			return;
+		}
+		emptyRetry = undefined;
+		retryPlaced = false;
+		const line = `Log's answer came back empty twice (last: ${how}). Nothing was said; send your message again or tap Retry.`;
+		console.log(`log: ${line}`);
+		tellUser(line, "failed");
+	};
+}

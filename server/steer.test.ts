@@ -12,7 +12,7 @@ import { migrateRooms } from "../files/folders.ts";
 import { createIn } from "../files/tool.ts";
 import { mailer, pendingMail, post } from "../harness/mail.ts";
 import { normalizeWhenBusy, userInput } from "./inputs.ts";
-import { toMessage } from "./messages.ts";
+import { emptyAnswerRetry, toMessage } from "./messages.ts";
 import { thirdInput } from "../files/docs.ts";
 import { checkSubmitted, inputReceipt, scopedRequestId, submitOnce } from "./nonce.ts";
 import {
@@ -761,4 +761,59 @@ test("promoteAged moves aged mail on a busy thread to steer, keeping order, rece
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("only an unanswered empty reply submits a retry, with one Pi receipt", async t => {
+	const dir = mkdtempSync(join(tmpdir(), "log-empty-"));
+	const models = createModels({});
+	let calls = 0;
+	Object.assign(models, {
+		getModel: () => TEST_MODEL,
+		streamSimple: () => {
+			const message = mkAssistant(++calls === 2 ? "answered" : "");
+			return { result: async () => message, async *[Symbol.asyncIterator]() { yield { type: "done", reason: "stop", message }; } };
+		},
+	});
+	const h = await Harness.open(await openNodeSqliteStorage(join(dir, "log.sqlite")), { models, registry: createRegistry() }, ctx);
+	t.after(async () => { await h.close(ctx); rmSync(dir, { recursive: true, force: true }); });
+	const root = await h.root(ctx);
+	await root.configure({ model: { provider: TEST_MODEL.provider, modelId: TEST_MODEL.id } }, ctx);
+	const timers: (() => void)[] = [], failures: string[] = [];
+	const retries: ReturnType<typeof root.submit>[] = [];
+	const onAnswer = emptyAnswerRetry(input => {
+		assert.equal(input.whenBusy, "followUp");
+		const sub = root.submit(input, ctx);
+		retries.push(sub);
+		return sub;
+	}, line => failures.push(line), (fn, ms) => { assert.equal(ms, 300); timers.push(fn); });
+	const deliver = async (sub: Awaited<ReturnType<typeof root.submit>>) => {
+		const receipt = await sub.wait(ctx);
+		assert.ok(receipt.type === "input" && receipt.status === "done");
+		const entries = (await root.entries({ order: "ascending" }, 20, undefined, ctx)).items;
+		for (const id of [receipt.entry, receipt.answer]) {
+			const entry = entries.find(e => e.id === id)!;
+			assert.ok(toMessage(entry));
+			onAnswer(entry);
+		}
+		return entries.find(e => e.id === receipt.answer)!;
+	};
+	const empty = await deliver(await root.submit(userInput("first"), ctx));
+	await deliver(await root.submit(userInput("second"), ctx));
+	await deliver(await root.submit(userInput("third"), ctx));
+	assert.equal(timers.length, 2);
+	timers.shift()!(); // the first timer must not spend the third answer's retry
+	assert.equal(retries.length, 0);
+	timers.shift()!();
+	await deliver(await retries[0]);
+	assert.equal(calls, 4);
+	assert.equal(retries.length, 1);
+	assert.equal(failures.length, 1);
+	const answer = empty.model![0];
+	assert.ok(answer.role === "assistant");
+	for (const stopReason of ["aborted", "error"] as const) onAnswer({ ...empty, model: [{ ...answer, stopReason }] });
+	assert.equal(timers.length, 0);
+	onAnswer(empty);
+	onAnswer({ ...empty, model: [{ ...answer, content: [{ type: "toolCall", id: "call", name: "tool", arguments: {} }] }] });
+	timers.shift()!();
+	assert.equal(retries.length, 1);
 });
