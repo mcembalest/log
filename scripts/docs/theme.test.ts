@@ -219,13 +219,22 @@ describe("headline diagram", () => {
 	});
 
 	test("the overview zoom follows Main chat and the folder even when the frame moves", () => {
-		const { width, height, x, y, w, h } = headlineFocus(svg);
+		const layout = /<g id="log-core" transform="[^"]+">/;
+		const frame = (transform: string) => svg.replace(layout, `<g id="log-core" transform="${transform}">`);
+		const original = frame("translate(0 0) scale(1)");
+		const { width, height, x, y, w, h } = headlineFocus(original);
 		assert.deepEqual([width, height, x, y, w, h], [1200, 742, 554, 266, 253, 198]);
-		const moved = svg.replace('data-focus="folder" x="649"', 'data-focus="folder" x="669"');
+		const moved = original.replace('data-focus="folder" x="649"', 'data-focus="folder" x="669"');
 		assert.equal(headlineFocus(moved).w, w + 20);
 		const zoom = (s: string) => codemodeMapSvg(s, PROFILE, "overview").match(/<rect data-zoom="main folder"[^>]+>/)?.[0];
 		assert.ok(zoom(svg));
-		assert.notEqual(zoom(svg), zoom(moved));
+		assert.notEqual(zoom(original), zoom(moved));
+		const enlarged = frame("translate(-120 -78.4) scale(1.2)");
+		const focus = headlineFocus(enlarged);
+		assert.deepEqual([focus.x, focus.y, focus.w, focus.h].map(n => Number(n.toFixed(1))), [544.8, 240.8, 303.6, 237.6]);
+		assert.notEqual(zoom(original), zoom(enlarged));
+		assert.throws(() => headlineFocus(frame("translate(0 0) scale(0)")), /Invalid Log frame/);
+		assert.throws(() => headlineFocus(frame("translate(0 0) scale(2)")), /outside viewBox/);
 		assert.throws(() => headlineFocus(svg.replace('data-focus="main"', "")), /one headline frame/);
 		assert.throws(() => headlineFocus(svg.replace('data-focus="folder" x="649"', 'data-focus="folder" x="1199"')), /Invalid headline frame/);
 	});

@@ -516,6 +516,11 @@ export function headlineFocus(headline: string) {
 	const view = /^<svg [^>]*\bviewBox="0 0 (\d+) (\d+)"/.exec(headline);
 	if (!view) throw new Error("Missing headline viewBox");
 	const width = Number(view[1]), height = Number(view[2]);
+	// Project both focus frames through the same translation and scale as the SVG.
+	const core = /<g id="log-core" transform="translate\(([-\d.]+) ([-\d.]+)\) scale\(([\d.]+)\)">/.exec(headline);
+	if (!core) throw new Error("Missing or unsupported Log frame transform");
+	const [dx, dy, scale] = core.slice(1).map(Number);
+	if (![dx, dy, scale].every(Number.isFinite) || scale <= 0) throw new Error("Invalid Log frame transform");
 	const anchors = [...headline.matchAll(/<rect [^>]*data-focus="([^"]+)"[^>]*>/g)];
 	const frames = ["main", "folder"].map(name => {
 		const matches = anchors.filter(m => m[1] === name);
@@ -523,13 +528,14 @@ export function headlineFocus(headline: string) {
 		const attrs = Object.fromEntries([...matches[0][0].matchAll(/ (x|y|width|height)="([\d.]+)"/g)].map(m => [m[1], Number(m[2])]));
 		const { x, y, width: w, height: h } = attrs;
 		if (!(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width && y + h <= height)) throw new Error(`Invalid headline frame for ${name}`);
-		return { x, y, right: x + w, bottom: y + h };
+		return { x: dx + x * scale, y: dy + y * scale, right: dx + (x + w) * scale, bottom: dy + (y + h) * scale };
 	});
-	const pad = 8;
+	const pad = 8 * scale;
 	const x = Math.min(...frames.map(f => f.x)) - pad;
 	const y = Math.min(...frames.map(f => f.y)) - pad;
 	const w = Math.max(...frames.map(f => f.right)) + pad - x;
 	const h = Math.max(...frames.map(f => f.bottom)) + pad - y;
+	if (x < 0 || y < 0 || x + w > width || y + h > height) throw new Error("Headline focus outside viewBox");
 	return { width, height, x, y, w, h };
 }
 

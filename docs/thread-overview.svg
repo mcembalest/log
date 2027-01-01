@@ -324,15 +324,15 @@
   <ellipse cx="600" cy="370" rx="510" ry="320" fill="none" stroke="#8aaacc" stroke-width="1.8" stroke-dasharray="6 7"/>
   <use href="#cm-mark-human" transform="translate(578 13) scale(1.83)"/>
   <g fill="none" stroke="#a6a9ac" stroke-width="1.2" stroke-linecap="round" opacity=".66">
-    <path vector-effect="non-scaling-stroke" data-link="phone browser" d="M235 105C340 45 460 110 550 159"/>
+    <path vector-effect="non-scaling-stroke" data-link="phone browser" d="M235 105C340 45 460 110 550 119"/>
     <path vector-effect="non-scaling-stroke" data-link="phone chatgpt" d="M235 105C180 188 214 298 240 344"/>
-    <path vector-effect="non-scaling-stroke" data-link="phone claude" d="M235 105C480 15 881 57 940 332"/>
-    <path vector-effect="non-scaling-stroke" data-link="laptop browser" d="M965 105C860 45 740 110 650 159"/>
+    <path vector-effect="non-scaling-stroke" data-link="phone claude" d="M235 105C477 40 962 26 940 332"/>
+    <path vector-effect="non-scaling-stroke" data-link="laptop browser" d="M965 105C860 45 740 110 650 119"/>
     <path vector-effect="non-scaling-stroke" data-link="laptop claude" d="M965 105C1020 188 986 298 960 344"/>
-    <path vector-effect="non-scaling-stroke" data-link="laptop chatgpt" d="M965 105C720 15 319 57 260 332"/>
-    <path vector-effect="non-scaling-stroke" data-link="desktop chatgpt" d="M600 666C470 665 195 625 245 380"/>
-    <path vector-effect="non-scaling-stroke" data-link="desktop claude" d="M600 666C730 665 1005 625 955 380"/>
-    <path vector-effect="non-scaling-stroke" data-link="desktop browser" d="M600 666C115 700 106 230 346 193Q470 152 550 167"/>
+    <path vector-effect="non-scaling-stroke" data-link="laptop chatgpt" d="M965 105C723 40 238 26 260 332"/>
+    <path vector-effect="non-scaling-stroke" data-link="desktop chatgpt" d="M600 666C426 665 189 622 213 380"/>
+    <path vector-effect="non-scaling-stroke" data-link="desktop claude" d="M600 666C774 665 1011 622 987 380"/>
+    <path vector-effect="non-scaling-stroke" data-link="desktop browser" d="M600 666C76 681 34 213 346 151Q470 121 550 127"/>
   </g>
   <g aria-label="Devices">
     <use href="#cm-device" x="235" y="105" stroke="#bcbfc4"/>
@@ -348,24 +348,25 @@
     <use href="#cm-mark-tailscale" transform="translate(59 556) scale(1.08)"/>
     <text x="93" y="575" font-size="17" fill="#565656">Private network</text>
   </g>
+  <g aria-label="Clients">
+    <use href="#cm-client" x="600" y="125"/>
+    <use href="#cm-mark-chrome" transform="translate(550 107) scale(1.5)"/>
+    <use href="#cm-client" x="240" y="355"/>
+    <use href="#cm-mark-chatgpt" transform="translate(193 340) scale(1.25)"/>
+    <use href="#cm-client" x="960" y="355"/>
+    <use href="#cm-mark-claude" transform="translate(913 340) scale(1.25)"/>
+  </g>
+  <g id="cm-log-core" transform="translate(-120 -78.4) scale(1.2)">
   <g fill="none" stroke-linecap="round">
-    <path data-route="browser web" d="M600 194V207" stroke="#171717" stroke-width="2.6"/>
+    <path data-route="browser web" d="M600 193V207" stroke="#171717" stroke-width="2.6"/>
     <g stroke="#565656" stroke-width="2" stroke-dasharray="5 5">
-      <path data-route="chatgpt web" d="M279 326C310 183 413 200 568 222"/>
-      <path data-route="claude web" d="M921 326C890 183 787 200 632 222"/>
+      <path data-route="chatgpt web" d="M300 337C315 190 413 190 568 222"/>
+      <path data-route="claude web" d="M900 337C885 190 787 190 632 222"/>
     </g>
     <g stroke="#2563eb" stroke-width="2.3">
-      <path data-route="chatgpt mcp" d="M279 384C295 570 386 616 568 562"/>
-      <path data-route="claude mcp" d="M921 384C905 570 814 616 632 562"/>
+      <path data-route="chatgpt mcp" d="M300 385C300 565 379 610 568 562"/>
+      <path data-route="claude mcp" d="M900 385C900 565 821 610 632 562"/>
     </g>
-  </g>
-  <g aria-label="Clients">
-    <use href="#cm-client" x="600" y="165"/>
-    <use href="#cm-mark-chrome" transform="translate(550 147) scale(1.5)"/>
-    <use href="#cm-client" x="256" y="355"/>
-    <use href="#cm-mark-chatgpt" transform="translate(209 340) scale(1.25)"/>
-    <use href="#cm-client" x="944" y="355"/>
-    <use href="#cm-mark-claude" transform="translate(897 340) scale(1.25)"/>
   </g>
   <rect x="365" y="222" width="470" height="340" rx="24" fill="#f0f1f4" stroke="#b6b9be" stroke-width="2"/>
   <g text-anchor="middle" font-size="15">
@@ -443,6 +444,7 @@
     <use href="#cm-mark-rex" x="548" y="509"/>
     <text x="579" y="527" font-size="17" fill="#565656">Workers</text>
   </g>
+  </g>
 </g>
 </svg>
 <g data-place="main"><rect x="16" y="143.88" width="176" height="587.1" rx="12" fill="#ffffff" stroke="#e3e6ea" stroke-width="1.2"/>
@@ -505,6 +507,6 @@
 <circle cx="316" cy="259" r="3.4" fill="#171717"/>
 <path data-input="sibling" d="M316 259H349C365 259 439 192 452 192" stroke="#171717" stroke-width="1.7" fill="none"/>
 <path d="M459 192l-9 -4.4v8.8Z" fill="#171717"/>
-<path d="M133 57.2L206 28M97.6 85L22 143.9M133 85L186 143.9" stroke="#c81e1e" stroke-width="1" stroke-opacity="0.6" stroke-dasharray="4 3.5"/>
-<rect data-zoom="main folder" x="97.6" y="57.2" width="35.4" height="27.7" rx="4" fill="#c81e1e" fill-opacity="0.05" stroke="#c81e1e" stroke-width="1.8"/>
+<path d="M138.8 53.7L206 28M96.3 87L22 143.9M138.8 87L186 143.9" stroke="#c81e1e" stroke-width="1" stroke-opacity="0.6" stroke-dasharray="4 3.5"/>
+<rect data-zoom="main folder" x="96.3" y="53.7" width="42.5" height="33.3" rx="4" fill="#c81e1e" fill-opacity="0.05" stroke="#c81e1e" stroke-width="1.8"/>
 </svg>
