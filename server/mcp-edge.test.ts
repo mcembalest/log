@@ -303,6 +303,12 @@ test("isolated synthetic canary harness enforces fail-closed denial, scoped synt
 	assert.equal((await httpCall(canary.edgePort, { method: "GET", path: "/api/health", host })).status, 404);
 	assert.equal((await httpCall(canary.edgePort, { method: "GET", path: "/mcp", host })).status, 405);
 
+	const original = readFileSync(canary.grantsFile, "utf8");
+	const rows = JSON.parse(original) as { app: string }[];
+	writeFileSync(canary.grantsFile, JSON.stringify(rows.map(row => row.app === "dot-canary" ? { ...row, tier: "principal-admin" } : row)));
+	assert.equal((await rpc(dotTok, "tools/list")).status, 401);
+	writeFileSync(canary.grantsFile, original);
+
 	// 2. Valid synthetic reads: thread_tree, history_search, entry_read return ONLY synthetic thread; ungranted/real thread IDs denied.
 	const tree = parseResult((await rpc(dotTok, "tools/call", { name: "thread_tree", arguments: {} })).raw).structuredContent;
 	assert.deepEqual(tree.threads, [{ id: canary.syntheticThreadId, title: "Synthetic MCP Canary", kind: "room" }]);

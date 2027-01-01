@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { EventsError, type WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { z } from "zod";
 import { callbackUrl, callbackUrlPrefix, challenge, matchesCallbackPrefix, signingSecret, signed, type Destination } from "./mcp-callback.ts";
-import { replay } from "./mcp-events.ts";
+import { replay, threadEventInput } from "./mcp-events.ts";
 
 export const webhookGrant = z.strictObject({
 	profile: z.enum(["standard", "openai"]),
@@ -18,7 +18,7 @@ export function callbackUrlAllowed(grant: { urls?: readonly string[]; urlPrefixe
 export type Owner = { app: string; sha256: string; profile: "standard" | "openai" };
 const target = z.object({
 	name: z.enum(["message.created", "artifact.version_created"]),
-	arguments: z.strictObject({ thread: z.int().positive() }),
+	arguments: threadEventInput,
 	delivery: z.object({ url: callbackUrl, mode: z.literal("webhook").optional() }),
 });
 const subscribe = target.extend({

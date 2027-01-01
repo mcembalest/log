@@ -44,6 +44,7 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 	const endpoint = "http://127.0.0.1:" + (http.address() as { port: number }).port + "/mcp";
 	const name = "message.created";
 	const secret = "whsec_" + randomBytes(32).toString("base64");
+	const contracts = new Map<string, unknown>();
 	const sub = { name, arguments: { thread: 1 }, delivery: { mode: "webhook", url, secret } };
 	for (const [i, modern] of [[0,true], [1,true], [1,false], [2,true]] as const) {
 		const rpc = async (method: string, params: object, denied = false) => {
@@ -68,6 +69,13 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 		assert.equal(!!info.capabilities.extensions?.["io.modelcontextprotocol/events"], i !== 1);
 		const list = await rpc("events/list", {});
 		assert.deepEqual(list.events[0].delivery, i === 1 ? ["webhook"] : i === 0 ? ["poll","webhook"] : ["poll"]);
+		for (const type of ["message.created", "artifact.version_created"]) {
+			const event = list.events.find((e: { name: string }) => e.name === type);
+			const contract = [event.inputSchema, event.payloadSchema].map(({ properties, required, additionalProperties }) =>
+				({ properties, required, additionalProperties }));
+			if (i === 0) contracts.set(type, contract);
+			else assert.deepEqual(contract, contracts.get(type));
+		}
 		const jobs = list.events.find((e: { name: string }) => e.name === "job.status_changed");
 		if (i === 1) assert.equal(jobs, undefined);
 		else assert.deepEqual(jobs.delivery, ["poll"]);
