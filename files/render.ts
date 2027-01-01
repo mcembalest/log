@@ -81,7 +81,11 @@ type TailwindCompiler = {
 type TailwindModule = {
 	compile: (
 		css: string,
-		opts: { base: string; loadStylesheet: (id: string) => Promise<{ path: string; base: string; content: string }> },
+		opts: {
+			base: string;
+			loadStylesheet: (id: string) => Promise<{ path: string; base: string; content: string }>;
+			loadModule?: (id: string, base: string, kind: "plugin" | "config") => Promise<{ path: string; base: string; module: unknown }>;
+		},
 	) => Promise<TailwindCompiler>;
 };
 type OxideScanner = (content: string, extension: string) => string[];
@@ -135,6 +139,13 @@ export const makeRenderer = (dir: string) => {
 			const indexCss = (await readFile(join(src, "index.css"), "utf8")).replace(/^(:root|\.dark)\s*\{/gm, ":where($1) {");
 			themed = await compile(indexCss, {
 				base: src,
+				// Only index.css may request the bundled fallback. Never resolve a module from CSS input.
+				loadModule: async (id, base, kind) => {
+					if (base !== src || kind !== "plugin" || id !== "../scripts/provider-defaults.ts")
+						throw new Error("Unsupported artifact theme module");
+					const { default: plugin } = await import("../web/scripts/provider-defaults.ts");
+					return { path: join(src, id), base: join(src, "../scripts"), module: plugin };
+				},
 				loadStylesheet: async (id) => {
 					const path = files[id];
 					return path ? { path, base: join(path, ".."), content: await readFile(path, "utf8") } : { path: id, base: src, content: "" };

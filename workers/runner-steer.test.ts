@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import { stateDb } from "../server/state.ts";
 import { admitRunSteer, beginRunResume, closeRunAttempt, commitRunContinuation, finishRunSettlement, openRunAttempt, peekRunSteers, readRunAttemptGate, retireUnlaunchedResumes, writeRunDelivery, readRun } from "../server/runs.ts";
 import { adminJobControl } from "../server/mcp-admin.ts";
@@ -425,4 +426,39 @@ inHome("a stale queued snapshot cannot settle the same active generation without
 	assert.equal((await waitRun(job.id, home, { timeoutMs: 8_000 })).outcome, "DONE");
 	await quiet(home, job.id);
 	assert.equal(launches(home), 1);
+});
+
+inHome("idle sweeps need no writer and a continuation committed before the lock survives", async home => {
+	const d = stateDb(home);
+	const store = openStore(home);
+	const job = { id: "race", runner: "structured", outcome: "DONE", runs: [{}], end: 1, told: 1 };
+	store.write(job);
+	assert.ok(beginRunResume(job.id, home, 1).ok);
+	const other = new DatabaseSync(join(home, "log.sqlite"));
+	const timeout = d.prepare("PRAGMA busy_timeout").get().timeout;
+	try {
+		d.exec("PRAGMA busy_timeout=0");
+		other.exec("BEGIN IMMEDIATE");
+		await sweepRuns(async () => assert.fail("unexpected delivery"), home);
+		assert.deepEqual(retireUnlaunchedResumes(home, 0), []);
+		assert.throws(() => retireUnlaunchedResumes(home, Date.now() + 1), /locked|busy/i);
+	} finally {
+		other.close();
+		d.exec(`PRAGMA busy_timeout=${timeout}`);
+	}
+	const exec = d.exec.bind(d);
+	let committed = false;
+	d.exec = (sql: string) => {
+		if (sql === "BEGIN IMMEDIATE") {
+			d.exec = exec;
+			committed = commitRunContinuation(job.id, 2, home, () => store.write({ ...job, outcome: "queued", end: undefined }));
+		}
+		return exec(sql);
+	};
+	try {
+		assert.deepEqual(retireUnlaunchedResumes(home, Date.now() + 1), []);
+		assert.ok(committed);
+		assert.equal(readRunAttemptGate(job.id, home)?.state, "pending");
+		assert.equal(launches(home), 0);
+	} finally { d.exec = exec; }
 });

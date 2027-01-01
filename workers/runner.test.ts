@@ -1563,3 +1563,36 @@ test("runner readiness and command key items follow the active profile across th
 	forgetActiveConfigInstance(home);
 	on(B, "fresh process after restart");
 });
+
+inHome("idle sweeps and deferred replays skip quota scans until admission is possible", async (home) => {
+	const db = stateDb(home);
+	const prepare = db.prepare.bind(db);
+	let scans = 0;
+	db.prepare = (sql: string) => {
+		const stmt = prepare(sql);
+		const all = stmt.all.bind(stmt);
+		stmt.all = (...args: unknown[]) => {
+			if (args[0] === "quota") scans++;
+			return all(...args);
+		};
+		return stmt;
+	};
+	try {
+		await sweepRuns(async () => assert.fail("unexpected delivery"), home);
+		assert.equal(scans, 0);
+		const request = { home, cwd: home, cmd: "true", requestKey: "deferred", defer: true, heavy: true };
+		const job = startRun(request);
+		assert.equal(startRun(request).id, job.id);
+		assert.equal(scans, 0);
+		const prev = process.env.LOG_MIN_FREE_MEM_MIB;
+		process.env.LOG_MIN_FREE_MEM_MIB = "999999999";
+		try {
+			kickDependents(home);
+			assert.equal(scans, 1);
+			assert.equal(readRun(job.id, home)?.status, "waiting");
+		} finally {
+			if (prev === undefined) delete process.env.LOG_MIN_FREE_MEM_MIB;
+			else process.env.LOG_MIN_FREE_MEM_MIB = prev;
+		}
+	} finally { db.prepare = prepare; }
+});

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseArtifactScheme, stripMarkdownFrontmatter } from "../web/src/lib/artifact-scheme.ts";
+import { DEFAULT_PROVIDER_COLORS } from "../web/src/lib/visual-tokens.ts";
 import { makeRenderer } from "./render.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -40,6 +43,7 @@ export default function Demo() {
 		const html = await frame("react", `export default function Plain() { return <div className="p-2">hi</div>; }`);
 		assert.ok(html, "expected compiled HTML frame");
 		assert.ok(!html.includes("prefers-color-scheme: dark"));
+		assert.ok(!html.includes("--provider-gemini:"));
 	});
 
 	test("react, html, and svg artifact frames inherit /api/visual/tokens.css and live log:visual sync", async () => {
@@ -76,6 +80,39 @@ export default function Demo() {
 		assert.ok(compiledCss.includes(":where(.dark)"), "expected lowered :where(.dark) in compiled index.css");
 		assert.ok(!/(?:^|[}\s]):root\s*\{/.test(compiledCss), "unlayered :root must not clobber :where(:root) tokens");
 		assert.ok(!/(?:^|[}\s])\.dark\s*\{/.test(compiledCss), "unlayered .dark must not clobber :where([data-scheme]) tokens");
+	});
+
+	test("themed frames include offline provider defaults before live overrides and treat author CSS as data", async () => {
+		const { frame } = makeRenderer(ROOT);
+		const author = '<style>@plugin "./not-an-input.mjs";</style>';
+		const html = await frame("html", `${author}<main data-ui="@log/ui" class="text-provider-gemini"></main>`);
+		assert.ok(html && html.includes(author));
+		const css = html.split('id="log-visual-tokens"')[0];
+		assert.match(css, /\.text-provider-gemini\s*\{\s*color: var\(--provider-gemini\)/);
+		for (const [mode, selector] of [["light", ":where(:root)"], ["dark", ":where(.dark)"]] as const) {
+			const block = css.split(selector).find(part => /^\s*\{\s*--provider-/.test(part));
+			assert.ok(block, mode);
+			for (const [key, value] of Object.entries(DEFAULT_PROVIDER_COLORS[mode])) {
+				assert.ok(block.includes(`--provider-${key}: ${value};`));
+				assert.ok(block.includes(`--provider-${key}-alt: color-mix(in oklab,var(--provider-${key})`));
+			}
+		}
+	});
+
+	test("the artifact theme rejects other plugins and config directives", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "log-render-theme-"));
+		try {
+			const src = join(dir, "web", "src");
+			mkdirSync(src, { recursive: true });
+			symlinkSync(join(ROOT, "web", "node_modules"), join(dir, "web", "node_modules"), "dir");
+			writeFileSync(join(src, "other.mjs"), 'throw new Error("unexpected module execution");');
+			for (const rule of ['@plugin "./other.mjs";', '@config "../scripts/provider-defaults.ts";']) {
+				writeFileSync(join(src, "index.css"), rule);
+				await assert.rejects(makeRenderer(dir).frame("html", '<main data-ui="@log/ui"></main>'), /Unsupported artifact theme module/);
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test("whole-artifact scheme opt-in propagates data-scheme onto <html> for react, html, and svg", async () => {

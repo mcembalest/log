@@ -472,7 +472,8 @@ export function waitingReason(job: RunRecord, home: string): string | undefined 
 // The claim lets one process start it when several look at once.
 export const kickDependents = (home = logHome()) => {
 	const store = openStore(home);
-	const cap = hostCapacity(home);
+	// Only runnable jobs need capacity. Share one sample within this pass, never across passes.
+	let cap: ReturnType<typeof hostCapacity> | undefined;
 	for (const id of waitingRuns(home)) {
 		const job = store.read(id);
 		if (!job || job.outcome !== "waiting") continue;
@@ -501,6 +502,7 @@ export const kickDependents = (home = logHome()) => {
 				store.write(job);
 			}
 		}
+		cap ??= hostCapacity(home);
 		if (admissionBlockers(job, cap).length) continue;
 		if (!claimWaiting(id, !!job.heavy, home)) continue;
 		event(job, "admitted");
@@ -1062,9 +1064,8 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 
 	// Deduplicate keyed submissions first so replays never supersede or re-run existing work.
 	let registeredId = id;
-	const cap = hostCapacity(home);
-	const blockers = admissionBlockers(job, cap);
-	const needsQueue = Boolean(job.dependsOn || job.heavy || job.requestKey || job.checkpoint || blockers.length);
+	// Jobs already destined for the queue are checked at admission, after deduplication.
+	const needsQueue = Boolean(job.dependsOn || job.heavy || job.requestKey || job.checkpoint || admissionBlockers(job, hostCapacity(home)).length);
 	if (job.requestKey) {
 		job.outcome = "waiting";
 		const registered = registerWaiting(job, store.write, home, opts.admit);
@@ -1408,8 +1409,8 @@ if (import.meta.main) {
 	});
 	const home = f.home ?? logHome();
 	const [cmd, a = "", b = ""] = pos;
-	const show = (j: RunRecord) => {
-		const attempt = readRunAttemptGate(j.id, home)?.attempt;
+	const show = (j: RunRecord, listed?: { attempt?: number }) => {
+		const attempt = listed ? listed.attempt : readRunAttemptGate(j.id, home)?.attempt;
 		console.log(
 			[
 				j.id,
@@ -1488,7 +1489,7 @@ if (import.meta.main) {
 			if (reason) console.log(reason);
 		} else if (cmd === "metrics") console.log(JSON.stringify(schedulerMetrics(home), null, 2));
 		else if (cmd === "list") {
-			for (const r of listRuns(home, { limit: Number(a) || 15 })) r.record && show(r.record);
+			for (const r of listRuns(home, { limit: Number(a) || 15 })) r.record && show(r.record, r.kind === "run" ? r : undefined);
 			const owner = f.from ?? process.env.REXCEL_THREAD;
 			if (owner) {
 				try {

@@ -80,27 +80,7 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:where(:root) {
-    --provider-gemini: #2563eb;
-    --provider-gemini-alt: color-mix(in oklab, var(--provider-gemini) 62%, #ffffff);
-    --provider-anthropic: #d9622b;
-    --provider-anthropic-alt: color-mix(in oklab, var(--provider-anthropic) 62%, #ffffff);
-    --provider-openai: #10a37f;
-    --provider-openai-alt: color-mix(in oklab, var(--provider-openai) 62%, #ffffff);
-    --provider-local: #7c5cbf;
-    --provider-local-alt: color-mix(in oklab, var(--provider-local) 62%, #ffffff);
-}
-
-:where(.dark) {
-    --provider-gemini: #4b8bff;
-    --provider-gemini-alt: color-mix(in oklab, var(--provider-gemini) 62%, #ffffff);
-    --provider-anthropic: #ec7a47;
-    --provider-anthropic-alt: color-mix(in oklab, var(--provider-anthropic) 62%, #ffffff);
-    --provider-openai: #2cc99b;
-    --provider-openai-alt: color-mix(in oklab, var(--provider-openai) 62%, #ffffff);
-    --provider-local: #a78bfa;
-    --provider-local-alt: color-mix(in oklab, var(--provider-local) 62%, #ffffff);
-}
+@plugin "../scripts/provider-defaults.ts";
 
 :root {
     --background: oklch(1 0 0);

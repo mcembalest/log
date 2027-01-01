@@ -93,7 +93,7 @@ import { authPath, credentials, modelName, MODELS, piAdapters } from "./harness/
 import { bashCap, codemodeMaxOutputTokens, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
 import { frozenSection, harnessText, latentText, memoryText, preambleText, workersText, threadShellEnv, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, normalizeWhenBusy, sender, USER, userInput } from "./server/inputs.ts";
-import { COMPACTION, liveThinking, initialTurns, recent, text, toMessage } from "./server/messages.ts";
+import { COMPACTION, emptyAnswerRetry, liveThinking, initialTurns, recent, text, toMessage } from "./server/messages.ts";
 import { readToolImage } from "./server/tool-image.ts";
 import { startFlow } from "./usage/daily-flow.ts";
 import { body, buildId, json, readBuilt, send, TYPES } from "./server/http.ts";
@@ -562,6 +562,7 @@ const update = async (value) => {
 	}
 	queue = nextQueue;
 };
+const onAnswer = emptyAnswerRetry(input => root.submit(input, ctx), tellUser);
 let viewReady = false; // past the history read: entries from here on are new
 let lastActivity = Date.now(); // the last new entry in the main chat (the held-message watch)
 await update(view.value);
@@ -569,41 +570,6 @@ viewReady = true;
 view.start(async (call) => {
 	if (call.kind === "value") await update(call.value);
 });
-
-// An empty answer (stopReason "stop", no content, a few output tokens: the user would otherwise wait for nothing) is
-// retried once; a second one, or a retry that fails, says so plainly in the chat.
-// Aborted answers are not empty answers (Stop, a steer, a restart), and an error has its own Retry.
-let emptyRetry; // the empty answer's entry id while its retry runs
-let retryPlaced = false; // the retry's input is in the chat: the next answer is the retry's
-const RETRY_NOTE = "[event · retry] Your last answer came back empty";
-function onAnswer(entry) {
-	if (entry.kind === EVENT && emptyRetry !== undefined && entry.data?.text?.startsWith(RETRY_NOTE)) return void (retryPlaced = true);
-	const m = entry.model?.[0];
-	if (m?.role !== "assistant" || m.stopReason === "aborted") return;
-	const said = (m.content ?? []).some((c) => (c.type === "text" && c.text?.trim()) || c.type === "toolCall");
-	if (said) {
-		emptyRetry = undefined;
-		retryPlaced = false;
-		return;
-	}
-	const how = `${m.stopReason}${m.errorMessage ? `: ${String(m.errorMessage).slice(0, 120)}` : ""}, ${m.usage?.output ?? "?"} output tokens${m.responseId ? `, ${m.responseId}` : ""}`;
-	if (m.stopReason === "error" && !retryPlaced) return; // a plain error: its own Retry button
-	if (emptyRetry !== undefined && !retryPlaced) return; // another turn answered before the retry: it covers this too
-	if (emptyRetry === undefined) {
-		emptyRetry = entry.id;
-		retryPlaced = false;
-		console.log(`log: empty answer ${entry.id} (${how}); retrying once`);
-		// An input, not a "continue": after a finished turn pi has nothing to continue (it sends no request).
-		const note = `${RETRY_NOTE} (${how}). Answer the user's last message again.`;
-		setTimeout(() => Promise.resolve(root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at: Date.now() } }, whenBusy: "followUp" }, ctx)).catch((e) => console.log("log: empty-answer retry failed", e?.message ?? e)), 300);
-		return;
-	}
-	emptyRetry = undefined;
-	retryPlaced = false;
-	const line = `Log's answer came back empty twice (last: ${how}). Nothing was said; send your message again or tap Retry.`;
-	console.log(`log: ${line}`);
-	tellUser(line, "failed");
-}
 
 // Act on a Steer click: promote a queued follow-up to steer (or keep an already-queued steer in place),
 // then interrupt the run's current step (a running tool call or streaming answer) so it places immediately.

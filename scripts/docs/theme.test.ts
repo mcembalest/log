@@ -116,10 +116,26 @@ describe("the docs wear Log's one public look", () => {
 		const html = highlightJs(src);
 		for (const span of ['keyword">await', 'title function_">read', 'attr">path', 'string">&quot;a&lt;b&quot;', 'comment">// x', 'params">x', 'property">id', 'number">0.6'])
 			assert.ok(html.includes(`<span class="hljs-${span}</span>`), span);
-		const text = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+		const text = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 		assert.equal(text(html), src);
 		assert.equal(text(codeLines(html)), src);
 		assert.equal(codeLines(html).match(/class="ln"/g)!.length, 2);
+
+		const script = [
+			"/* <img src=x>",
+			"   & comments */",
+			"const pattern = /a+b/;",
+			"const t = `</span> & ' ${",
+			"  pattern.test(s) ? '<script>' : s",
+			"}`;",
+			"",
+		].join("\n");
+		const marked = highlightJs(script);
+		assert.match(marked, /class="hljs-regexp"/);
+		assert.doesNotMatch(marked, /<(?:img|script)\b/);
+		assert.equal(text(codeLines(marked)), script);
+		for (const line of marked.split("\n"))
+			assert.equal(line.match(/<span /g)?.length ?? 0, line.match(/<\/span>/g)?.length ?? 0, line);
 	});
 });
 
