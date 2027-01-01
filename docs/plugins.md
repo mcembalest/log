@@ -38,6 +38,7 @@ Only `name` and `setup` are required, so older `{ name, required?, setup }` plug
 | `ui` | Where the plugin appears: sidebar id, label and hash route. |
 | `docThread` | The thread that documents the plugin and owns its changes. |
 | `routes` | The routes its handler answers: `{ method?, path?, prefix? }` each, an exact `path` or a `prefix`, for one method or any. Optional: a plugin without it claims nothing. |
+| `operations` | Declared operations (pilot, see below): each binds one method to a canonical path and its aliases. `setup` returns one handler per declared id in `operations`. Optional. |
 
 ## Plugin settings
 
@@ -75,13 +76,33 @@ The Plugins page shows a refused declaration read-only, marked "declared, not li
 
 Each of the three is read separately on every `/api/config` request, so a registry that throws leaves out only its own part. The contact card's Plugins page (`web/src/components/settings/PluginsView.tsx`) lists them. An optional plugin named in `system.plugins`' options gets a switch. Each plugin opens to its declared settings: a live control for each registered setting, and a read-only declaration for any setting the config refused. The activity snapshot (`/api/activity`) lists the registered plugins too, and falls back to the bundled options only when none are registered.
 - `handleOwnAuth()`: what `log.ts` calls before `frontDoor`. It runs only the plugin that declared the request's path in `ownAuth`, and returns false when none did.
-- `handle()`: what `log.ts` calls after `frontDoor`. It runs every started plugin in order until one answers.
-- `extensions()`, `names()`, `ownsAuth()`, `isSpaPath()` and `stop()`.
+- `handleOperation()`: what `log.ts` calls right after `frontDoor`, before any other route. It answers every request for a declared operation's path (see below) and returns false for any other path.
+- `handle()`: what `log.ts` calls after the Kernel's own routes. It runs every started plugin in order until one answers, and never for a declared operation's path.
+- `operations()`, `extensions()`, `names()`, `ownsAuth()`, `isSpaPath()` and `stop()`.
 
 `start` refuses a plugin whose claims collide with a plugin already started, and records the error on its status like a failed setup (a `required` plugin stops startup instead):
 
 - an `ownAuth` path another plugin already owns, so each such path has exactly one owner;
 - a `routes` entry with the same exact `path` (or the same `prefix`) as another plugin's, when either takes any method or both name the same method. This is checked before `setup` runs.
+- any ambiguity with a declared operation, described below.
+
+## Declared operations (pilot)
+
+A declared operation (`server/operations.ts`) is one declaration that drives both dispatch and the generated HTTP Reference. The Kernel explicitly admits the Library plugin instance to early dispatch; other plugins cannot claim that lane, even by reusing the name. The registry snapshots and freezes the declarations before any setup. It is data only: `{ id, method, path, aliases, query }`. It has no handler and no response schema. Only `library.provenance` (`library/operations.ts`) uses it so far. It serves `GET /api/library/provenance`, with the alias `/api/ref/provenance`, through one handler. Legacy routes stay as they were and are not indexed here.
+
+- **Declaration.** `defineOperation` freezes a valid declaration and throws on anything else. The id is dotted lowercase. The method is `GET`, since the pilot admits reads only. Paths are exact `/api` paths: no placeholders, trailing slash, dot segments or encoding, and none declared twice. Query keys are plain names; secret-like names are refused.
+- **Fail closed at start.** `start` refuses a plugin when any of these holds:
+  - a path it declares is already declared by another operation, whether in the same plugin or an earlier one;
+  - a `routes` claim, its own or another plugin's, names that exact path with any method;
+  - a claimed `prefix` covers one of its paths;
+  - a path is another plugin's `ownAuth`;
+  - it binds no handler for a declared id, or binds one for an id it didn't declare.
+
+  The check runs in either start order. A later plugin that claims a route, prefix or `ownAuth` over a started operation is refused instead.
+- **Precedence.** Dispatch is by exact path, and `log.ts` calls `handleOperation` right after `frontDoor` and before every legacy matcher. The owner answers every method on its paths: the declared one runs the handler, and any other gets `405` with `Allow`. A handler that declines or throws gets `500`. So no legacy catchall, plugin `handle` or static fallback ever sees an operation's path. Near misses such as `/api/ref/provenance/` are not owned and fall through as before.
+- **Auth.** Operations run after `frontDoor`, like every plugin route. An operation path is never an `ownAuth` path.
+- **Reference.** The docs build (`scripts/docs/http-operations.ts`) emits one route index row per path, with the declared query keys. It reads the declaration twice, as the evaluated module and as the tracked source text parsed as a pure literal. The two must agree. An indexed legacy guard on the same exact path fails the build as a duplicate.
+- **Off.** With the declaring plugin off, neither path is registered by it; both return 404 unless an existing legacy route handles them. Kernel routes such as `/media/*`, `/api/file` and `/api/dir` are unaffected.
 
 ## Fault isolation
 
@@ -105,9 +126,9 @@ Four plugins ship with public Log as `kind: "standard"` and register through the
 - `custodian` (`server/custodian-plugin.ts`): serves `GET /api/custodian` (host vitals and recent reaper receipts) after the page-origin check, and declares four hot-apply settings on the System page: `custodian.shedLoadRatio`, `custodian.criticalLoadRatio` and `custodian.minFreeDiskGb` (read live through `liveThresholds()` in `server/custodian.ts`, which falls back to its defaults when they're unset), and `custodian.scheduledTidy`, the operator's opt-in to scheduled deletion. That last one is off by default, and while it's off the custodian only reports stale worktrees and contained folders. When it's on, the watchdog runs the audited tidy at most once a day, and only while Log is healthy and the host is nominal. The tidy keeps its dirty, live and ownership checks, and every run writes an audit receipt. Scratch is only ever reported.
 - `scoped-mcp` (`server/scoped-mcp.ts`): the scoped local MCP server for external AI clients, started only when `LOG_MCP_PORT` is set.
 - `usage` (`server/usage-plugin.ts`): the Usage and Cost views' routes, all after the page-origin check: `GET /api/usage` and `/api/usage/overview`, `/api/usage/routing-shadow`, `/api/usage/congestion` (503 when congestion can't be read) and `/api/usage/quota`; `GET /api/q/<name>`, a saved query run through `usage/view.ts` and its cache (the name, day and passed filters are validated first); `/api/cost/*` (the Cost explorer, `usage/costhistory.ts`); `POST /api/use` (how the view is used); and the OTLP receiver `POST /v1/logs`, `/v1/metrics` and `/v1/traces`. `log.ts` hands it typed callbacks over its own data, so the plugin is tested without booting the server. The cost gate keeps reading the same cost view in `log.ts`.
-- `library` (`server/library-plugin.ts`): the Library's catalog and provenance, after the page-origin check: `GET /api/mentions`, `/api/ref/provenance` and `/api/library/provenance` (`library/provenance.ts`), whose handler is built on the first request for one of them. It registers after local plugins. File transport is not part of it: `/media/*` (chat attachments), `/api/file` and `/api/dir` are the Kernel's (`library/files.ts`, served from `log.ts`), so they keep working with `library` off.
+- `library` (`server/library-plugin.ts`): the Library's catalog and provenance, after the page-origin check: `GET /api/mentions` (a `routes` claim) and the declared operation `library.provenance`, `GET /api/library/provenance` with the alias `/api/ref/provenance` (`library/provenance.ts`). The handlers are built on the first request for one of them. It registers after local plugins. File transport is not part of it: `/media/*` (chat attachments), `/api/file` and `/api/dir` are the Kernel's (`library/files.ts`, served from `log.ts`), so they keep working with `library` off.
 
-`usage` and `library` declare their `routes`; neither declares `ownAuth`.
+`usage` and `library` declare their `routes`, and `library` also declares its operation. Neither declares `ownAuth`.
 
 All four follow `LOG_PLUGINS` and `system.plugins` like any other plugin, so a narrowed list turns them off. Turning `usage` off turns off the Usage and Cost views' routes; turning `library` off turns off mentions and provenance, while chat attachments and file reads keep working.
 

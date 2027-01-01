@@ -895,8 +895,9 @@ const workspaceTree = () => ({ root: root.id, rooms: artifacts.rooms(), artifact
 export const media = join(home, "media");
 mkdirSync(media, { recursive: true });
 // Usage and Library (usage-plugin.ts, library-plugin.ts): standard plugins over log.ts's data, behind frontDoor like
-// every plugin route. Library (mentions and provenance only) stays after the personal plugins; the file transport it
-// sits beside, /media/*, /api/file and /api/dir, is the kernel's (handleFiles in serve), on whatever plugins are on.
+// every plugin route. Library (mentions, and the library.provenance operation dispatched before any legacy route) stays
+// after the personal plugins; the file transport it sits beside, /media/*, /api/file and /api/dir, is the kernel's
+// (handleFiles in serve), on whatever plugins are on.
 const usage = usagePlugin({
 	home,
 	dir,
@@ -1031,7 +1032,8 @@ invalidateBoundary = todoBoundary.invalidate;
 onTopicWrite((topic) => {
 	if (topic === "goals/index") invalidateBoundary?.();
 });
-const plugins = createPluginRegistry()
+// Only the reviewed Library instance can occupy the early operation dispatch lane.
+const plugins = createPluginRegistry({ operationPlugins: [library] })
 	.registerAll(pluginList)
 	.start({ home, dir, port: PORT, harness, thirdInput, ctx, token: API_TOKEN, submitUser: (text, from) => root.submit(userInput(text, from), ctx), note: (text) => root.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx) });
 for (const ext of plugins.extensions()) registry.install(ext);
@@ -1112,6 +1114,9 @@ const serve = async (req, res) => {
 	// only the one plugin that declared that path in ownAuth runs here, never any other.
 	if (await plugins.handleOwnAuth(req, res, url, { json, body, send })) return;
 	if (frontDoor(req, res, url, API_TOKEN)) return;
+	// Declared operations (server/operations.ts), before every legacy route: the one owning this exact path answers it
+	// (405 for another method), so no legacy matcher or plugin catchall below ever sees an operation's path.
+	if (await plugins.handleOperation(req, res, url, { json, body, send })) return;
 	if (url.pathname === "/api/health") return serveHealth(res, { dir, home, build, startedAt, failure: harness.failure, plugins });
 	// A failed Session (log is about to restart, or holds): a send is answered now, not left hanging until the process
 	// ends. The client's one retry (lib/send.ts) takes a 503 as the gateway errors.
