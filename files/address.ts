@@ -1,0 +1,136 @@
+// Thread addresses: human-readable hierarchical path slugs for rooms and artifacts (Slice A1 of Thread Addressing).
+// Pure and deterministic over an ArtifactIndexView: the main chat is "main"; everything else is the path of its
+// home rooms below the main chat, one kebab-case segment each, joined by "/" (e.g. "log-room/ui", "codemode/figures").
+// Numeric ids stay the durable identity; an address is a derived name that follows renames and moves.
+import type { ArtifactIndexView, ThingLike } from "./folders.ts";
+
+export const SEGMENT_MAX = 48;
+export const ROOT_ADDRESS = "main";
+
+// One path segment from a title: lowercase ASCII a-z0-9 and "-", runs of anything else collapsed to one "-",
+// no leading/trailing "-", at most SEGMENT_MAX chars; "untitled" when nothing is left.
+export const slugSegment = (title: string): string => {
+	const ascii = String(title ?? "")
+		.normalize("NFKD")
+		.replace(/[̀-ͯ]/g, "")
+		.toLowerCase();
+	const seg = ascii.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SEGMENT_MAX).replace(/-+$/, "");
+	return seg || "untitled";
+};
+
+// A typed address as a lookup key: trimmed, case-insensitive, optional leading "/" (and "main/"), each segment
+// slugged the same way titles are, so "/Log Room/UI" and "log-room/ui" are the same key.
+export const normalizeAddress = (raw: string): string => {
+	const segs = String(raw ?? "").trim().split("/").map((s) => s.trim()).filter(Boolean);
+	if (segs.length > 1 && slugSegment(segs[0]) === ROOT_ADDRESS) segs.shift();
+	return segs.map(slugSegment).join("/");
+};
+
+export interface AddressMaps {
+	byId: Map<number, string>;
+	byAddress: Map<string, number>;
+}
+
+// Every listed room and artifact once (a room wins over an item with the same id, as thingOf does).
+const things = (ix: ArtifactIndexView): ThingLike[] => {
+	const seen = new Set<number>();
+	const out: ThingLike[] = [];
+	for (const t of [...(ix.rooms ?? []), ...ix.items]) {
+		if (seen.has(t.id)) continue;
+		seen.add(t.id);
+		out.push(t);
+	}
+	return out;
+};
+
+// Each thing's own segment among its siblings (same home, rooms and items together): the lowest id with a given slug
+// keeps it bare, later ones get "<slug>-<id>", so creating a newer sibling never renames an older one. Directly under
+// the main chat, "main" and all-digit slugs are reserved (the root's address and numeric ids) and always get the suffix.
+const segments = (ix: ArtifactIndexView, all: readonly ThingLike[]): Map<number, string> => {
+	const groups = new Map<number | null, { id: number; seg: string }[]>();
+	for (const t of all) {
+		if (t.id === ix.root) continue;
+		const home = t.home ?? null;
+		const g = groups.get(home) ?? [];
+		g.push({ id: t.id, seg: slugSegment(t.title) });
+		groups.set(home, g);
+	}
+	const out = new Map<number, string>();
+	for (const [home, g] of groups) {
+		const top = home === null || home === ix.root;
+		g.sort((a, b) => a.id - b.id);
+		const taken = new Set<string>();
+		for (const { id, seg } of g) {
+			const reserved = top && (seg === ROOT_ADDRESS || /^\d+$/.test(seg));
+			out.set(id, reserved || taken.has(seg) ? `${seg}-${id}` : seg);
+			taken.add(seg);
+		}
+	}
+	return out;
+};
+
+// The deterministic address of every listed thing, and the reverse lookup by normalized address.
+export const addressMap = (ix: ArtifactIndexView): AddressMaps => {
+	const all = things(ix);
+	const byThing = new Map(all.map((t) => [t.id, t]));
+	const rooms = new Map((ix.rooms ?? []).map((r) => [r.id, r]));
+	const seg = segments(ix, all);
+	const byId = new Map<number, string>();
+	const byAddress = new Map<string, number>();
+	if (ix.root !== undefined) {
+		byId.set(ix.root, ROOT_ADDRESS);
+		byAddress.set(ROOT_ADDRESS, ix.root);
+	}
+	for (const t of all) {
+		if (t.id === ix.root) continue;
+		// homePath (folders.ts), without the root: the rooms from below the main chat down to t, bounded like homePath.
+		const path: string[] = [];
+		for (let x: ThingLike | undefined = byThing.get(t.id); x && path.length < 64; x = x.home == null ? undefined : rooms.get(x.home)) {
+			if (x.id === ix.root) break;
+			path.unshift(seg.get(x.id) ?? String(x.id));
+		}
+		const address = path.join("/");
+		byId.set(t.id, address);
+		if (!byAddress.has(address)) byAddress.set(address, t.id);
+	}
+	return { byId, byAddress };
+};
+
+export const addressOf = (ix: ArtifactIndexView, id: number): string => {
+	if (id === ix.root) return ROOT_ADDRESS;
+	return addressMap(ix).byId.get(id) ?? String(id);
+};
+
+// The id at a typed address ("log-room/ui", "/main", "Main/Log Room/UI"), or undefined.
+export const idAtAddress = (ix: ArtifactIndexView, raw: string, maps: AddressMaps = addressMap(ix)): number | undefined => {
+	const key = normalizeAddress(raw);
+	return key ? maps.byAddress.get(key) : undefined;
+};
+
+// Organ roles (server/organs.ts readOrgans: role -> thread id) as the names threads use for them: each role by its own
+// name, plus "core" for the log organ, "library" for ref and "log-room" for room.
+const ROLE_ALIASES: Record<string, readonly string[]> = { log: ["core"], ref: ["library"], room: ["log-room"] };
+export const organAliases = (organs: Record<string, number>): Record<string, number> => {
+	const out: Record<string, number> = {};
+	for (const [role, id] of Object.entries(organs)) {
+		if (!Number.isInteger(id) || id <= 0) continue;
+		for (const name of [role, ...(ROLE_ALIASES[role] ?? [])]) out[name] = id;
+	}
+	return out;
+};
+export const aliasId = (aliases: Record<string, number> | undefined, raw: string): number | undefined => {
+	if (!aliases) return undefined;
+	const key = String(raw ?? "").trim().replace(/^\/+|\/+$/g, "").toLowerCase();
+	const id = Object.hasOwn(aliases, key) ? aliases[key] : undefined;
+	return typeof id === "number" && Number.isFinite(id) ? id : undefined;
+};
+
+// Exact (never fuzzy) resolution: a numeric id, the canonical address, or an organ alias, in that order.
+export const resolveAddress = (ix: ArtifactIndexView, raw: number | string | null | undefined, aliases?: Record<string, number>): number | undefined => {
+	if (raw === undefined || raw === null) return undefined;
+	if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+	const text = String(raw).trim();
+	if (!text) return undefined;
+	if (/^\d+$/.test(text)) return Number(text);
+	return idAtAddress(ix, text) ?? aliasId(aliases, text);
+};

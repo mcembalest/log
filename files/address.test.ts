@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { addressMap, addressOf, aliasId, idAtAddress, normalizeAddress, organAliases, resolveAddress, slugSegment, SEGMENT_MAX } from "./address.ts";
+import { listText, resolveTarget, resolveTargetInfo, roomArg, type ArtifactIndexView } from "./folders.ts";
+
+const IX: ArtifactIndexView = {
+	root: 1,
+	rooms: [
+		{ id: 1, title: "Main chat", home: null },
+		{ id: 100, title: "Log Room", home: 1 },
+		{ id: 101, title: "UI", home: 100 },
+		{ id: 102, title: "Archive", home: 100 },
+		{ id: 200, title: "Research", home: 1 },
+		{ id: 300, title: "CodeMode", home: 1 },
+		{ id: 400, title: "Archive", home: 1 },
+	],
+	items: [
+		{ id: 201, title: "Languages", home: 200 },
+		{ id: 301, title: "Paper Draft", home: 300 },
+		{ id: 302, title: "Figures", home: 300 },
+		{ id: 500, title: "Log", home: 1 },
+	],
+};
+
+const clone = (ix: ArtifactIndexView): { root?: number; rooms: any[]; items: any[] } => ({
+	root: ix.root,
+	rooms: (ix.rooms ?? []).map((r) => ({ ...r })),
+	items: ix.items.map((i) => ({ ...i })),
+});
+
+test("slugSegment: lowercase ASCII kebab-case, collapsed, trimmed, bounded, with fallback", () => {
+	assert.equal(slugSegment("Log Room"), "log-room");
+	assert.equal(slugSegment("  Paper  Draft!! v2 "), "paper-draft-v2");
+	assert.equal(slugSegment("--UI--"), "ui");
+	assert.equal(slugSegment("a/b\\c.d_e"), "a-b-c-d-e");
+	assert.equal(slugSegment("Café Crème"), "cafe-creme");
+	assert.equal(slugSegment(""), "untitled");
+	assert.equal(slugSegment("   "), "untitled");
+	assert.equal(slugSegment("!!!???"), "untitled");
+	assert.equal(slugSegment("日本語"), "untitled");
+	assert.equal(slugSegment("🚀 Launch"), "launch");
+	const long = slugSegment("word ".repeat(40));
+	assert.ok(long.length <= SEGMENT_MAX, long);
+	assert.doesNotMatch(long, /^-|-$/);
+	assert.match(long, /^[a-z0-9-]+$/);
+	assert.equal(slugSegment("x".repeat(100)), "x".repeat(SEGMENT_MAX));
+});
+
+test("addressOf: root is main; nested rooms and artifacts are kebab paths below it", () => {
+	assert.equal(addressOf(IX, 1), "main");
+	assert.equal(addressOf(IX, 100), "log-room");
+	assert.equal(addressOf(IX, 101), "log-room/ui");
+	assert.equal(addressOf(IX, 201), "research/languages");
+	assert.equal(addressOf(IX, 301), "codemode/paper-draft");
+	assert.equal(addressOf(IX, 302), "codemode/figures");
+	assert.equal(addressOf(IX, 500), "log");
+});
+
+test("addressOf: same title in different rooms keeps bare segments in each", () => {
+	assert.equal(addressOf(IX, 102), "log-room/archive");
+	assert.equal(addressOf(IX, 400), "archive");
+});
+
+test("addressOf: unknown or unlisted ids fall back to the number", () => {
+	assert.equal(addressOf(IX, 999999), "999999");
+	assert.equal(addressOf({ items: [] }, 7), "7");
+});
+
+test("sibling collisions: lowest id keeps the bare slug, later ones get -<id>, stable as newer siblings arrive", () => {
+	const ix = clone(IX);
+	ix.items.push({ id: 303, title: "figures", home: 300 }, { id: 304, title: "Figures!", home: 300 });
+	ix.rooms.push({ id: 305, title: "FIGURES", home: 300 }); // rooms and items share the namespace
+	assert.equal(addressOf(ix, 302), "codemode/figures");
+	assert.equal(addressOf(ix, 303), "codemode/figures-303");
+	assert.equal(addressOf(ix, 304), "codemode/figures-304");
+	assert.equal(addressOf(ix, 305), "codemode/figures-305");
+	const before = addressMap(ix).byId;
+	ix.items.push({ id: 9000, title: "Figures", home: 300 });
+	const after = addressMap(ix).byId;
+	for (const [id, a] of before) assert.equal(after.get(id), a, `address of ${id} changed`);
+	assert.equal(after.get(9000), "codemode/figures-9000");
+});
+
+test("sibling collisions are decided by id, not list order", () => {
+	const ix = clone(IX);
+	ix.items.unshift({ id: 350, title: "Figures", home: 300 }); // listed first, but newer than 302
+	assert.equal(addressOf(ix, 302), "codemode/figures");
+	assert.equal(addressOf(ix, 350), "codemode/figures-350");
+});
+
+test("reserved top-level segments: main and all-digit slugs never shadow the root or numeric ids", () => {
+	const ix = clone(IX);
+	ix.rooms.push({ id: 600, title: "Main", home: 1 }, { id: 601, title: "2024", home: 1 }, { id: 602, title: "2024", home: 100 });
+	assert.equal(addressOf(ix, 600), "main-600");
+	assert.equal(addressOf(ix, 601), "2024-601");
+	assert.equal(addressOf(ix, 602), "log-room/2024");
+	assert.equal(resolveTarget(ix, "main"), 1);
+	assert.equal(resolveTarget(ix, "2024"), 2024); // numeric ids always win
+	assert.equal(resolveTarget(ix, "2024-601"), 601);
+});
+
+test("empty, unicode and punctuation titles get usable addresses", () => {
+	const ix = clone(IX);
+	ix.items.push({ id: 700, title: "", home: 200 }, { id: 701, title: "???", home: 200 }, { id: 702, title: "Ünïcödé — Notes", home: 200 });
+	assert.equal(addressOf(ix, 700), "research/untitled");
+	assert.equal(addressOf(ix, 701), "research/untitled-701");
+	assert.equal(addressOf(ix, 702), "research/unicode-notes");
+	assert.equal(resolveTarget(ix, "research/untitled-701"), 701);
+});
+
+test("renames and moves: the address follows the index, the id stays", () => {
+	const ix = clone(IX);
+	ix.rooms.find((r) => r.id === 300).title = "Code Mode";
+	assert.equal(addressOf(ix, 302), "code-mode/figures");
+	ix.items.find((i) => i.id === 302).home = 100;
+	assert.equal(addressOf(ix, 302), "log-room/figures");
+	ix.rooms.find((r) => r.id === 100).home = 200; // move a room: everything under it follows
+	assert.equal(addressOf(ix, 101), "research/log-room/ui");
+	assert.equal(resolveTarget(ix, "research/log-room/ui"), 101);
+	assert.throws(() => resolveTarget(ix, "log-room/ui"), /no thread matching/);
+});
+
+test("addressMap: deterministic both ways; reverse lookup is case-insensitive and tolerant", () => {
+	const a = addressMap(IX);
+	const b = addressMap(clone(IX));
+	assert.deepEqual([...a.byId], [...b.byId]);
+	assert.deepEqual([...a.byAddress], [...b.byAddress]);
+	for (const [id, addr] of a.byId) assert.equal(a.byAddress.get(addr), id);
+	assert.equal(a.byId.size, 11);
+	assert.equal(normalizeAddress("/Log Room/UI/"), "log-room/ui");
+	assert.equal(normalizeAddress("main/log-room/ui"), "log-room/ui");
+	assert.equal(idAtAddress(IX, "/LOG-ROOM/ui"), 101);
+	assert.equal(idAtAddress(IX, "Main/Log Room/UI"), 101);
+	assert.equal(idAtAddress(IX, "main"), 1);
+	assert.equal(idAtAddress(IX, "/main"), 1);
+	assert.equal(idAtAddress(IX, "log-room/nope"), undefined);
+	assert.equal(idAtAddress(IX, ""), undefined);
+});
+
+test("a cyclic home chain still terminates", () => {
+	const ix: ArtifactIndexView = { root: 1, rooms: [{ id: 1, title: "Main chat", home: null }, { id: 2, title: "A", home: 3 }, { id: 3, title: "B", home: 2 }], items: [] };
+	const a = addressOf(ix, 2);
+	assert.match(a, /^[a-z0-9/-]+$/);
+});
+
+test("organ aliases: roles plus core, library and log-room", () => {
+	const aliases = organAliases({ log: 500, ui: 101, room: 100, ref: 200, todos: 0 as number, memory: 801 });
+	assert.equal(aliases.core, 500);
+	assert.equal(aliases.log, 500);
+	assert.equal(aliases.ui, 101);
+	assert.equal(aliases["log-room"], 100);
+	assert.equal(aliases.library, 200);
+	assert.equal(aliases.memory, 801);
+	assert.equal(aliases.todos, undefined);
+	assert.equal(aliasId(aliases, " Core "), 500);
+	assert.equal(aliasId(aliases, "toString"), undefined);
+	assert.equal(aliasId(undefined, "core"), undefined);
+});
+
+test("resolveTargetInfo: numeric first, then address, then alias, then names; address on every result", () => {
+	const aliases = organAliases({ log: 500, ui: 101, room: 100, memory: 801 });
+	assert.deepEqual(resolveTargetInfo(IX, 101), { id: 101, title: "UI", room: true, address: "log-room/ui" });
+	assert.deepEqual(resolveTargetInfo(IX, "101"), { id: 101, title: "UI", room: true, address: "log-room/ui" });
+	assert.deepEqual(resolveTargetInfo(IX, "log-room/ui"), { id: 101, title: "UI", room: true, address: "log-room/ui" });
+	assert.equal(resolveTarget(IX, "/codemode/figures"), 302);
+	assert.equal(resolveTarget(IX, "main"), 1);
+	assert.equal(resolveTargetInfo(IX, "main").address, "main");
+	assert.equal(resolveTarget(IX, "core", aliases), 500);
+	assert.equal(resolveTarget(IX, "ui", aliases), 101);
+	assert.equal(resolveTarget(IX, "log-room", aliases), 100);
+	// An alias to a thread not on the list still resolves, with its id as address.
+	assert.deepEqual(resolveTargetInfo(IX, "memory", aliases), { id: 801, title: "thread 801", room: false, address: "801" });
+	// Without aliases, core is just a name lookup.
+	assert.throws(() => resolveTarget(IX, "core"), /no thread matching "core"/);
+	// Address wins over alias: a top-level thing at "archive".
+	assert.equal(resolveTarget(IX, "archive", { archive: 102 }), 400);
+	// Flat names still work when neither matches.
+	assert.equal(resolveTarget(IX, "Languages"), 201);
+	assert.equal(resolveTarget(IX, "paper"), 301);
+	assert.equal(resolveTarget(IX, "UI"), 101);
+});
+
+test("resolveTargetInfo: ambiguity errors name addresses to pick from", () => {
+	const ix = clone(IX);
+	ix.items.push({ id: 800, title: "Notes", home: 200 }, { id: 801, title: "Notes", home: 300 });
+	assert.throws(() => resolveTarget(ix, "notes"), /ambiguous thread "notes".*research\/notes.*codemode\/notes/);
+	assert.equal(resolveTarget(ix, "research/notes"), 800);
+	assert.equal(resolveTarget(ix, "codemode/notes"), 801);
+});
+
+test("resolveAddress: exact only (numbers, addresses, aliases), never fuzzy names", () => {
+	assert.equal(resolveAddress(IX, 42), 42);
+	assert.equal(resolveAddress(IX, "42"), 42);
+	assert.equal(resolveAddress(IX, "log-room/ui"), 101);
+	assert.equal(resolveAddress(IX, "core", { core: 500 }), 500);
+	assert.equal(resolveAddress(IX, "paper"), undefined);
+	assert.equal(resolveAddress(IX, "Languages"), undefined);
+	assert.equal(resolveAddress(IX, ""), undefined);
+	assert.equal(resolveAddress(IX, undefined), undefined);
+});
+
+test("roomArg: numbers unchanged; addresses, aliases and names resolve to rooms; non-rooms fail clearly", () => {
+	assert.equal(roomArg(IX, 100), 100);
+	assert.equal(roomArg(IX, "100"), 100);
+	assert.throws(() => roomArg(IX, "302"), /^Error: no room 302$/);
+	assert.throws(() => roomArg(IX, 999), /^Error: no room 999$/);
+	assert.equal(roomArg(IX, undefined, 302), 300); // an artifact's thread acts from its home
+	assert.equal(roomArg(IX, "log-room/ui"), 101);
+	assert.equal(roomArg(IX, "Research"), 200);
+	assert.equal(roomArg(IX, "log-room", undefined, { "log-room": 100 }), 100);
+	assert.equal(roomArg(IX, "main"), 1);
+	assert.throws(() => roomArg(IX, "codemode/figures"), /no room codemode\/figures: it is artifact 302 "Figures" \(codemode\/figures\), not a room/);
+	assert.throws(() => roomArg(IX, "nowhere"), /no room nowhere: no thread matching "nowhere"/);
+});
+
+test("listText shows the room's address and each member's", () => {
+	const text = listText(IX, 100);
+	assert.equal(
+		text,
+		'the main chat › room 100 "Log Room" · log-room\n- room 101 "UI" · log-room/ui\n- room 102 "Archive" · log-room/archive',
+	);
+	assert.match(listText(IX, 200), /- artifact 201 "Languages" · research\/languages/);
+	assert.match(listText({ root: 1, rooms: [{ id: 1, title: "Main chat", home: null }], items: [] }, 1), /^the main chat · main\n\(nothing yet\)$/);
+});

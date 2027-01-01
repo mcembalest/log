@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ArtifactIndex } from "./docs.ts";
-import { resolveTarget, resolveTargetInfo, type ArtifactIndexView } from "./folders.ts";
-import { artifactExtension, executeTell, tellStep, tellTool } from "./tool.ts";
+import { Artifact, ArtifactIndex, type ArtifactDoc, type ArtifactIndexDoc } from "./docs.ts";
+import { resolveTarget, resolveTargetInfo, Room, type ArtifactIndexView } from "./folders.ts";
+import { artifactExtension, artifactTool, executeTell, tellStep, tellTool } from "./tool.ts";
 import { harnessText } from "../harness/prompt.ts";
 import { mailbox } from "../harness/mail.ts";
 import { Todos } from "../todos/todos.ts";
@@ -217,7 +217,7 @@ test("idle target falls back to idempotent mailbox on routine FYI and wakes with
 
 test("pins resolved target and requestId across retries even if titles rename or collide before retry", async () => {
 	// Room-priority lookup resolves "library" -> room 16712 ("Library") unambiguously over artifact 40001 ("Library notes").
-	assert.deepEqual(resolveTargetInfo(IX, "library"), { id: 16712, title: "Library", room: true });
+	assert.deepEqual(resolveTargetInfo(IX, "library"), { id: 16712, title: "Library", room: true, address: "library" });
 
 	let currentIndex: ArtifactIndexView = {
 		root: IX.root,
@@ -256,4 +256,129 @@ test("pins resolved target and requestId across retries even if titles rename or
 	assert.equal(submits[0].draft.requestId, "tell:1:call-retry-lib");
 	assert.equal(submits[0].draft.whenBusy, "followUp");
 	assert.match(retryRes.output[0].text, /16712 \("Docs Archive"\)/);
+});
+
+test("tell resolves hierarchical addresses and organ aliases, and pins the numeric id", async () => {
+	const { api, submits, memoStore } = makeHarnessApi({ from: 1, callId: "call-addr", getIndex: () => IX, busyIds: new Set([25243, 40002, 17437]) });
+	const res = await executeTell({ to: "log/ui", text: "compact sidebar" }, api, {}, { aliases: {} });
+	assert.equal(submits[0].id, 25243);
+	assert.match(res.output[0].text, /25243 \("UI"\)/);
+	assert.deepEqual(memoStore.get("tell.target"), { id: 25243, title: "UI", requestId: "tell:1:call-addr" });
+
+	const two = makeHarnessApi({ from: 1, callId: "call-addr-2", getIndex: () => IX, busyIds: new Set([40002]) });
+	await executeTell({ to: "/code-mode/picasso-draft-a", text: "tighten" }, two.api, {}, { aliases: {} });
+	assert.equal(two.submits[0].id, 40002);
+
+	// core: the log organ's alias, as tellTool's description advertises.
+	const three = makeHarnessApi({ from: 25243, callId: "call-core", getIndex: () => IX, busyIds: new Set([17437]) });
+	await executeTell({ to: "core", text: "fyi" }, three.api, {}, { aliases: { core: 17437, log: 17437 } });
+	assert.equal(three.submits[0].id, 17437);
+	assert.equal(three.submits[0].draft.entry.data.to, 17437);
+	await assert.rejects(() => executeTell({ to: "core", text: "fyi" }, makeHarnessApi({ getIndex: () => IX }).api, {}, { aliases: {} }), /no thread matching "core"/);
+
+	// A retry after the room is renamed and moved still goes to the pinned id, not whatever now sits at the address.
+	let ix: ArtifactIndexView = IX;
+	const memo = new Map<string, unknown>();
+	const failOnce = { pending: true };
+	const four = makeHarnessApi({ from: 1, callId: "call-addr-retry", getIndex: () => ix, busyIds: new Set([25243, 55555]), memo, failOnceOnSubmit: failOnce });
+	await assert.rejects(() => executeTell({ to: "log/ui", text: "x" }, four.api, {}, { aliases: {} }), /transient/);
+	ix = { ...IX, rooms: [...IX.rooms!.map((r) => (r.id === 25243 ? { ...r, title: "Views", home: 1 } : r)), { id: 55555, title: "UI", home: 17437 }] };
+	assert.equal(resolveTarget(ix, "log/ui"), 55555);
+	const retry = await executeTell({ to: "log/ui", text: "x" }, four.api, {}, { aliases: {} });
+	assert.equal(four.submits[0].id, 25243);
+	assert.match(retry.output[0].text, /25243 \("Views"\)/);
+});
+
+test("tellTool description advertises hierarchical addresses", () => {
+	const d = (tellTool as any).description as string;
+	assert.match(d, /log-room\/ui/);
+	assert.match(d, /codemode\/figures/);
+	assert.match(d, /'core'/);
+});
+
+// An in-memory tx and tool api over one index, for the artifact tool.
+const artifactHarness = (from = 1) => {
+	let nextId = 90000;
+	const index: ArtifactIndexDoc = {
+		root: 1,
+		rooms: IX.rooms!.map((r) => ({ ...r, at: 1, updatedAt: 1 })) as any,
+		items: IX.items.map((i) => ({ ...i, type: "markdown", version: 1, at: 1, updatedAt: 1 })) as any,
+	};
+	const docs = new Map<any, Map<number | string, any>>();
+	const doc = (def: any, id: number | string) => {
+		let byId = docs.get(def);
+		if (!byId) docs.set(def, (byId = new Map()));
+		if (!byId.has(id)) {
+			const item = index.items.find((i) => i.id === id);
+			if (def === Artifact) byId.set(id, item ? ({ title: item.title, type: "markdown", source: `# ${item.title}`, version: 1, versions: [{ n: 1, at: 1, message: "", source: `# ${item.title}` }] } as ArtifactDoc) : { title: "", type: "html", source: "", version: 0, versions: [] });
+			else if (def === Room) byId.set(id, { title: "", home: null, members: [] });
+			else byId.set(id, typeof def?.initial === "function" ? def.initial() : {});
+		}
+		return byId.get(id);
+	};
+	const tx: any = {
+		doc: async (def: any, id?: number) => (def === ArtifactIndex ? index : doc(def, id ?? "session")),
+		createConversation: async () => ({ id: ++nextId }),
+		configure: async () => {},
+		setAgentConfig: async () => {},
+		appendEntry: async () => {},
+		scanEntries: async () => ({ items: [] }),
+	};
+	const api: any = {
+		conversationId: from,
+		callId: "call-artifact",
+		agent: async () => ({}),
+		commit: async (fn: any) => fn(tx),
+		details: async () => {},
+		snapshot: async (def: any, a?: any) => {
+			if (def === ArtifactIndex) return index;
+			if (def === Artifact) return docs.get(Artifact)?.get(a) ?? (index.items.some((i) => i.id === a) ? doc(Artifact, a) : undefined);
+			return undefined;
+		},
+	};
+	// as: the asking thread (a thing's home owns it).
+	const run = async (args: Record<string, unknown>, as = from) => ((await (artifactTool as any).execute(args, { ...api, conversationId: as }, {})) as any).output[0].text as string;
+	return { index, run };
+};
+
+test("artifact tool: list, read, update, move, delete and create accept addresses; numeric ids unchanged", async () => {
+	const { index, run } = artifactHarness();
+	// list by address, name and id all show the same room, with addresses.
+	const list = await run({ action: "list", room: "log" });
+	assert.match(list, /room 17437 "Log" · log\n- room 25243 "UI" · log\/ui/);
+	assert.equal(await run({ action: "list", room: "17437" }), list);
+	assert.equal(await run({ action: "list", room: "/main/log" }), list);
+	assert.match(await run({ action: "list" }), /^the main chat · main\n/);
+
+	// read a room and an artifact by address.
+	assert.match(await run({ action: "read", id: "log/ui" }), /room 25243 "UI" · log\/ui/);
+	assert.match(await run({ action: "read", id: "code-mode/picasso-draft-a" }), /^Picasso Draft A \(markdown\) v1 of 1/);
+	assert.match(await run({ action: "read", id: "40001" }), /^Library notes \(markdown\) v1 of 1/);
+	// Missing things read the same as before (no fuzzy retargeting for artifact ids).
+	await assert.rejects(() => run({ action: "read", id: "nope/nothing" }), /^Error: no artifact nope\/nothing$/);
+	await assert.rejects(() => run({ action: "read", id: "Picasso" }), /^Error: no artifact Picasso$/);
+	await assert.rejects(() => run({ action: "read", id: "77777" }), /^Error: no artifact 77777$/);
+
+	// update (rename) by address; the address follows.
+	assert.match(await run({ action: "update", id: "library/library-notes", title: "Reading List" }, 16712), /40001 is now "Reading List"/);
+	assert.equal(index.items.find((i) => i.id === 40001)!.title, "Reading List");
+	assert.match(await run({ action: "read", id: "library/reading-list" }), /^Reading List/);
+
+	// move by addresses, both ways round; non-room destinations fail clearly, numeric ones as before.
+	assert.match(await run({ action: "move", id: "library/reading-list", room: "code-mode" }, 16712), /Moved artifact 40001 "Reading List" from room 16712 "Library" to room 267519 "Code Mode"/);
+	assert.equal(index.items.find((i) => i.id === 40001)!.home, 267519);
+	await assert.rejects(() => run({ action: "move", id: "40002", room: "code-mode/reading-list" }, 267519), /no room code-mode\/reading-list: it is artifact 40001 "Reading List" \(code-mode\/reading-list\), not a room/);
+	await assert.rejects(() => run({ action: "move", id: "40002", room: "40001" }, 267519), /^Error: no room 40001$/);
+	await assert.rejects(() => run({ action: "move", id: "40002", room: "nowhere" }, 267519), /no room nowhere: no thread matching "nowhere"/);
+
+	// create and room in a room given by address.
+	assert.match(await run({ action: "create", title: "Figures", type: "markdown", source: "# Figures", room: "code-mode" }), /Created artifact 90001 "Figures"/);
+	assert.equal(index.items.find((i) => i.id === 90001)!.home, 267519);
+	assert.match(await run({ action: "room", title: "Archive", room: "log/ui" }), /Created room 90002 "Archive" in room 25243 "UI"/);
+	assert.match(await run({ action: "list", room: "log/ui/archive" }), /room 90002 "Archive" · log\/ui\/archive/);
+
+	// delete by address.
+	assert.match(await run({ action: "delete", id: "code-mode/figures" }, 267519), /Deleted 90001 "Figures" from the list/);
+	assert.equal(index.items.some((i) => i.id === 90001), false);
+	await assert.rejects(() => run({ action: "delete", id: "code-mode/figures" }, 267519), /^Error: no artifact or room code-mode\/figures on the list$/);
 });

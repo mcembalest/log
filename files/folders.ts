@@ -19,6 +19,7 @@ import {
 	type RoomEntry,
 } from "./docs.ts";
 import type { DroppedNotes } from "./notes.ts";
+import { addressMap, addressOf, aliasId, idAtAddress } from "./address.ts";
 
 export type RoomMember = {
 	id: number;
@@ -106,16 +107,23 @@ export interface ResolvedTarget {
 	id: number;
 	title: string;
 	room: boolean;
+	address: string;
 }
-// Resolve a thread target from either a numeric id or a room/artifact name (case-insensitive, unique prefix/substring).
-// Preserves unambiguous room-priority lookup and returns the exact resolved title + stable numeric id.
-export const resolveTargetInfo = (ix: ArtifactIndexView, raw: number | string | null | undefined): ResolvedTarget => {
+// Resolve a thread target, in order: a numeric id (always wins, unchanged); "main" / "main chat"; a canonical address
+// ("log-room/ui", "/codemode/figures", address.ts); an organ alias (aliases: name -> id, e.g. core -> the log organ,
+// from organAliases(readOrgans()) at the tool boundary so this stays pure); then a room/artifact name
+// (case-insensitive exact, normalized, unique prefix, unique substring; a unique room wins among several hits).
+// Returns the exact resolved title, canonical address and stable numeric id.
+export const resolveTargetInfo = (ix: ArtifactIndexView, raw: number | string | null | undefined, aliases?: Record<string, number>): ResolvedTarget => {
+	let built: ReturnType<typeof addressMap> | undefined;
+	const addresses = () => (built ??= addressMap(ix));
 	const infoFor = (id: number): ResolvedTarget => {
+		const address = addresses().byId.get(id) ?? addressOf(ix, id);
 		const r = roomOf(ix, id);
-		if (r) return { id, title: r.title, room: true };
+		if (r) return { id, title: r.title, room: true, address };
 		const i = itemOf(ix, id);
-		if (i) return { id, title: i.title, room: false };
-		return { id, title: id === ix.root ? "Main chat" : `thread ${id}`, room: id === ix.root };
+		if (i) return { id, title: i.title, room: false, address };
+		return { id, title: id === ix.root ? "Main chat" : `thread ${id}`, room: id === ix.root, address };
 	};
 	if (raw === undefined || raw === null) throw new Error("tell needs a thread id or name");
 	if (typeof raw === "number" && Number.isFinite(raw)) return infoFor(raw);
@@ -124,18 +132,21 @@ export const resolveTargetInfo = (ix: ArtifactIndexView, raw: number | string | 
 	if (/^\d+$/.test(text)) return infoFor(Number(text));
 	const q = text.toLowerCase();
 	if ((q === "main" || q === "main chat") && ix.root !== undefined) return infoFor(ix.root);
+	const maps = addresses();
+	const at = idAtAddress(ix, text, maps) ?? aliasId(aliases, text);
+	if (at !== undefined) return infoFor(at);
 	const qNorm = normName(text);
 	const seen = new Set<number>();
 	const all: ResolvedTarget[] = [];
 	for (const r of ix.rooms ?? []) {
 		if (seen.has(r.id)) continue;
 		seen.add(r.id);
-		all.push({ id: r.id, title: r.title, room: true });
+		all.push({ id: r.id, title: r.title, room: true, address: maps.byId.get(r.id) ?? String(r.id) });
 	}
 	for (const i of ix.items) {
 		if (seen.has(i.id)) continue;
 		seen.add(i.id);
-		all.push({ id: i.id, title: i.title, room: false });
+		all.push({ id: i.id, title: i.title, room: false, address: maps.byId.get(i.id) ?? String(i.id) });
 	}
 	const tiers: ((t: { title: string }) => boolean)[] = [
 		(t) => t.title.trim().toLowerCase() === q,
@@ -149,13 +160,13 @@ export const resolveTargetInfo = (ix: ArtifactIndexView, raw: number | string | 
 		if (hits.length > 1) {
 			const rooms = hits.filter((h) => h.room);
 			if (rooms.length === 1) return rooms[0];
-			const sample = hits.slice(0, 5).map((h) => `${h.id} "${h.title}"`).join(", ");
-			throw new Error(`ambiguous thread "${text}": ${sample}${hits.length > 5 ? "…" : ""}. Pass a more specific name or numeric id.`);
+			const sample = hits.slice(0, 5).map((h) => `${h.id} "${h.title}" (${h.address})`).join(", ");
+			throw new Error(`ambiguous thread "${text}": ${sample}${hits.length > 5 ? "…" : ""}. Pass its address (e.g. ${hits[0].address}) or numeric id.`);
 		}
 	}
 	throw new Error(`no thread matching "${text}"`);
 };
-export const resolveTarget = (ix: ArtifactIndexView, raw: number | string | null | undefined): number => resolveTargetInfo(ix, raw).id;
+export const resolveTarget = (ix: ArtifactIndexView, raw: number | string | null | undefined, aliases?: Record<string, number>): number => resolveTargetInfo(ix, raw, aliases).id;
 // as: the conversation asking (a tool call's); undefined for the user themselves (the view's HTTP calls).
 const mayChange = (ix: ArtifactIndexView, id: number | string, as: number | undefined): boolean => {
 	const t = thingOf(ix, id);
@@ -165,8 +176,20 @@ export const mustChange = (ix: ArtifactIndexView, id: number | string, as: numbe
 	if (!mayChange(ix, id, as))
 		throw new Error(`${nameOf(ix, as)} doesn't own ${nameOf(ix, id)}, so it can't ${what} it; its home, ${nameOf(ix, thingOf(ix, id)?.home)}, does (tell it)`);
 };
-export const roomArg = (ix: ArtifactIndexView, raw: number | string | null | undefined, as?: number): number => {
+// A room argument: empty -> where `as` acts from; a numeric id (unchanged: "no room <id>" unless it is a room); else a
+// room's address, alias or name (resolveTargetInfo), failing clearly when that is not a room.
+export const roomArg = (ix: ArtifactIndexView, raw: number | string | null | undefined, as?: number, aliases?: Record<string, number>): number => {
 	const id = raw === undefined || raw === null || raw === "" ? roomFor(ix, as) : idOf(raw);
+	if (typeof id === "string") {
+		let hit: ResolvedTarget;
+		try {
+			hit = resolveTargetInfo(ix, id, aliases);
+		} catch (e) {
+			throw new Error(`no room ${raw}: ${e instanceof Error ? e.message : String(e)}`);
+		}
+		if (!isRoom(ix, hit.id)) throw new Error(`no room ${raw}: it is ${nameOf(ix, hit.id)} (${hit.address}), not a room`);
+		return hit.id;
+	}
 	if (typeof id !== "number" || !isRoom(ix, id)) throw new Error(`no room ${raw}`);
 	return id;
 };
@@ -428,7 +451,12 @@ const notesFlag = async (id: number | string, n: number, dropped: DroppedNotes, 
 export const flagNotes = (id: number | string, a?: { version?: number; dropped?: DroppedNotes; writer?: ArtifactWriter }) =>
 	a?.dropped && a.version !== undefined && notesFlag(id, a.version, a.dropped, a.writer).catch((e) => console.error("notes flag:", e instanceof Error ? e.message : String(e)));
 
-export const listText = (ix: ArtifactIndexView, roomId: number): string => `${homePath(ix, roomId).map((x) => nameOf(ix, x.id)).join(" › ")}\n${memberLines(ix, roomId)}`;
+// A room's listing: its home path (with the room's address), then its members, each with its address.
+export const listText = (ix: ArtifactIndexView, roomId: number): string => {
+	const at = addressMap(ix).byId;
+	const lines = members(ix, roomId).map((m) => `- ${m.kind} ${m.id} "${m.title}"${m.type ? ` (${m.type})` : ""} · ${at.get(m.id) ?? m.id}`);
+	return `${homePath(ix, roomId).map((x) => nameOf(ix, x.id)).join(" › ")} · ${at.get(roomId) ?? roomId}\n${lines.join("\n") || "(nothing yet)"}`;
+};
 
 // Whether the newest input of the calling conversation is the user's own (first person, not a cel event or a drop-in).
 export const maxAsked = async (tx: any, conversationId: number): Promise<boolean> => {
