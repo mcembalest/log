@@ -361,8 +361,8 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		adminTool("room_mute", "Reversibly mute or unmute a room or thread via generation-backed config.",
 			z.strictObject({ room: id.optional(), thread: id.optional(), muted: z.boolean(), why: z.string().max(240).optional() }),
 			(a, g) => adminRoomMute(c.home, g.app, a));
-		adminTool("job_control", "Attributed worker job control (stop or reply; no shell execution or secrets).",
-			z.strictObject({ id: z.string().min(1).max(64), action: z.enum(["stop", "reply"]), text: z.string().max(2000).optional() }),
+		adminTool("job_control", "Attributed worker job control: stop; reply (steer only); answer a settled ASK; resume a settled completion. For reply, answer and resume supply the attempt from job_receipt; stale attempts refuse without starting work.",
+			z.strictObject({ id: z.string().min(1).max(64), action: z.enum(["stop", "reply", "answer", "resume"]), attempt: z.int().positive().optional(), text: z.string().max(2000).optional() }),
 			(a, g) => adminJobControl(g.app, a, (c as any).mcpJobRunner));
 		adminTool("job_receipt", "Read a direct MCP or contained native thread job by exact ID, or one this app submitted by nonce: its state (admitted, queued, running, asking or completed), outcome, times, and what the agent reported (unverified). Starts no turn.",
 			jobReceiptInput, (a, g) => {

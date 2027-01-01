@@ -8,7 +8,8 @@
 //   sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.
 //
 // A job settles DONE, VERIFIED, FAILED, stopped, or "asking": its last line was ASK:, the record stays open, and
-// replyRun resumes the same conversation with the answer.
+// replyRun resumes the same conversation with the answer. A reply to a running job steers that attempt only; a job that
+// ended goes on only by resumeRun, an explicit control.
 import { parseNotify, type JobNotify } from "./job-notify.ts";
 import { admissionBlockers, computeCommand, hostCapacity, shellEnvironment, workerPath } from "./capacity.ts";
 import { currentInstallation } from "../server/installation.ts";
@@ -24,7 +25,7 @@ import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerAc
 import { GEMINI_4_HELIUM } from "../harness/google-decisions.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { hasSecretSync, readSecretSync } from "../server/secrets.ts";
-import { claimPublish, claimWaiting, listRuns, markRunStale, peekRunSteers, putJobRun, queueRunSteer, readRun, registerWaiting, runStaleState, supersedeLane, takeRunSteers, unsettledRuns, waitingRuns, type AdmitGuard } from "../server/runs.ts";
+import { admitRunSteer, beginRunResume, commitRunContinuation, finishRunSettlement, claimPublish, claimWaiting, closeRunAttempt, listRuns, markRunStale, openRunAttempt, peekRunSteers, readRunAttemptGate, retireUnlaunchedResumes, putJobRun, readRun, registerWaiting, runStaleState, supersedeLane, takeAttemptSteers, unsettledRuns, waitingRuns, withdrawRunSteer, writeRunDelivery, writeRunProgress, type AdmitGuard, type QueuedRunSteer } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
 import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
@@ -144,6 +145,7 @@ export interface RunRecord {
 	host?: string; // pinned host identity; reply/open/exec fail closed on mismatch
 	resume?: string; // the Claude session the next attempt continues
 	block?: string; // the Rex block it runs in
+	terminalAttempt?: number; // generation of an attempt that closed before its program started as well as normal terminal attempts
 	told?: number; // the settle (its end) its thread was told of
 	deliveryAttempts?: number;
 	recovered?: boolean;
@@ -333,20 +335,33 @@ const reuseCheckpoint = (store: Store, job: RunRecord, prior: RunRecord, home: s
 };
 
 // Ends the current attempt. Every outcome but "asking" closes the record, cleans up after it and lets its dependents go.
-const settle = (store: Store, job: RunRecord, outcome: string, result: string, home: string) => {
+const settle = (store: Store, job: RunRecord, outcome: string, result: string, home: string, afterClaim?: () => void) => {
+	const lastAttempt = (job.outcome === "queued" || job.outcome === "waiting") && !job.pid && !job.end ? job.runs.length + 1 : job.runs.length;
+	const token = `${process.pid}:${Date.now()}:${Math.random()}`;
+	const sealed = closeRunAttempt(job.id, lastAttempt, home, { pid: job.pid, settlement: token });
+	if (sealed.stale) {
+		const fresh = store.read(job.id);
+		if (!fresh) throw Error("Stale settlement; job record unavailable");
+		return fresh;
+	}
+	afterClaim?.();
 	const now = Date.now();
 	const wall = job.start ? Math.max(0, now - job.start) : 0;
 	const queueMs = job.queueMs ?? (job.start ? Math.max(0, job.start - job.set) : job.reusedFrom ? 0 : Math.max(0, now - job.set));
 	const wastedMs = outcome === "stopped" || outcome === "replaced" || outcome === "FAILED" ? wall : 0;
-	Object.assign(job, { outcome, result: oneLine(result, 400), end: now, wall, queueMs, wastedMs, pid: undefined });
+	Object.assign(job, { terminalAttempt: lastAttempt, outcome, result: oneLine(result, 400), end: now, wall, queueMs, wastedMs, pid: undefined });
 	const last = job.runs.at(-1);
 	if (last && !last.end) Object.assign(last, { end: now, outcome, result: job.result });
+	// The attempt is over: from here every steer is refused, and only a resume (or the answer to an ASK) starts another.
+	if (sealed.dropped.length) event(job, "steer-dropped", `${sealed.dropped.length} undelivered steer(s) refused at close of attempt ${job.runs.length}`);
 	event(job, outcome === "asking" ? "asking" : "closed", `${outcome}: ${job.result}`);
 	if (outcome !== "asking") Object.assign(job, { closed: now, closedBy: outcome });
 	store.write(job);
-	if (outcome === "asking") return job;
-	if (job.data && outcome === "DONE" && !runStaleState(job.id, home).stale) (landData as any)(store, job, now, home); // its edits, committed by the Mac
-	if (job.contained) cleanupJob(store as any, job, { at: now, home });
+	if (outcome === "asking") { finishRunSettlement(job.id, lastAttempt, token, home); return job; }
+	try {
+		if (job.data && outcome === "DONE" && !runStaleState(job.id, home).stale) (landData as any)(store, job, now, home); // its edits, committed by the Mac
+		if (job.contained) cleanupJob(store as any, job, { at: now, home });
+	} finally { finishRunSettlement(job.id, lastAttempt, token, home); }
 	kickDependents(home);
 	return job;
 };
@@ -407,7 +422,7 @@ const prepare = (store: Store, job: RunRecord, home: string) => {
 	// What the agent must know about where it runs.
 	job.prompt = job.data ? dataFormula(job.formula, job) : worktreeFormula(job.formula, job);
 };
-export const launchCommand = (jobId: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] => [
+export const launchCommand = (jobId: string, home: string, env: NodeJS.ProcessEnv = process.env, attempt?: number): string[] => [
 	"env",
 	`LOG_HOME=${home}`,
 	`REXCEL_HOME=${home}`,
@@ -416,21 +431,26 @@ export const launchCommand = (jobId: string, home: string, env: NodeJS.ProcessEn
 	SELF,
 	"exec",
 	jobId,
+	...(attempt === undefined ? [] : ["--attempt", String(attempt)]),
 	"--home",
 	home,
 ];
-const launch = (store: Store, job: RunRecord, home: string) => {
+const launch = (store: Store, job: RunRecord, home: string, reserved?: number) => {
 	job.outcome = "queued";
-	const cmd = [process.execPath, SELF, "exec", job.id, "--home", home];
+	const attempt = job.runs.length + 1;
+	if (reserved !== undefined && (reserved !== attempt || !commitRunContinuation(job.id, reserved, home, () => store.write(job)))) throw Error("Continuation reservation expired before launch");
+	const cmd = [process.execPath, SELF, "exec", job.id, "--attempt", String(attempt), "--home", home];
 	try {
-		if (job.contained && !job.worktree && !job.data) prepare(store, job, home);
-		store.write(job);
+		if (reserved === undefined) {
+			if (job.contained && !job.worktree && !job.data) prepare(store, job, home);
+			store.write(job);
+		}
 		if (process.env.LOG_RUN_LAUNCH === "direct") {
 			spawn(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore", env: { ...process.env, LOG_HOME: home, REXCEL_HOME: home } }).unref();
 		} else if (job.kind === "shell") {
-			openDetachedBlock(job.name, job.cwd, launchCommand(job.id, home), { idempotencyKey: `${job.id}:run-${job.runs.length}` });
+			openDetachedBlock(job.name, job.cwd, launchCommand(job.id, home, process.env, attempt), { idempotencyKey: `${job.id}:run-${job.runs.length}` });
 		} else {
-			openWindow(job.name, job.cwd, launchCommand(job.id, home), { direct: true });
+			openWindow(job.name, job.cwd, launchCommand(job.id, home, process.env, attempt), { direct: true });
 		}
 	} catch (e: any) {
 		settle(store, job, "FAILED", `it didn't start: ${oneLine(e?.stderr || e?.message || e)}`, home);
@@ -611,10 +631,11 @@ const emitRexStatus = (opts: Osc7501Options) => {
 	} catch {}
 };
 
-export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
+export const execRun = (id: string, home = logHome(), expectedAttempt?: number): Promise<RunRecord> => {
 	const store = openStore(home);
 	const job = store.read(id);
 	if (!job || job.outcome !== "queued") throw new Error(`${id} is ${job?.outcome ?? "not a job"}, not queued`);
+	if (expectedAttempt === undefined && job.runs.length > 0 || expectedAttempt !== undefined && expectedAttempt !== job.runs.length + 1) throw Error("Stale launch generation");
 	assertPinnedHost(job);
 	if (!job.host) job.host = currentHostId();
 	const say = (text: string) => {
@@ -629,6 +650,13 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		let ended = false;
 		let stopping = false;
 		let steering = false;
+		let attempt = job.runs.length + 1; // the attempt this runner is in; the gate (server/runs.ts) agrees
+		const saveProgress = () => writeRunProgress(id, attempt, process.pid, home, () => store.write(job));
+		// A previous runner must not remove a container or staged output now owned by another attempt.
+		const ownsResources = () => {
+			const gate = readRunAttemptGate(id, home);
+			return !gate || gate.attempt === attempt && !gate.settling && !gate.abandoned && (gate.pid === undefined || gate.pid === process.pid);
+		};
 		let childClosed = false;
 		let childPid: number | undefined;
 		let exitReapTimer: ReturnType<typeof setTimeout> | undefined;
@@ -641,11 +669,12 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			process.off("SIGUSR1", onSteer);
 			let settled: RunRecord;
 			try {
-				say(`${outcome}: ${result}`);
 				settled = settle(store, job, outcome, result, home);
+				if (settled === job) say(`${outcome}: ${result}`);
 			} catch (error) {
 				return fail(error);
 			}
+			if (settled !== job) return done(settled); // a newer generation owns the record; do not emit terminal status
 			if (outcome === "DONE" || outcome === "VERIFIED") emitRexStatus({ state: "done", title: job.name, msg: result });
 			else if (outcome === "FAILED") emitRexStatus({ state: "error", title: job.name, msg: result });
 			else if (outcome === "asking") emitRexStatus({ state: "done", title: job.name, msg: `ASK: ${result}` });
@@ -665,15 +694,16 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			job.runs.push({ start: now });
 			event(job, "steered", oneLine(steerText));
 			say(`steered: ${oneLine(steerText)}`);
-			store.write(job);
+			if (!saveProgress()) return fail(Error("Stale runner generation"));
 			emitRexStatus({ state: "working", title: job.name, msg: `steered: ${oneLine(steerText, 80)}` });
 			childClosed = false;
 			launch();
 		};
+		const joinSteers = (steers: QueuedRunSteer[]) => steers.map((s) => s.text).join("\n\n");
 		const onSteer = () => {
-			if (ended || stopping || steering || job.kind !== "agent") return;
+			if (ended || stopping || steering || job.kind !== "agent" || !ownsResources()) return;
 			if (!job.progress.sessionId) return; // wait until init gives us the sessionId, then apply immediately
-			if (!peekRunSteers(job.id, home).length) return;
+			if (!peekRunSteers(job.id, home).some((s) => s.attempt === attempt)) return;
 			steering = true;
 			if (exitReapTimer) clearTimeout(exitReapTimer);
 			void (async () => {
@@ -681,18 +711,20 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 					if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
 					if (childPid) await reapGroup(childPid, "steered");
 					if (ended || stopping) return;
-					const steers = takeRunSteers(job.id, home);
-					if (!steers.length) return;
-					const steerText = steers.map((s) => s.text).join("\n\n");
+					// Consumed only while the gate is still active at this attempt for this runner; it moves on in the same step.
+					const steers = takeAttemptSteers(job.id, attempt, process.pid, home);
+					// The attempt's program is already gone; with nothing to resume it with, settle rather than wait forever.
+					if (!steers.length) return end("FAILED", `attempt ${attempt} was interrupted for a steer its gate no longer held`);
+					attempt += 1;
 					steering = false;
-					resumeSteered(steerText);
+					resumeSteered(joinSteers(steers));
 				} finally {
 					steering = false;
 				}
 			})().catch(fail);
 		};
 		const stop = () => {
-			if (stopping || ended) return;
+			if (stopping || ended || !ownsResources()) return;
 			stopping = true;
 			if (exitReapTimer) clearTimeout(exitReapTimer);
 			void (async () => {
@@ -700,9 +732,8 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 					// The program goes first: nothing below may leave it running.
 					if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
 					if (childPid) await reapGroup(childPid, "stopped");
-					takeRunSteers(job.id, home);
 					const st = runStaleState(job.id, home);
-					discardStaged(job.publish);
+					if (ownsResources()) discardStaged(job.publish);
 					if (st.stale && st.outcome === "replaced") {
 						const reason = `superseded by ${st.by ?? "newer job"}`;
 						if (st.by && st.by !== "cancelled") job.replacedBy = { job: st.by, at: Date.now() };
@@ -722,13 +753,14 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		// Gives up on a job that can't be recorded any more: stops its program, then rejects.
 		const abandon = (error: unknown) => {
 			if (stopping || ended) return;
+			if (!ownsResources()) { ended = true; return fail(error); }
 			stopping = true;
 			if (exitReapTimer) clearTimeout(exitReapTimer);
 			void (async () => {
 				try {
 					if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
 					if (childPid) await reapGroup(childPid, "abandoned");
-					discardStaged(job.publish);
+					if (ownsResources()) discardStaged(job.publish);
 				} finally {
 					ended = true;
 					for (const sig of signals) process.off(sig, stop);
@@ -741,14 +773,19 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		for (const sig of signals) process.on(sig, stop); // SIGHUP: its window was closed
 		process.on("SIGUSR1", onSteer);
 
-		// Fold any steers queued while waiting/queued into the initial prompt before spawning.
-		if (job.kind === "agent") {
-			const preSteers = takeRunSteers(job.id, home);
-			if (preSteers.length) {
-				const steerText = preSteers.map((s) => s.text).join("\n\n");
-				job.prompt = job.prompt ? `${job.prompt}\n\n[Steer]\n${steerText}` : steerText;
-				event(job, "steered", oneLine(steerText));
-			}
+		// Open this attempt (steers for it may now be queued and signalled) and fold in the ones queued while it was
+		// pending. The signal handler is already installed, so a steer admitted from here on is never missed.
+		let opened: ReturnType<typeof openRunAttempt>;
+		try { opened = openRunAttempt(job.id, attempt, process.pid, home); } catch (error) {
+			for (const sig of signals) process.off(sig, stop);
+			process.off("SIGUSR1", onSteer);
+			return fail(error);
+		}
+		if (opened.dropped.length) event(job, "steer-dropped", `${opened.dropped.length} steer(s) for another attempt refused at start of attempt ${attempt}`);
+		if (job.kind === "agent" && opened.steers.length) {
+			const steerText = joinSteers(opened.steers);
+			job.prompt = job.prompt ? `${job.prompt}\n\n[Steer]\n${steerText}` : steerText;
+			event(job, "steered", oneLine(steerText));
 		}
 
 		const start = Date.now();
@@ -756,7 +793,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		Object.assign(job, { outcome: "running", start, queueMs, pid: process.pid, block: process.env.REX_BLOCK });
 		job.runs.push({ start });
 		event(job, "working");
-		store.write(job);
+		if (!saveProgress()) return fail(Error("Stale runner generation"));
 		const summary = [job.kind === "shell" ? job.cmd : (job.model ?? conf("workers.model")), job.contained && "contained", job.cwd].filter(Boolean).join(", ");
 		say(`${job.name} (${summary})`);
 
@@ -776,6 +813,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 
 		const launch = () => {
 			if (ended || stopping) return;
+			if (!writeRunProgress(id, attempt, process.pid, home, () => {})) return fail(Error("Stale runner generation"));
 			let command: ReturnType<typeof commandOf>;
 			try {
 				command = commandOf(store, job, home);
@@ -788,7 +826,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			job.child = child.pid;
 			job.pgid = child.pid;
 			try {
-				store.write(job);
+				if (!saveProgress()) { child.on("error", () => {}); return fail(Error("Stale runner generation")); }
 			} catch (error) {
 				child.on("error", () => {});
 				return abandon(error);
@@ -808,7 +846,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				}
 				if (ev.kind === "init") {
 					job.progress.sessionId = ev.sessionId;
-					store.write(job);
+					if (!saveProgress()) return;
 					if (peekRunSteers(job.id, home).length) onSteer();
 					return;
 				}
@@ -839,7 +877,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 					const cost = ev.cumulativeCost !== false && job.resume && ev.sessionId === job.resume ? (ev.cost ?? u?.cost ?? 0) : plus("cost", ev.cost);
 					job.usage = { calls: plus("calls", ev.turns), tokens: plus("tokens", ev.tokens), cost, input: plus("input", ev.input), output: plus("output", ev.output), cacheRead: plus("cacheRead", ev.cacheRead), cacheWrite: plus("cacheWrite", ev.cacheWrite), confidence: "high" };
 				} else return;
-				store.write(job);
+				saveProgress();
 			};
 			// A throw here would break the stream, and "close" would never come. The final record holds the progress anyway.
 			const readLine = (line: string) => {
@@ -885,13 +923,22 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 							await reapGroup(childPid, "exited with surviving children");
 						}
 						if (ended || stopping || steering) return;
-						if (job.kind === "agent" && job.progress.sessionId && !runStaleState(job.id, home).stale) {
-							const lateSteers = takeRunSteers(job.id, home);
-							if (lateSteers.length) {
-								resumeSteered(lateSteers.map((s) => s.text).join("\n\n"));
-								return;
-							}
+						// One step decides: a steer admitted to this attempt before now is delivered (the conversation goes on
+						// as attempt+1), or the gate closes and every later steer is refused. Never both, never neither.
+						const canResume = job.kind === "agent" && !!job.progress.sessionId && !runStaleState(job.id, home).stale;
+						const close = closeRunAttempt(job.id, attempt, home, { takePending: canResume, pid: process.pid });
+						if (close.stale) {
+							ended = true;
+							for (const sig of signals) process.off(sig, stop);
+							process.off("SIGUSR1", onSteer);
+							return done(store.read(job.id) ?? job);
 						}
+						if (!close.closed) {
+							attempt += 1;
+							resumeSteered(joinSteers(close.steers));
+							return;
+						}
+						if (close.dropped.length) event(job, "steer-dropped", `${close.dropped.length} undelivered steer(s) refused at close of attempt ${attempt}`);
 						const gate = claimPublish(job.id, home);
 						if (!gate.ok) {
 							discardStaged(job.publish);
@@ -1047,47 +1094,85 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	return store.read(registeredId)!;
 };
 
-// An answer to a job that asked, more work for one that ended, or a mid-flight steer for an active agent job:
-// the same record and conversation, verified against its pinned host.
-export const replyRun = (id: string, text: string, home = logHome(), opts?: { host?: string }): RunRecord => {
-	const cleanText = text.trim();
-	if (!cleanText) throw new Error("reply needs non-empty text");
+// What a refused reply, steer or resume reports: exactly why, what the job's gate said, and that nothing was queued or
+// started. The message carries the receipt as JSON so a caller that only sees stderr (rexcel, MCP job_control) has it.
+export interface ReplyReceipt {
+	id: string;
+	action: "steer" | "resume" | "answer";
+	reason: "terminal" | "stale-attempt" | "no-gate" | "not-ended" | "not-asking" | "attempt-required" | "stale-job" | "runner-gone";
+	state?: "pending" | "active" | "closed";
+	attempt?: number;
+	observed?: number;
+	outcome?: string;
+	queued: false;
+	launched: false;
+	delivered?: "unknown";
+}
+export class ReplyRefused extends Error {
+	readonly receipt: ReplyReceipt;
+	constructor(receipt: ReplyReceipt) {
+		super(`reply refused: ${JSON.stringify(receipt)}${receipt.reason === "terminal" ? `; read job status; use explicit answer or resume with --attempt ${receipt.attempt}` : receipt.reason === "attempt-required" ? "; read job status and supply --attempt N" : receipt.reason === "stale-job" ? "; the attempt cannot be continued; start a new job if needed" : ""}`);
+		this.receipt = receipt;
+		this.name = "ReplyRefused";
+	}
+}
+const refused = (r: Omit<ReplyReceipt, "queued" | "launched">): never => {
+	throw new ReplyRefused({ ...Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)), queued: false, launched: false } as ReplyReceipt);
+};
+
+const checkConversation = (id: string, host: string | undefined, home: string) => {
 	const store = openStore(home);
 	const job = store.read(id);
 	if (!job) throw new Error(`no job ${id}`);
-	assertPinnedHost(job, opts?.host);
+	assertPinnedHost(job, host);
 	if (job.kind !== "agent") throw new Error(`${id} has no conversation to continue`);
 	if (job.worktree && !existsSync(job.worktree)) throw new Error(`${id}'s worktree is gone (landed or cleaned up): start a new job`);
+	return { store, job };
+};
 
-	const launchResume = (target: RunRecord, promptText: string): RunRecord => {
-		if (!target.progress?.sessionId) throw new Error(`${id} has no conversation to continue`);
-		Object.assign(target, { prompt: promptText, resume: target.progress.sessionId, end: undefined, closed: undefined, closedBy: undefined, result: undefined });
-		event(target, "reply", oneLine(promptText));
-		return launch(store, target, home);
+// Explicit control: more work for a job that ended, in the same record and conversation (also how an ASK is answered).
+// Only from a closed attempt, once: the gate goes pending at the next attempt in the same step, so a replayed resume
+// (or one naming an attempt it didn't see) is refused, not launched twice.
+const continueRun = (id: string, text: string, home: string, opts: { host?: string; attempt?: number } | undefined, action: "answer" | "resume"): RunRecord => {
+	const cleanText = text.trim();
+	if (!cleanText) throw new Error("resume needs non-empty text");
+	const { store, job } = checkConversation(id, opts?.host, home);
+	if (!job.progress?.sessionId) throw new Error(`${id} has no conversation to continue`);
+	const gate = beginRunResume(id, home, opts?.attempt, action);
+	if (!gate.ok) return refused({ id, action, reason: gate.reason, state: gate.state, attempt: gate.attempt, observed: opts?.attempt, outcome: gate.outcome });
+	const target = store.read(id) ?? job;
+	Object.assign(target, { prompt: cleanText, resume: target.progress.sessionId, terminalAttempt: undefined, end: undefined, closed: undefined, closedBy: undefined, result: undefined });
+	event(target, action, oneLine(cleanText));
+	return launch(store, target, home, gate.attempt);
+};
+
+export const resumeRun = (id: string, text: string, home = logHome(), opts?: { host?: string; attempt?: number }) => continueRun(id, text, home, opts, "resume");
+export const answerRun = (id: string, text: string, home = logHome(), opts?: { host?: string; attempt?: number }) => continueRun(id, text, home, opts, "answer");
+
+// A reply is strictly a steer for an observed active or queued attempt. A steer is queued
+// only by compare-and-swap on the job's attempt gate (pending or active, and the attempt the sender saw if it names
+// one), then the runner is signalled. It never starts work: a steer for a job that ended, or whose runner is gone, is
+// refused with a receipt. Warm callers that only know `reply` (MCP job_control, the sheet) get the same checks.
+export const replyRun = (id: string, text: string, home = logHome(), opts?: { host?: string; attempt?: number }): RunRecord => {
+	const cleanText = text.trim();
+	if (!cleanText) throw new Error("reply needs non-empty text");
+	const { store, job } = checkConversation(id, opts?.host, home);
+
+	const r = admitRunSteer(id, cleanText, home, opts?.attempt);
+	if (!r.ok) return refused({ id, action: "steer", reason: r.reason, state: r.state, attempt: r.attempt, observed: opts?.attempt, outcome: r.outcome });
+	if (r.state === "pending") return store.read(id) ?? job; // folded into that attempt's prompt when its runner opens it
+	const gone = () => {
+		const withdrawn = withdrawRunSteer(id, r.marker, home);
+		return refused({ id, action: "steer", reason: "runner-gone", state: "active", attempt: r.attempt, observed: opts?.attempt, outcome: store.read(id)?.outcome, ...(!withdrawn && { delivered: "unknown" as const }) });
 	};
-
-	if (job.end !== undefined) return launchResume(job, cleanText);
-
-	if (job.outcome === "waiting" || (job.outcome === "queued" && !job.pid)) {
-		queueRunSteer(id, cleanText, home);
-		return store.read(id) ?? job;
-	}
-	if (!job.pid || !alive(job.pid)) throw new Error(`${id} runner is not alive; wait for sweep or stop it`);
-
-	queueRunSteer(id, cleanText, home);
+	if (!r.pid) return gone();
 	try {
-		process.kill(job.pid, "SIGUSR1");
-		return store.read(id) ?? job;
+		process.kill(r.pid, "SIGUSR1");
 	} catch (e: unknown) {
-		if ((e as NodeJS.ErrnoException)?.code !== "ESRCH") throw e;
-		const fresh = store.read(id);
-		if (fresh?.end !== undefined && fresh.progress?.sessionId) {
-			const pending = takeRunSteers(id, home);
-			const combined = pending.length ? pending.map((s) => s.text).join("\n\n") : cleanText;
-			return launchResume(fresh, combined);
-		}
-		throw new Error(`${id} runner exited before steer could be delivered`);
+		if ((e as NodeJS.ErrnoException)?.code !== "ESRCH") { withdrawRunSteer(id, r.marker, home); throw e; }
+		return gone(); // never a resume: the sweep settles a job whose runner died
 	}
+	return store.read(id) ?? job;
 };
 
 // The user takes over: the job's conversation in an ordinary Claude or pi window. Its folder is trusted, since the job already ran there.
@@ -1136,7 +1221,7 @@ export const waitRun = async (id: string, home = logHome(), opts?: { timeoutMs?:
 	for (;;) {
 		const job = store.read(id);
 		if (!job) throw new Error(`no job ${id}`);
-		if (job.end) return job;
+		if (job.end && !readRunAttemptGate(id, home)?.settling) return job;
 		if (job.pid && !alive(job.pid)) {
 			await new Promise((r) => setTimeout(r, 150));
 			const fresh = store.read(id);
@@ -1163,14 +1248,12 @@ export const stopRun = (
 	const reason = opts?.reason ?? "stopped before it finished";
 	markRunStale(id, opts?.by ?? "cancelled", home);
 	if (!alive(job.pid)) {
-		reapChildSync(job);
-		discardStaged(job.publish);
 		if (outcome === "replaced") {
 			if (opts?.by) job.replacedBy = { job: opts.by, at: Date.now() };
 			job.stale = { ...(opts?.by ? { by: opts.by } : {}), at: Date.now(), reason };
 			event(job, "stale-blocked", reason);
 		}
-		return settle(store, job, outcome, reason, home);
+		return settle(store, job, outcome, reason, home, () => { reapChildSync(job); discardStaged(job.publish); });
 	}
 	try {
 		process.kill(job.pid!, "SIGTERM"); // it settles its own record
@@ -1179,31 +1262,33 @@ export const stopRun = (
 		if ((e as NodeJS.ErrnoException)?.code !== "ESRCH") throw e;
 		const fresh = store.read(id) ?? job;
 		if (fresh.closed) return fresh;
-		reapChildSync(fresh);
-		if (fresh.publish) fresh.publish.blocked = true;
 		if (outcome === "replaced") {
 			if (opts?.by) fresh.replacedBy = { job: opts.by, at: Date.now() };
 			fresh.stale = { ...(opts?.by ? { by: opts.by } : {}), at: Date.now(), reason };
 			event(fresh, "stale-blocked", reason);
 		}
-		return settle(store, fresh, outcome, reason, home);
+		return settle(store, fresh, outcome, reason, home, () => { reapChildSync(fresh); if (fresh.publish) fresh.publish.blocked = true; });
 	}
 };
 
 // The server's tick. told is written only after `tell` succeeds, so a note missed by a crash or a restart is sent again.
 export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home = logHome()) => {
+	retireUnlaunchedResumes(home, Date.now() - START_MS);
 	const store = openStore(home);
 	let firstError: unknown;
 	for (const id of unsettledRuns(home)) {
 		const job = store.read(id);
 		if (!job) continue;
+		const gate = readRunAttemptGate(id, home);
+		const observedAttempt = job.end !== undefined ? job.terminalAttempt ?? job.runs?.length ?? 0 : (job.runs?.length ?? 0) + (job.outcome === "queued" || job.outcome === "waiting" ? 1 : 0);
+		if (gate && (gate.settling || gate.abandoned || gate.attempt !== observedAttempt)) continue;
 		if (job.outcome === "waiting") {
 			// A claimant died between its SQLite reservation and writing the launch record.
 			const row = readRun(id, home);
 			if (row?.status === "queued" && Date.now() - row.at > START_MS) {
 				job.recovered = true;
 				event(job, "recovered", "launch interrupted before the program started");
-				settle(store, job, "FAILED", "launch interrupted before the program started", home);
+				if (settle(store, job, "FAILED", "launch interrupted before the program started", home) !== job) continue;
 			}
 		}
 		if (!job.end && ((job.pid && !alive(job.pid)) || (job.outcome === "queued" && !job.pid && Date.now() - (job.events.at(-1)?.at ?? job.set) > START_MS))) {
@@ -1211,16 +1296,19 @@ export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home
 			job.recovered = true;
 			const why = job.pid ? "its process died without a result" : "its window never started it";
 			event(job, "recovered", why);
-			settle(store, job, "FAILED", why, home);
+			if (settle(store, job, "FAILED", why, home) !== job) continue;
 		}
 		if (job.end && job.told === job.end) {
 			// Self-heal stale SQLite runs rows when jobs/<id>.json already recorded delivery.
 			try {
-				putJobRun(job, home);
+				writeRunDelivery(job.id, job.terminalAttempt ?? job.runs?.length ?? 0, job.end!, home, () => { putJobRun(job, home); });
 			} catch {}
 			continue;
 		}
 		if (!job.end) continue;
+		const terminalAttempt = job.terminalAttempt ?? job.runs?.length ?? 0;
+		const current = readRunAttemptGate(id, home);
+		if (current && (current.attempt !== terminalAttempt || current.state !== "closed" || current.settling || current.abandoned)) continue;
 		try {
 			await tell(job);
 			const fresh = store.read(id);
@@ -1230,11 +1318,11 @@ export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home
 					fresh.recovered = true;
 					event(fresh, "retried-delivery", `delivered on attempt ${attempts}`);
 				}
-				store.write({ ...fresh, deliveryAttempts: attempts, told: job.end });
+				writeRunDelivery(id, terminalAttempt, job.end, home, () => store.write({ ...fresh, deliveryAttempts: attempts, told: job.end }));
 			}
 		} catch (error) {
 			const fresh = store.read(id);
-			if (fresh?.end === job.end) store.write({ ...fresh, deliveryAttempts: (fresh.deliveryAttempts ?? 0) + 1 });
+			if (fresh?.end === job.end) writeRunDelivery(id, terminalAttempt, job.end, home, () => store.write({ ...fresh, deliveryAttempts: (fresh.deliveryAttempts ?? 0) + 1 }));
 			// Leave only this result unacknowledged. Other owners can still make progress.
 			firstError ??= error;
 		}
@@ -1315,17 +1403,19 @@ if (import.meta.main) {
 			home: { type: "string" }, name: { type: "string" }, cwd: { type: "string" }, model: { type: "string" }, todo: { type: "string" }, from: { type: "string" },
 			heavy: { type: "boolean" }, light: { type: "boolean" }, key: { type: "string" }, lane: { type: "string" }, supersedes: { type: "string" },
 			checkpoint: { type: "string" }, input: { type: "string", multiple: true }, "publish-from": { type: "string" }, "publish-to": { type: "string" },
-			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, host: { type: "string" }, notify: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
+			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, host: { type: "string" }, notify: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" }, attempt: { type: "string" },
 		},
 	});
 	const home = f.home ?? logHome();
 	const [cmd, a = "", b = ""] = pos;
-	const show = (j: RunRecord) =>
+	const show = (j: RunRecord) => {
+		const attempt = readRunAttemptGate(j.id, home)?.attempt;
 		console.log(
 			[
 				j.id,
 				j.outcome,
 				j.name,
+				attempt !== undefined && `attempt=${attempt}`,
 				j.heavy && "CPU",
 				j.lane && `lane=${j.lane}`,
 				j.from && `thread=${j.from}`,
@@ -1339,9 +1429,10 @@ if (import.meta.main) {
 				.filter(Boolean)
 				.join("  "),
 		);
+	};
 	try {
 		if (cmd === "exec") {
-			await execRun(a, home);
+			await execRun(a, home, f.attempt === undefined ? undefined : Number(f.attempt));
 			process.exit(0);
 		}
 		else if (cmd === "kick") kickDependents(home);
@@ -1380,7 +1471,11 @@ if (import.meta.main) {
 			});
 			show(f.wait ? await waitRun(job.id, home) : job);
 			if (preSignal) console.error(preSignal);
-		} else if (cmd === "reply") show(replyRun(a, b, home));
+		} else if (cmd === "reply" || cmd === "resume" || cmd === "answer") {
+			const attempt = f.attempt === undefined ? undefined : Number(f.attempt);
+			if (attempt !== undefined && !Number.isInteger(attempt)) throw new Error("--attempt takes an attempt number");
+			show((cmd === "reply" ? replyRun : cmd === "answer" ? answerRun : resumeRun)(a, b, home, { attempt }));
+		}
 		else if (cmd === "open") console.log(openRun(a, home));
 		else if (cmd === "stop") show(stopRun(a, home));
 		else if (cmd === "log") process.stdout.write(readFileSync(join(home, "jobs", `${a}.log`), "utf8"));
@@ -1402,7 +1497,7 @@ if (import.meta.main) {
 				} catch {}
 			}
 		}
-		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...] [--publish-from SRC --publish-to DST] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--notify wake|passive|waiter|fail] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]; rexcel metrics");
+		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...] [--publish-from SRC --publish-to DST] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--notify wake|passive|waiter|fail] [--uncontained] [--wait]; rexcel reply JOB TEXT --attempt N (steer that attempt); rexcel answer JOB TEXT --attempt N (answer that ASK); rexcel resume JOB TEXT --attempt N (more work for an ended job); rexcel status|open|log|stop|land JOB; rexcel jobs [N]; rexcel metrics");
 	} catch (e: any) {
 		console.error(`? ${e?.message ?? e}`);
 		process.exit(1);

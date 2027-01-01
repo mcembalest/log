@@ -1091,7 +1091,7 @@ fi
 		assert.equal(pidAlive(oldBgPid), true);
 
 		// Steer target mid-flight while it is still running.
-		replyRun(target.id, "switch to plan v2", home);
+		replyRun(target.id, "switch to plan v2", home, { attempt: 1 });
 
 		const [rTarget, rDep, rSibling] = await Promise.all([
 			waitRun(target.id, home, { timeoutMs: 8_000 }),
@@ -1160,7 +1160,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"DONE: host
 		assert.throws(() => replyRun(queuedAgent.id, "wrong host steer", home, { host: "host-beta" }), /pinned to host host-alpha/);
 
 		// Matching host queues pre-start steer cleanly.
-		replyRun(queuedAgent.id, "include check B", home, { host: "host-alpha" });
+		replyRun(queuedAgent.id, "include check B", home, { host: "host-alpha", attempt: 1 });
 		const done = await waitRun(queuedAgent.id, home, { timeoutMs: 8_000 });
 		assert.equal(done.outcome, "DONE");
 		const sawPrompt = readFileSync(promptLog, "utf8");
@@ -1494,7 +1494,7 @@ test("execRun: preserves initial queueMs on resumed runs instead of counting int
 			runs: [{ start: oldSet + 142, end: oldSet + 5_000, outcome: "DONE", result: "first run" }],
 			events: [],
 		});
-		const settled = await execRun("run-20261229-000001-qms001", home);
+		const settled = await execRun("run-20261229-000001-qms001", home, 2);
 		assert.equal(settled.outcome, "DONE");
 		assert.equal(settled.queueMs, 142, "must preserve initial queueMs rather than recomputing start - set");
 		const metrics = schedulerMetrics(home);

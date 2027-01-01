@@ -12,7 +12,7 @@ export const runnersOf = (home: string): number[] => {
 	return r.stdout
 		.split("\n")
 		.map((l) => l.trim())
-		.filter((l) => /\brunner\.ts (exec \S+|kick) --home /.test(l) && l.endsWith(` --home ${home}`))
+		.filter((l) => /\brunner\.ts (exec \S+(?: --attempt \d+)?|kick) --home /.test(l) && l.endsWith(` --home ${home}`))
 		.map((l) => Number(l.split(" ", 1)[0]));
 };
 

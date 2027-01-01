@@ -157,7 +157,7 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 	}
 	const sql = `SELECT * FROM runs ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY COALESCE(started, at) DESC LIMIT ?${params.length + 1}`;
 	params.push(Math.max(1, Math.min(500, limit)));
-	return db(home).prepare(sql).all(...params).map(parseRow).filter((x: ReturnType<typeof parseRow>): x is NonNullable<ReturnType<typeof parseRow>> => x !== undefined);
+	return db(home).prepare(sql).all(...params).map(parseRow).filter((x: ReturnType<typeof parseRow>): x is NonNullable<ReturnType<typeof parseRow>> => x !== undefined).map((x: NonNullable<ReturnType<typeof parseRow>>) => ({ ...x, attempt: x.kind === "run" ? readRunAttemptGate(x.id, home)?.attempt : undefined }));
 };
 
 /** What a direct submission (server/mcp-jobs.ts) must hold when it registers. Checked in the registering transaction, so
@@ -356,77 +356,314 @@ export const ACTIVE_RUN_WHERE = `kind = 'run' AND coalesce(status, '') <> 'repla
 	OR (json_extract(record, '$.end') IS NOT NULL AND json_extract(record, '$.end') IS NOT json_extract(record, '$.told'))
 )`;
 
+// ---- Steers and the attempt gate ----
+//
+// A steer is text for the attempt a worker is running now. It is never a request to start work: only an explicit
+// resume (or the answer to an ASK) starts a new attempt of an ended job. The gate (log_state "run_attempt", one per
+// job) says which attempt may take steers:
+//   pending N  the job is waiting or queued; steers for N fold into attempt N's prompt when its runner opens it
+//   active N   runner pid is running attempt N; steers for N are consumed by that runner only
+//   closed N   attempt N ended (settled, asking or stopped); every steer is refused, and only a resume moves it on
+// Every transition, and every enqueue and consume, is one BEGIN IMMEDIATE transaction, so a steer either lands in an
+// attempt that will still consume it or is refused with a receipt; a runner closing its attempt and a steer arriving
+// can't both win.
 export interface QueuedRunSteer {
 	text: string;
 	at: number;
+	attempt?: number; // the attempt it was admitted to (absent: queued before the gate existed; never consumed)
+	marker?: string; // lets the sender withdraw it if the runner turns out to be gone
 }
+export interface RunAttemptGate {
+	state: "pending" | "active" | "closed";
+	attempt: number;
+	pid?: number;
+	at: number;
+	abandoned?: boolean; // reservation expired before launch; this generation is never reused
+	settling?: string; // exclusive terminal writer, retained until cleanup finishes
+}
+export type SteerRefusal = "terminal" | "stale-attempt" | "no-gate" | "attempt-required" | "stale-job";
+export type SteerAdmission =
+	| { ok: true; state: "pending" | "active"; attempt: number; pid?: number; marker: string; queued: number }
+	| { ok: false; reason: SteerRefusal; state?: RunAttemptGate["state"]; attempt?: number; outcome?: string };
 
 const STEER_STORE = "run_steer";
+const GATE_STORE = "run_attempt";
+type Db = ReturnType<typeof db>;
 
-// Atomically append a mid-flight steer message for a running/queued worker (survives concurrent store.write(job)).
-export function queueRunSteer(id: string, text: string, home = logHome()): { count: number; at: number } {
+const immediate = <T>(home: string, fn: (d: Db) => T): T => {
 	const d = db(home);
-	const at = Date.now();
 	d.exec("BEGIN IMMEDIATE");
 	try {
-		const row = d
-			.prepare("SELECT value FROM log_state WHERE store = ?1 AND key = ?2")
-			.get(STEER_STORE, id) as { value?: string } | undefined;
-		let items: QueuedRunSteer[] = [];
-		if (row?.value) {
-			try {
-				const parsed = JSON.parse(row.value);
-				if (Array.isArray(parsed)) items = parsed;
-			} catch {}
-		}
-		items.push({ text, at });
-		d.prepare(
-			"INSERT INTO log_state (store, key, value, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(store, key) DO UPDATE SET value = excluded.value, at = excluded.at",
-		).run(STEER_STORE, id, JSON.stringify(items), at);
+		const out = fn(d);
 		d.exec("COMMIT");
-		return { count: items.length, at };
+		return out;
 	} catch (error) {
 		d.exec("ROLLBACK");
 		throw error;
 	}
+};
+const getState = (d: Db, store: string, id: string): unknown => {
+	const row = d.prepare("SELECT value FROM log_state WHERE store = ?1 AND key = ?2").get(store, id) as { value?: string } | undefined;
+	if (!row?.value) return undefined;
+	try {
+		return JSON.parse(row.value);
+	} catch {
+		return undefined;
+	}
+};
+const putState = (d: Db, store: string, id: string, value: unknown, at: number) =>
+	d
+		.prepare("INSERT INTO log_state (store, key, value, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(store, key) DO UPDATE SET value = excluded.value, at = excluded.at")
+		.run(store, id, JSON.stringify(value), at);
+const steersOf = (d: Db, id: string): QueuedRunSteer[] => {
+	const v = getState(d, STEER_STORE, id);
+	return Array.isArray(v) ? v : [];
+};
+const putSteers = (d: Db, id: string, items: QueuedRunSteer[], at: number) => {
+	if (items.length) putState(d, STEER_STORE, id, items, at);
+	else d.prepare("DELETE FROM log_state WHERE store = ?1 AND key = ?2").run(STEER_STORE, id);
+};
+const rowOf = (d: Db, id: string): { status?: string; record?: any; stale_by?: string } | undefined => {
+	const r = d.prepare("SELECT status, record, stale_by FROM runs WHERE id = ?1").get(id) as { status?: string; record?: string; stale_by?: string } | undefined;
+	if (!r) return undefined;
+	let record: any;
+	try {
+		record = r.record ? JSON.parse(r.record) : undefined;
+	} catch {}
+	return { status: r.status, record, stale_by: r.stale_by };
+};
+// A job with no gate yet: one not started (pending its first attempt), one ended before gates existed (closed), or a
+// runner from before gates (undefined: it can't be steered safely).
+const gateOf = (d: Db, id: string): RunAttemptGate | undefined => {
+	const g = getState(d, GATE_STORE, id) as RunAttemptGate | undefined;
+	if (g && (g.state === "pending" || g.state === "active" || g.state === "closed") && Number.isInteger(g.attempt)) return g;
+	const row = rowOf(d, id);
+	const rec = row?.record;
+	if (!rec) return undefined;
+	const n = Array.isArray(rec.runs) ? rec.runs.length : 0;
+	if (rec.end !== undefined || rec.closed !== undefined) return { state: "closed", attempt: n, at: rec.end ?? rec.closed };
+	if ((row.status === "waiting" || row.status === "queued") && !rec.pid) return { state: "pending", attempt: n + 1, at: rec.set ?? 0 };
+	return undefined;
+};
+const outcomeOf = (d: Db, id: string): string | undefined => rowOf(d, id)?.status;
+
+export function readRunAttemptGate(id: string, home = logHome()): RunAttemptGate | undefined {
+	if (!existsSync(`${home}/log.sqlite`)) return undefined;
+	return gateOf(db(home), id);
+}
+
+// Compare-and-swap enqueue: the steer is queued only if the job's gate is pending or active (and, when the sender
+// names the attempt it saw, only for that attempt). Anything else is refused and nothing is queued.
+export function admitRunSteer(id: string, text: string, home = logHome(), observed?: number): SteerAdmission {
+	return immediate(home, (d) => {
+		const gate = gateOf(d, id);
+		if (!gate) return { ok: false, reason: "no-gate", outcome: outcomeOf(d, id) };
+		const refuse = (reason: SteerRefusal): SteerAdmission => ({ ok: false, reason, state: gate.state, attempt: gate.attempt, outcome: outcomeOf(d, id) });
+		if (gate.state === "closed") return refuse("terminal");
+		if (observed === undefined) return refuse("attempt-required");
+		if (observed !== gate.attempt) return refuse("stale-attempt");
+		if (rowOf(d, id)?.stale_by) return refuse("stale-job");
+		const at = Date.now();
+		const marker = `${at.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+		const previous = steersOf(d, id);
+		const existing = previous.find(s => s.attempt === observed && s.text === text);
+		if (existing?.marker) return { ok: true, state: gate.state, attempt: gate.attempt, pid: gate.pid, marker: existing.marker, queued: previous.length };
+		const items = [...previous, { text, at, attempt: gate.attempt, marker }];
+		putSteers(d, id, items, at);
+		if (!getState(d, GATE_STORE, id)) putState(d, GATE_STORE, id, gate, at);
+		return { ok: true, state: gate.state as "pending" | "active", attempt: gate.attempt, ...(gate.pid && { pid: gate.pid }), marker, queued: items.length };
+	});
+}
+
+// The sender's undo when the runner it signalled is gone: true when the steer was still queued (so never delivered).
+export function withdrawRunSteer(id: string, marker: string, home = logHome()): boolean {
+	return immediate(home, (d) => {
+		const items = steersOf(d, id);
+		const left = items.filter((s) => s.marker !== marker);
+		if (left.length === items.length) return false;
+		putSteers(d, id, left, Date.now());
+		return true;
+	});
 }
 
 export function peekRunSteers(id: string, home = logHome()): QueuedRunSteer[] {
 	if (!existsSync(`${home}/log.sqlite`)) return [];
-	const row = db(home)
-		.prepare("SELECT value FROM log_state WHERE store = ?1 AND key = ?2")
-		.get(STEER_STORE, id) as { value?: string } | undefined;
-	if (!row?.value) return [];
-	try {
-		const parsed = JSON.parse(row.value);
-		return Array.isArray(parsed) ? parsed : [];
-	} catch {
-		return [];
-	}
+	return steersOf(db(home), id);
 }
 
-export function takeRunSteers(id: string, home = logHome()): QueuedRunSteer[] {
+const split = (items: QueuedRunSteer[], attempt: number) => ({
+	mine: items.filter((s) => s.attempt === attempt),
+	other: items.filter((s) => s.attempt !== attempt),
+});
+
+// A runner starts attempt N: the gate goes active with its pid, and it takes the steers queued for N while it was
+// pending. Steers for any other attempt are dropped (returned so the runner can record them).
+export function openRunAttempt(id: string, attempt: number, pid: number, home = logHome()): { steers: QueuedRunSteer[]; dropped: QueuedRunSteer[] } {
+	if (!existsSync(`${home}/log.sqlite`)) return { steers: [], dropped: [] };
+	return immediate(home, (d) => {
+		const at = Date.now();
+		const gate = gateOf(d, id);
+		const row = rowOf(d, id);
+		if (!gate || gate.attempt !== attempt || gate.state !== "pending" || row?.stale_by || row?.status !== "queued" || row.record?.end !== undefined) throw Error("Attempt no longer queued");
+		const { mine, other } = split(steersOf(d, id), attempt);
+		putSteers(d, id, [], at);
+		putState(d, GATE_STORE, id, { state: "active", attempt, pid, at } satisfies RunAttemptGate, at);
+		return { steers: mine, dropped: other };
+	});
+}
+
+// The runner of active attempt N takes its steers to restart the conversation with them; the gate moves to N+1 in the
+// same transaction, so a steer that saw N after this is refused as stale. Nothing is taken unless the gate is still
+// active at N for this pid.
+export function takeAttemptSteers(id: string, attempt: number, pid: number, home = logHome()): QueuedRunSteer[] {
 	if (!existsSync(`${home}/log.sqlite`)) return [];
-	const d = db(home);
-	d.exec("BEGIN IMMEDIATE");
-	try {
-		const row = d
-			.prepare("SELECT value FROM log_state WHERE store = ?1 AND key = ?2")
-			.get(STEER_STORE, id) as { value?: string } | undefined;
-		let items: QueuedRunSteer[] = [];
-		if (row?.value) {
-			try {
-				const parsed = JSON.parse(row.value);
-				if (Array.isArray(parsed)) items = parsed;
-			} catch {}
-			d.prepare("DELETE FROM log_state WHERE store = ?1 AND key = ?2").run(STEER_STORE, id);
+	return immediate(home, (d) => {
+		const gate = getState(d, GATE_STORE, id) as RunAttemptGate | undefined;
+		if (gate?.state !== "active" || gate.attempt !== attempt || gate.pid !== pid) return [];
+		const at = Date.now();
+		const { mine, other } = split(steersOf(d, id), attempt);
+		if (!mine.length) return [];
+		putSteers(d, id, other, at);
+		putState(d, GATE_STORE, id, { state: "active", attempt: attempt + 1, pid, at } satisfies RunAttemptGate, at);
+		return mine;
+	});
+}
+
+// Attempt N's program ended. With takePending, steers admitted to N before this moment are handed back (and the gate
+// moves to N+1, still active): the runner must deliver them. Otherwise, or with none, the gate closes at N and any
+// steer still queued is dropped and returned. After a close, admitRunSteer refuses every steer for this job.
+export function closeRunAttempt(
+	id: string,
+	attempt: number,
+	home = logHome(),
+	opts: { takePending?: boolean; pid?: number; settlement?: string } = {},
+): { closed: boolean; steers: QueuedRunSteer[]; dropped: QueuedRunSteer[]; stale?: true } {
+	if (!existsSync(`${home}/log.sqlite`)) return { closed: true, steers: [], dropped: [] };
+	return immediate(home, (d) => {
+		const at = Date.now();
+		const gate = getState(d, GATE_STORE, id) as RunAttemptGate | undefined;
+		const items = steersOf(d, id);
+		// A stale runner or sweeper can never overwrite a newer generation, or settle a live generation from a queued
+		// snapshot with no pid. A pre-gate terminal or pending generation with no pid is allowed.
+		if (gate && (gate.attempt !== attempt || gate.abandoned || gate.settling || (gate.pid !== undefined && (opts.settlement !== undefined || opts.pid !== undefined) && gate.pid !== opts.pid))) return { closed: true, stale: true, steers: [], dropped: [] };
+		// A duplicate terminal writer must not begin cleanup again, even if the generation has not advanced.
+		if (rowOf(d, id)?.record?.end !== undefined && (gate || opts.settlement)) return { closed: true, stale: true, steers: [], dropped: [] };
+		if (opts.takePending && gate?.state === "active" && gate.attempt === attempt && (opts.pid === undefined || gate.pid === opts.pid)) {
+			const { mine, other } = split(items, attempt);
+			if (mine.length) {
+				putSteers(d, id, other, at);
+				putState(d, GATE_STORE, id, { state: "active", attempt: attempt + 1, pid: gate.pid, at } satisfies RunAttemptGate, at);
+				return { closed: false, steers: mine, dropped: [] };
+			}
 		}
-		d.exec("COMMIT");
-		return items;
-	} catch (error) {
-		d.exec("ROLLBACK");
-		throw error;
-	}
+		putSteers(d, id, [], at);
+		putState(d, GATE_STORE, id, { state: "closed", attempt, at, ...(gate?.pid && { pid: gate.pid }), ...(opts.settlement && { settling: opts.settlement }) } satisfies RunAttemptGate, at);
+		return { closed: true, steers: [], dropped: items };
+	});
+}
+
+// Progress is owned by the same generation and pid as steering. A delayed output callback cannot
+// overwrite the terminal/cleanup writer or the next attempt's durable record.
+export function writeRunProgress(id: string, attempt: number, pid: number, home: string, save: () => void): boolean {
+	if (!existsSync(`${home}/log.sqlite`)) { save(); return true; }
+	return immediate(home, d => {
+		const g = getState(d, GATE_STORE, id) as RunAttemptGate | undefined;
+		if (g?.state !== "active" || g.attempt !== attempt || g.pid !== pid || g.settling) return false;
+		save();
+		return true;
+	});
+}
+
+// A delivery acknowledgement or legacy-row repair is a terminal-record write too. Never write it over
+// an explicit continuation. Legacy jobs without a gate retain the existing terminal-row comparison.
+export function writeRunDelivery(id: string, attempt: number, end: number, home: string, save: () => void): boolean {
+	if (!existsSync(`${home}/log.sqlite`)) return false;
+	return immediate(home, d => {
+		const g = getState(d, GATE_STORE, id) as RunAttemptGate | undefined;
+		if (g && (g.state !== "closed" || g.settling || g.attempt !== attempt || g.abandoned)) return false;
+		const row = rowOf(d, id)?.record;
+		// A legacy file rename can precede the SQL mirror; still permit repair when it has no newer attempt.
+		if (row?.runs?.length > attempt || row?.end !== undefined && row.end !== end) return false;
+		save();
+		return true;
+	});
+}
+
+// Release the settlement only after terminal record and any same-job cleanup are complete. While held,
+ // a continuation, duplicate settle, or delayed close cannot claim the same job.
+export function finishRunSettlement(id: string, attempt: number, token: string, home: string): boolean {
+	if (!existsSync(`${home}/log.sqlite`)) return false;
+	return immediate(home, d => {
+		const g = getState(d, GATE_STORE, id) as RunAttemptGate | undefined;
+		if (g?.state !== "closed" || g.attempt !== attempt || g.settling !== token) return false;
+		const { settling: _settling, pid: _pid, ...closed } = g;
+		putState(d, GATE_STORE, id, closed, Date.now());
+		return true;
+	});
+}
+
+// Commit a reserved continuation's queued file/row only while its reservation is still current.
+// Once this commits, the normal queued-run sweep (rather than the retirement path) owns recovery.
+export function commitRunContinuation(id: string, attempt: number, home: string, save: () => void): boolean {
+	return immediate(home, d => {
+		const g = getState(d, GATE_STORE, id) as RunAttemptGate | undefined;
+		const r = rowOf(d, id);
+		if (g?.state !== "pending" || g.attempt !== attempt || g.abandoned || r?.stale_by || r?.record?.end === undefined) return false;
+		save();
+		if (rowOf(d, id)?.record?.end !== undefined) throw Error("Continuation record did not queue");
+		return true;
+	});
+}
+
+// An explicit resume (or the answer to an ASK) of an ended job: allowed only from a closed gate, and only once per
+// closed attempt (when the sender names the attempt it saw, only for that one): a second resume finds the gate
+// pending or active and is refused as not-ended. The gate goes pending at N+1.
+export function beginRunResume(
+	id: string,
+	home = logHome(),
+	observed?: number,
+	action: "answer" | "resume" = "resume",
+): { ok: true; attempt: number } | { ok: false; reason: SteerRefusal | "not-ended" | "not-asking"; state?: RunAttemptGate["state"]; attempt?: number; outcome?: string } {
+	return immediate(home, (d) => {
+		const gate = gateOf(d, id);
+		if (!gate) return { ok: false, reason: "no-gate", outcome: outcomeOf(d, id) };
+		const base = { state: gate.state, attempt: gate.attempt, outcome: outcomeOf(d, id) };
+		if (gate.state !== "closed" || gate.settling) return { ok: false, reason: "not-ended", ...base };
+		if (gate.abandoned) return { ok: false, reason: "stale-job", ...base };
+		if (observed === undefined) return { ok: false, reason: "attempt-required", ...base };
+		if (observed !== gate.attempt) return { ok: false, reason: "stale-attempt", ...base };
+		const row = rowOf(d, id);
+		if (!row?.record || row.record.end === undefined || row.record.runs?.length !== gate.attempt) return { ok: false, reason: "not-ended", ...base };
+		if (row.stale_by) return { ok: false, reason: "stale-job", ...base };
+		if ((action === "answer") !== (row.status === "asking")) return { ok: false, reason: "not-asking", ...base };
+		const at = Date.now();
+		putSteers(d, id, [], at);
+		putState(d, GATE_STORE, id, { state: "pending", attempt: gate.attempt + 1, at } satisfies RunAttemptGate, at);
+		return { ok: true, attempt: gate.attempt + 1 };
+	});
+}
+
+// A process can die after reserving a continuation but before writing the queued job. Retire the expired
+// reservation, without replaying the prompt or reusing its generation. Only an explicit new job may follow.
+// An ordinary queued/waiting row is handled by the normal sweep, not by this path.
+export function retireUnlaunchedResumes(home: string, before: number): string[] {
+	if (!existsSync(`${home}/log.sqlite`)) return [];
+	return immediate(home, d => {
+		const rows = d.prepare(`SELECT s.key AS id FROM log_state s JOIN runs r ON r.id=s.key
+			WHERE s.store=? AND s.at<? AND json_extract(s.value,'$.state')='pending'
+			AND json_extract(r.record,'$.end') IS NOT NULL`).all(GATE_STORE, before) as { id: string }[];
+		const retired: string[] = [];
+		for (const {id} of rows) {
+			const g = getState(d, GATE_STORE, id) as RunAttemptGate;
+			const r = rowOf(d, id)?.record;
+			if (g.state !== "pending" || !Array.isArray(r?.runs) || r.runs.length >= g.attempt) continue;
+			const at = Date.now();
+			putSteers(d, id, [], at);
+			putState(d, GATE_STORE, id, { state: "closed", attempt: g.attempt, at, abandoned: true } satisfies RunAttemptGate, at);
+			retired.push(id);
+		}
+		return retired;
+	});
 }
 
 // The jobs the server's sweep looks at: not ended yet, or ended and its thread not told.

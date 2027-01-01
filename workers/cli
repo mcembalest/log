@@ -19,7 +19,10 @@
 #   rexcel status JOB          outcome, owner and what the job is waiting for
 #   rexcel metrics             queue time, wasted work, checkpoint savings and recovery counts
 #   rexcel jobs [N]              the latest jobs
-#   rexcel reply JOB 'TEXT'      answer a job that asked, or give an ended one more to do, in the same conversation
+#   rexcel reply JOB 'TEXT'      steer the attempt it is running now --attempt N;
+#                                refused with a receipt (nothing queued or started) once that attempt has ended
+#   rexcel answer JOB TEXT     answer an ASK --attempt N
+#   rexcel resume JOB 'TEXT'     give an ended job more to do, in the same conversation [--attempt N: only if N just ended]
 #   rexcel open JOB              take over a job's conversation in a Rex window
 #   rexcel log|stop JOB          what it printed; end it
 #   rexcel land JOB              put a contained job's commits on main; refused if they conflict with uncommitted work
@@ -238,7 +241,7 @@ gnode() {
 }
 
 case ${1:-app} in
-  run|reply|stop|status|metrics) exec "$BUN" "$RUNNER" "$@" ;;
+  run|reply|answer|resume|stop|status|metrics) exec "$BUN" "$RUNNER" "$@" ;;
   jobs) shift; exec "$BUN" "$RUNNER" list "$@" ;;
   set) shift; set_ "$@" ;;
   open|log) # a job by its id; else files, or the app

@@ -210,6 +210,11 @@ test("principal-admin tier exposes full observability + attributed reversible co
 	})).result.content[0].text);
 	assert.equal(jobOk.ok, true);
 	assert.deepEqual(jobCalls[0], ["reply", "run-20261227-180000-abc123", "[MCP app owner_admin] check tests"]);
+	for (const action of ["answer", "resume"]) {
+		const r = (await rpc(adminTok, "tools/call", { name: "job_control", arguments: { id: "run-20261227-180000-abc123", action, text: "check tests", attempt: 3 } })).result;
+		assert.equal(JSON.parse(r.content[0].text).ok, true);
+		assert.deepEqual(jobCalls.at(-1), [action, "run-20261227-180000-abc123", "[MCP app owner_admin] check tests", "--attempt", "3"]);
+	}
 	const jobBad = (await rpc(adminTok, "tools/call", {
 		name: "job_control",
 		arguments: { id: "../bad;rm -rf /", action: "stop" },

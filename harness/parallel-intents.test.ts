@@ -94,8 +94,8 @@ inHome("2. 'change only B': replyRun rejects live steer (gap), stop+relaunch let
 	});
 	await until(() => store.read(a.id)?.outcome === "running" && store.read(b1.id)?.outcome === "running");
 
-	// GAP: workers/runner.ts replyRun cannot steer an in-flight job (throws before end or without sessionId)
-	assert.throws(() => replyRun(b1.id, "redirect to /v2 instead, keep /log-server/", home), /has no conversation|is running/);
+	// A reply with no observed attempt must fail closed, including during a live job.
+	assert.throws(() => replyRun(b1.id, "redirect to /v2 instead, keep /log-server/", home), /has no conversation|is running|attempt-required/);
 
 	// Current workaround: stop only B1 and launch B2 with the latest instruction; A keeps running untouched
 	stopRun(b1.id, home);

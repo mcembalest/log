@@ -31,7 +31,7 @@ import { basename, join } from "node:path";
 import { query as bbQuery, summary as bbSummary } from "../server/blackboard.ts";
 import { conf } from "../server/config.ts";
 import { listRuns } from "../server/runs.ts";
-import { waitingReason, replyRun, startRun, stopRun, openRun, type RunRecord } from "./runner.ts";
+import { waitingReason, replyRun, answerRun, resumeRun, startRun, stopRun, openRun, type RunRecord } from "./runner.ts";
 import type { TodoItem } from "../todos/todos.ts";
 import { THEMES, type CelThemeState } from "./rex-theme.ts";
 
@@ -705,8 +705,8 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 			json(req, res, n);
 			return true;
 		}
-		// A job from the window: started, answered, stopped or opened in Rex (runner.ts).
-		const act = url.pathname.match(/^\/api\/runs\/(start|reply|stop|open)$/)?.[1];
+		// A job from the window: started, answered, resumed, stopped or opened in Rex (runner.ts).
+		const act = url.pathname.match(/^\/api\/runs\/(start|reply|answer|resume|stop|open)$/)?.[1];
 		if (act && req.method === "POST") {
 			const b: any = await readBody(req);
 			const id = String(b.id ?? "");
@@ -718,7 +718,9 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 					json(req, res, { ok: true, id: job.id });
 				} else if (!RUN_ID.test(id)) json(req, res, { error: "no such job" });
 				else {
-					if (act === "reply") replyRun(id, text, home);
+					if (act === "reply") replyRun(id, text, home, { attempt: b.attempt });
+					else if (act === "answer") answerRun(id, text, home, { attempt: b.attempt });
+					else if (act === "resume") resumeRun(id, text, home, { attempt: b.attempt });
 					else if (act === "stop") stopRun(id, home);
 					else openRun(id, home);
 					json(req, res, { ok: true });
