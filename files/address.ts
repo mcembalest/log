@@ -7,23 +7,30 @@ import type { ArtifactIndexView, ThingLike } from "./folders.ts";
 export const SEGMENT_MAX = 48;
 export const ROOT_ADDRESS = "main";
 
+// Non-truncating lookup segment normalizer: NFKD strip diacritics, lowercase, collapse non-a-z0-9 to "-",
+// trim leading/trailing "-", fallback "untitled". Used by normalizeAddress so disambiguated "<slug>-<id>"
+// segments longer than SEGMENT_MAX are not truncated during lookup.
+const normalizeSegment = (title: string): string => {
+	const ascii = String(title ?? "")
+		.normalize("NFKD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.toLowerCase();
+	return ascii.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "untitled";
+};
+
 // One path segment from a title: lowercase ASCII a-z0-9 and "-", runs of anything else collapsed to one "-",
 // no leading/trailing "-", at most SEGMENT_MAX chars; "untitled" when nothing is left.
 export const slugSegment = (title: string): string => {
-	const ascii = String(title ?? "")
-		.normalize("NFKD")
-		.replace(/[̀-ͯ]/g, "")
-		.toLowerCase();
-	const seg = ascii.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SEGMENT_MAX).replace(/-+$/, "");
+	const seg = normalizeSegment(title).slice(0, SEGMENT_MAX).replace(/-+$/, "");
 	return seg || "untitled";
 };
 
 // A typed address as a lookup key: trimmed, case-insensitive, optional leading "/" (and "main/"), each segment
-// slugged the same way titles are, so "/Log Room/UI" and "log-room/ui" are the same key.
+// normalized without truncating to SEGMENT_MAX so colliding "<slug>-<id>" addresses round-trip accurately.
 export const normalizeAddress = (raw: string): string => {
 	const segs = String(raw ?? "").trim().split("/").map((s) => s.trim()).filter(Boolean);
-	if (segs.length > 1 && slugSegment(segs[0]) === ROOT_ADDRESS) segs.shift();
-	return segs.map(slugSegment).join("/");
+	if (segs.length > 1 && normalizeSegment(segs[0]) === ROOT_ADDRESS) segs.shift();
+	return segs.map(normalizeSegment).join("/");
 };
 
 export interface AddressMaps {
@@ -46,24 +53,26 @@ const things = (ix: ArtifactIndexView): ThingLike[] => {
 // Each thing's own segment among its siblings (same home, rooms and items together): the lowest id with a given slug
 // keeps it bare, later ones get "<slug>-<id>", so creating a newer sibling never renames an older one. Directly under
 // the main chat, "main" and all-digit slugs are reserved (the root's address and numeric ids) and always get the suffix.
-const segments = (ix: ArtifactIndexView, all: readonly ThingLike[]): Map<number, string> => {
+const segments = (ix: ArtifactIndexView, all: readonly ThingLike[], rooms: ReadonlyMap<number, ThingLike>): Map<number, string> => {
 	const groups = new Map<number | null, { id: number; seg: string }[]>();
 	for (const t of all) {
 		if (t.id === ix.root) continue;
-		const home = t.home ?? null;
+		const home = t.home == null || t.home === ix.root || !rooms.has(t.home) ? null : t.home;
 		const g = groups.get(home) ?? [];
 		g.push({ id: t.id, seg: slugSegment(t.title) });
 		groups.set(home, g);
 	}
 	const out = new Map<number, string>();
 	for (const [home, g] of groups) {
-		const top = home === null || home === ix.root;
+		const top = home === null;
 		g.sort((a, b) => a.id - b.id);
 		const taken = new Set<string>();
 		for (const { id, seg } of g) {
 			const reserved = top && (seg === ROOT_ADDRESS || /^\d+$/.test(seg));
-			out.set(id, reserved || taken.has(seg) ? `${seg}-${id}` : seg);
-			taken.add(seg);
+			let chosen = reserved || taken.has(seg) ? `${seg}-${id}` : seg;
+			while (taken.has(chosen)) chosen = `${chosen}-${id}`;
+			taken.add(chosen);
+			out.set(id, chosen);
 		}
 	}
 	return out;
@@ -74,7 +83,7 @@ export const addressMap = (ix: ArtifactIndexView): AddressMaps => {
 	const all = things(ix);
 	const byThing = new Map(all.map((t) => [t.id, t]));
 	const rooms = new Map((ix.rooms ?? []).map((r) => [r.id, r]));
-	const seg = segments(ix, all);
+	const seg = segments(ix, all, rooms);
 	const byId = new Map<number, string>();
 	const byAddress = new Map<string, number>();
 	if (ix.root !== undefined) {

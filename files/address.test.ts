@@ -217,8 +217,108 @@ test("listText shows the room's address and each member's", () => {
 	const text = listText(IX, 100);
 	assert.equal(
 		text,
-		'the main chat › room 100 "Log Room" · log-room\n- room 101 "UI" · log-room/ui\n- room 102 "Archive" · log-room/archive',
+		'the main chat › room 100 "Log Room" [log-room]\n- room 101 "UI" [log-room/ui]\n- room 102 "Archive" [log-room/archive]',
 	);
-	assert.match(listText(IX, 200), /- artifact 201 "Languages" · research\/languages/);
-	assert.match(listText({ root: 1, rooms: [{ id: 1, title: "Main chat", home: null }], items: [] }, 1), /^the main chat · main\n\(nothing yet\)$/);
+	assert.match(listText(IX, 200), /- artifact 201 "Languages" \[research\/languages\]/);
+	assert.match(listText({ root: 1, rooms: [{ id: 1, title: "Main chat", home: null }], items: [] }, 1), /^the main chat \[main\]\n\(nothing yet\)$/);
+});
+
+test("regression: colliding long titles (>48 chars) round-trip both siblings via idAtAddress and resolveAddress", () => {
+	const longTitle = "A Very Long Descriptive Thread Title That Definitely Exceeds Forty Eight Characters";
+	assert.ok(slugSegment(longTitle).length === SEGMENT_MAX);
+	const ix: ArtifactIndexView = {
+		root: 1,
+		rooms: [
+			{ id: 1, title: "Main chat", home: null },
+			{ id: 100, title: "Research", home: 1 },
+		],
+		items: [
+			{ id: 501, title: longTitle, home: 100 },
+			{ id: 502, title: longTitle, home: 100 },
+		],
+	};
+	const addr1 = addressOf(ix, 501);
+	const addr2 = addressOf(ix, 502);
+	assert.notEqual(addr1, addr2);
+	assert.ok(addr2.endsWith("-502"), addr2);
+	assert.ok(addr2.split("/")[1].length > SEGMENT_MAX, addr2);
+	assert.equal(normalizeAddress(addr2), addr2);
+	assert.equal(idAtAddress(ix, addr1), 501);
+	assert.equal(idAtAddress(ix, addr2), 502);
+	assert.equal(resolveAddress(ix, addr1), 501);
+	assert.equal(resolveAddress(ix, addr2), 502);
+	assert.equal(idAtAddress(ix, `/${addr2.toUpperCase()}`), 502);
+});
+
+test("regression: literal <slug>-<laterId> sibling collision stays injective and stable", () => {
+	const ix: ArtifactIndexView = {
+		root: 1,
+		rooms: [{ id: 1, title: "Main chat", home: null }],
+		items: [
+			{ id: 5, title: "foo", home: 1 },
+			{ id: 10, title: "foo-20", home: 1 },
+			{ id: 20, title: "foo", home: 1 },
+		],
+	};
+	const maps = addressMap(ix);
+	const a5 = maps.byId.get(5)!;
+	const a10 = maps.byId.get(10)!;
+	const a20 = maps.byId.get(20)!;
+	assert.equal(a5, "foo");
+	assert.equal(a10, "foo-20");
+	assert.equal(a20, "foo-20-20");
+	assert.equal(new Set([a5, a10, a20]).size, 3);
+	assert.equal(maps.byId.size, maps.byAddress.size);
+	assert.equal(idAtAddress(ix, a5), 5);
+	assert.equal(idAtAddress(ix, a10), 10);
+	assert.equal(idAtAddress(ix, a20), 20);
+	assert.equal(resolveAddress(ix, a5), 5);
+	assert.equal(resolveAddress(ix, a10), 10);
+	assert.equal(resolveAddress(ix, a20), 20);
+
+	// Adding a newer sibling must never rename an older one.
+	const ix2: ArtifactIndexView = {
+		...ix,
+		items: [...ix.items, { id: 30, title: "foo", home: 1 }],
+	};
+	assert.equal(addressOf(ix2, 5), a5);
+	assert.equal(addressOf(ix2, 10), a10);
+	assert.equal(addressOf(ix2, 20), a20);
+	assert.equal(addressOf(ix2, 30), "foo-30");
+});
+
+test("invariant: strict round-trip bijectivity across home:null vs home:root, dangling homes, foo/foo/foo-3, and 48-char collisions", () => {
+	const long48 = "a".repeat(SEGMENT_MAX);
+	const ix: ArtifactIndexView = {
+		root: 1,
+		rooms: [
+			{ id: 1, title: "Main chat", home: null },
+			{ id: 10, title: "TopShared", home: null },
+			{ id: 11, title: "TopShared", home: 1 },
+			{ id: 12, title: "TopShared", home: 99999 }, // dangling home falls back to top-level
+		],
+		items: [
+			{ id: 2, title: "foo", home: 1 },
+			{ id: 3, title: "foo", home: null },
+			{ id: 4, title: "foo-3", home: 1 },
+			{ id: 20, title: long48, home: 10 },
+			{ id: 21, title: long48, home: 10 },
+			{ id: 22, title: `${long48}-extra`, home: 10 },
+		],
+	};
+	const maps = addressMap(ix);
+	assert.equal(maps.byId.size, maps.byAddress.size);
+	// Top-level home:null, home:root, and dangling home share one collision namespace.
+	assert.equal(maps.byId.get(10), "topshared");
+	assert.equal(maps.byId.get(11), "topshared-11");
+	assert.equal(maps.byId.get(12), "topshared-12");
+	// foo (2), foo (3), foo-3 (4) stay distinct.
+	assert.equal(maps.byId.get(2), "foo");
+	assert.equal(maps.byId.get(3), "foo-3");
+	assert.equal(maps.byId.get(4), "foo-3-4");
+	// Strict round-trip invariant for every entry in byId.
+	for (const [id, addr] of maps.byId) {
+		assert.equal(idAtAddress(ix, addr), id, `idAtAddress failed for id=${id} addr=${addr}`);
+		assert.equal(resolveAddress(ix, addr), id, `resolveAddress failed for id=${id} addr=${addr}`);
+	}
 });

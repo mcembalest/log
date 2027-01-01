@@ -345,13 +345,13 @@ test("artifact tool: list, read, update, move, delete and create accept addresse
 	const { index, run } = artifactHarness();
 	// list by address, name and id all show the same room, with addresses.
 	const list = await run({ action: "list", room: "log" });
-	assert.match(list, /room 17437 "Log" · log\n- room 25243 "UI" · log\/ui/);
+	assert.match(list, /room 17437 "Log" \[log\]\n- room 25243 "UI" \[log\/ui\]/);
 	assert.equal(await run({ action: "list", room: "17437" }), list);
 	assert.equal(await run({ action: "list", room: "/main/log" }), list);
-	assert.match(await run({ action: "list" }), /^the main chat · main\n/);
+	assert.match(await run({ action: "list" }), /^the main chat \[main\]\n/);
 
 	// read a room and an artifact by address.
-	assert.match(await run({ action: "read", id: "log/ui" }), /room 25243 "UI" · log\/ui/);
+	assert.match(await run({ action: "read", id: "log/ui" }), /room 25243 "UI" \[log\/ui\]/);
 	assert.match(await run({ action: "read", id: "code-mode/picasso-draft-a" }), /^Picasso Draft A \(markdown\) v1 of 1/);
 	assert.match(await run({ action: "read", id: "40001" }), /^Library notes \(markdown\) v1 of 1/);
 	// Missing things read the same as before (no fuzzy retargeting for artifact ids).
@@ -375,7 +375,7 @@ test("artifact tool: list, read, update, move, delete and create accept addresse
 	assert.match(await run({ action: "create", title: "Figures", type: "markdown", source: "# Figures", room: "code-mode" }), /Created artifact 90001 "Figures"/);
 	assert.equal(index.items.find((i) => i.id === 90001)!.home, 267519);
 	assert.match(await run({ action: "room", title: "Archive", room: "log/ui" }), /Created room 90002 "Archive" in room 25243 "UI"/);
-	assert.match(await run({ action: "list", room: "log/ui/archive" }), /room 90002 "Archive" · log\/ui\/archive/);
+	assert.match(await run({ action: "list", room: "log/ui/archive" }), /room 90002 "Archive" \[log\/ui\/archive\]/);
 
 	// delete by address.
 	assert.match(await run({ action: "delete", id: "code-mode/figures" }, 267519), /Deleted 90001 "Figures" from the list/);

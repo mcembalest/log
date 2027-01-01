@@ -454,8 +454,8 @@ export const flagNotes = (id: number | string, a?: { version?: number; dropped?:
 // A room's listing: its home path (with the room's address), then its members, each with its address.
 export const listText = (ix: ArtifactIndexView, roomId: number): string => {
 	const at = addressMap(ix).byId;
-	const lines = members(ix, roomId).map((m) => `- ${m.kind} ${m.id} "${m.title}"${m.type ? ` (${m.type})` : ""} · ${at.get(m.id) ?? m.id}`);
-	return `${homePath(ix, roomId).map((x) => nameOf(ix, x.id)).join(" › ")} · ${at.get(roomId) ?? roomId}\n${lines.join("\n") || "(nothing yet)"}`;
+	const lines = members(ix, roomId).map((m) => `- ${m.kind} ${m.id} "${m.title}"${m.type ? ` (${m.type})` : ""} [${at.get(m.id) ?? m.id}]`);
+	return `${homePath(ix, roomId).map((x) => nameOf(ix, x.id)).join(" › ")} [${at.get(roomId) ?? roomId}]\n${lines.join("\n") || "(nothing yet)"}`;
 };
 
 // Whether the newest input of the calling conversation is the user's own (first person, not a cel event or a drop-in).
