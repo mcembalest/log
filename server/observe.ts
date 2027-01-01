@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { readCongestion } from "../usage/congestion.ts";
 import { detectWorkerOrphans, type DetectOrphansOptions } from "../workers/process-tree.ts";
+import { readMailSummary } from "./mail-view.ts";
 import { logHome, placePath, worktreeRoot } from "./places.ts";
 import { visibleMessage } from "./mcp-mail.ts";
 
@@ -20,6 +21,7 @@ const args = z.strictObject({
 	threads: z.union([z.boolean(), z.array(z.number().int().positive()).max(MAX_EXPLICIT_IDS)]).optional(),
 	workers: z.union([z.boolean(), z.array(jobId).max(MAX_EXPLICIT_IDS)]).optional(),
 	release: z.boolean().optional(), congestion: z.boolean().optional(), orphans: z.boolean().optional(),
+	mail: z.boolean().optional(),
 });
 const sha = (v: unknown) => typeof v === "string" && /^[a-f0-9]{7,64}$/i.test(v) ? v : null;
 const number = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
@@ -42,20 +44,25 @@ function file(path: string) {
 }
 
 type Note = (reason: string) => void;
-function thread(db: DatabaseSync, id: number, now: number, note: Note) {
-	if (!db.prepare("SELECT 1 FROM conversations WHERE id=?").get(id)) return { id, state: "unknown" };
-	const read = (sql: string, ...values: (string | number)[]) => db.prepare(sql).get(...values);
+function resolveThreadTitle(db: DatabaseSync, id: number, note?: Note): string | null {
 	let title: string | null = id === 1 ? "Main" : null;
 	try {
 		// Same owner/kind convention as Usage resolveTitles, only the latest bounded base.
-		const doc = read(`SELECT id FROM documents WHERE scope_kind='conversation' AND owner_id=?
-			AND kind IN ('"rexcel.artifact"', '"rexcel.room"', 'rexcel.artifact', 'rexcel.room') ORDER BY id DESC LIMIT 1`, id);
+		const doc = db.prepare(`SELECT id FROM documents WHERE scope_kind='conversation' AND owner_id=?
+			AND kind IN ('"rexcel.artifact"', '"rexcel.room"', 'rexcel.artifact', 'rexcel.room') ORDER BY id DESC LIMIT 1`).get(id);
 		if (doc) {
-			const rev = read(`SELECT CASE WHEN json_valid(content) THEN json_extract(content, '$.title') END AS title
-				FROM document_revisions WHERE document_id=? AND kind='base' ORDER BY seq DESC LIMIT 1`, Number(doc.id));
+			const rev = db.prepare(`SELECT CASE WHEN json_valid(content) THEN json_extract(content, '$.title') END AS title
+				FROM document_revisions WHERE document_id=? AND kind='base' ORDER BY seq DESC LIMIT 1`).get(Number(doc.id));
 			title = label(rev?.title);
 		}
-	} catch { note("title"); }
+	} catch { note?.("title"); }
+	return title;
+}
+
+function thread(db: DatabaseSync, id: number, now: number, note: Note) {
+	if (!db.prepare("SELECT 1 FROM conversations WHERE id=?").get(id)) return { id, state: "unknown" };
+	const read = (sql: string, ...values: (string | number)[]) => db.prepare(sql).get(...values);
+	const title = resolveThreadTitle(db, id, note);
 	let mail: number | null = null, oldestAskMs: number | null = null, lastVisibleAt: string | null = null;
 	try {
 		const row = read(`SELECT ${cap("value")} AS body FROM log_state WHERE store='mail' AND key=?`, String(id));
@@ -195,10 +202,18 @@ export function observe(
 		repo = process.env.LOG_REPO ?? placePath("log"),
 		now = Date.now(),
 		orphans: orphanOpts,
-	}: { home?: string; repo?: string; now?: number; orphans?: DetectOrphansOptions } = {},
+		allowedThreads,
+	}: {
+		home?: string;
+		repo?: string;
+		now?: number;
+		orphans?: DetectOrphansOptions;
+		allowedThreads?: Iterable<number> | null;
+	} = {},
 ) {
 	const q = args.parse(input);
 	const all = !Object.keys(q).length;
+	const allowedSet = allowedThreads != null ? new Set(allowedThreads) : null;
 	const notes = new Set<string>();
 	const note = (s: string) => { notes.add(s); };
 	const out: Record<string, any> = { at: now, source: "local" };
@@ -221,7 +236,7 @@ export function observe(
 			return congestionCache;
 		};
 		if (all || q.threads) read("threads", () => {
-			const ids = Array.isArray(q.threads) ? q.threads : (() => {
+			const rawIds = Array.isArray(q.threads) ? q.threads : (() => {
 				const c = getCongestion(all || Boolean(q.congestion));
 				const attention = c
 					? c.owners
@@ -231,6 +246,7 @@ export function observe(
 					: [];
 				return defaultThreadIds(db!, attention, note);
 			})();
+			const ids = allowedSet ? rawIds.filter(id => allowedSet.has(id)) : rawIds;
 			return ids.map(id => thread(db!, id, now, note));
 		});
 		if (all || q.workers) read("workers", () => {
@@ -257,6 +273,12 @@ export function observe(
 			if (r.unavailable || r.truncated) note("orphans");
 			return { count: r.count, minAgeMs: r.minAgeMs, orphans: r.orphans, ...(r.unavailable ? { unavailable: r.unavailable } : {}) };
 		});
+		if (q.mail) read("mail", () => readMailSummary(db!, {
+			now,
+			allowedThreads: allowedSet,
+			resolveTitle: (id) => resolveThreadTitle(db!, id),
+			note,
+		}));
 	} finally { db?.close(); }
 	out.partial = [...notes];
 	for (const key of ["workers", "threads"]) {
@@ -268,6 +290,10 @@ export function observe(
 	while (out.orphans?.orphans?.length && Buffer.byteLength(JSON.stringify(out)) > MAX_BYTES) {
 		out.orphans.orphans.pop();
 		if (!out.partial.includes("orphans")) out.partial.push("orphans");
+	}
+	while (out.mail?.mailboxes?.length && Buffer.byteLength(JSON.stringify(out)) > MAX_BYTES) {
+		out.mail.mailboxes.pop();
+		if (!out.partial.includes("mail")) out.partial.push("mail");
 	}
 	return out;
 }
