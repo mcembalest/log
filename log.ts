@@ -38,7 +38,7 @@ import { checkSubmitted, senderScope, submitOnce } from "./server/nonce.ts";
 import { cancelQueued, conversationCutter, cuttable, findQueuedItem, heldEntry, promoteAged, queuedConversations, queueSignature, steerQueued, switchQueuedMode } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
 import { noticeJob } from "./workers/job-notify.ts";
-import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
+import { apGeminiKeyItem, apKeyItem, hasKey, personalGeminiKeyItem, personalKeyItem, startSweep, workerReadiness } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./library/files.ts";
 import { freshPrompt, handleMemory, pinnedLivePatch, pinnedSection, pinSections } from "./memory/memory.ts";
@@ -919,10 +919,10 @@ for (const r of registerPluginSchema(declaredConfigSchemas(pluginList)).rejected
 const configApi = configRoutes({
 	home, json, body, sender, watchers: listenerStore, tree: workspaceTree, plugins: () => plugins.manifests(), pluginSchemas: () => plugins.configSchemas(), pluginStatuses: () => plugins.status(), threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), currentModel: () => modelName(model),
 	sidebarAiComplete: makeSidebarAiComplete({ models, activeModel: () => model, isTripped: (p) => failover?.isTripped(p) ?? false }),
-	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath, workerReady: { ap: hasKey(AP_KEY_ITEM), personal: hasKey(PERSONAL_KEY_ITEM) }, geminiReady: { ap: hasKey(AP_GEMINI_KEY_ITEM), personal: hasKey(PERSONAL_GEMINI_KEY_ITEM) } })),
+	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath, ...workerReadiness(home) })),
 	refuse: (set) => {
 		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home, account: set["threads.account"] as "ap" | "personal" | undefined });
-		return m && !m.ok ? m.error : notReady(set, authPath, (a) => hasKey(a === "personal" ? PERSONAL_KEY_ITEM : AP_KEY_ITEM), (a) => hasKey(a === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM), home);
+		return m && !m.ok ? m.error : notReady(set, authPath, (a) => hasKey(a === "personal" ? personalKeyItem(home) : apKeyItem(home)), (a) => hasKey(a === "personal" ? personalGeminiKeyItem(home) : apGeminiKeyItem(home)), home);
 	},
 	effects: async (paths) => {
 		const r = paths.includes("threads.model") ? await setModel(conf("threads.model", home)) : { ok: true as const };

@@ -10,11 +10,14 @@
 // Compiling is pure: reading, compiling, dry-running or showing a config source never changes what runs. The running
 // section is an immutable snapshot published only by adoptConfigInstance(), which config.ts reconcileFile (startup and
 // live reconcile) and a written bake call after a clean compile, and which is persisted in log.sqlite (log_state
-// "config-instance") so a fresh process — a CLI, the watchdog, a worker — reads the last adopted snapshot on boot
-// without evaluating log.config.ts. An invalid edit adopts nothing, so the previous snapshot stays active.
+// "config-instance", as separate `active` and `desired` snapshots) so a fresh process — a CLI, the watchdog, a worker,
+// a deploy — reads the active snapshot on boot without evaluating log.config.ts. An invalid edit adopts nothing, so the
+// previous snapshot stays active.
 //
-// `profile` names launch identity and Keychain items, so it is restart-required: a live adoption keeps the profile this
-// process booted with and reports `pendingRestart: ["profile"]`; `ui`, `schemes` and `mesh` apply live.
+// `profile` names launch identity, payer and Keychain items, so it is restart-required: a live adoption keeps the active
+// profile, records the new one as desired and reports `pendingRestart: ["profile"]`; `ui`, `schemes` and `mesh` apply
+// live. Only a startup reconcile promotes the desired profile, so the server and every process spawned after it switch
+// together (one restart boundary), and none switches before it.
 //
 // null resets: `instance: null`, `instance.<section>: null` or a field set to null means "not declared here", so that
 // section or field falls back to its side-file and then the built-in default (and, when layers are composed, clears
@@ -262,12 +265,17 @@ export const mergeInstances = (...layers: unknown[]): Record<string, unknown> | 
 
 // ── the adopted snapshot ─────────────────────────────────────────────────────────────────────────────────────────
 // What runs, per home: the instance section of the last config source that was adopted (reconciled) after compiling
-// cleanly. Deep-frozen; replaced whole, never edited. `declared` is what was adopted (and persisted); `instance` is what
-// this process runs, which differs only in `profile` after a live adoption changed it (held until restart).
+// cleanly. Deep-frozen; replaced whole, never edited. Two snapshots are kept, in memory and in log.sqlite:
+//   `instance` (persisted as `active`): what runs now — in the server and in every fresh process (worker, CLI,
+//     watchdog, deploy) — so they all agree on the payer and Keychain names.
+//   `declared` (persisted as `desired`): what was last adopted. It differs from `active` only in restart-required
+//     sections (profile) after a live adoption changed them; those are listed in `pendingRestart`.
+// The single restart boundary is the startup reconcile: it promotes the declared profile into `active` (atomically,
+// with ui, schemes and mesh), so the restarted server and every process spawned after it flip together.
 export const RESTART_SECTIONS: readonly InstanceSection[] = ["profile"];
 export type ActiveInstance = Readonly<{
-	instance: Readonly<ConfigInstance> | undefined; // active in this process
-	declared: Readonly<ConfigInstance> | undefined; // last adopted (what a fresh process will run)
+	instance: Readonly<ConfigInstance> | undefined; // active: what the server and every fresh process run
+	declared: Readonly<ConfigInstance> | undefined; // desired: last adopted; its profile runs after the next startup reconcile
 	pendingRestart: readonly InstanceSection[]; // sections adopted but held until restart
 	adoptedAt: number | undefined; // undefined: nothing adopted yet, side-files and defaults only
 }>;
@@ -286,64 +294,80 @@ const freeze = <T>(v: T): T => {
 const snapshot = (instance: ConfigInstance | undefined): Readonly<ConfigInstance> | undefined =>
 	instance && Object.keys(instance).length ? freeze(structuredClone(instance)) : undefined;
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const pendingOf = (running: ConfigInstance | undefined, declared: ConfigInstance | undefined): InstanceSection[] =>
+	RESTART_SECTIONS.filter((s) => !same(running?.[s], declared?.[s]));
 
-// The persisted snapshot, re-validated (a row written by another release is checked again). Undefined when none.
-const readPersisted = (home: string): { instance: ConfigInstance | undefined; at: number } | undefined => {
+// The persisted snapshots, re-validated (a row written by another release is checked again). Undefined when none.
+// A row from before active/desired were split ({ instance }) reads as both.
+type Persisted = { active: ConfigInstance | undefined; desired: ConfigInstance | undefined; at: number };
+const readPersisted = (home: string): Persisted | undefined => {
 	if (!hasDb(home)) return undefined;
 	try {
-		const row = getState(STORE, "", undefined, home) as { instance?: unknown; at?: number } | undefined;
+		const row = getState(STORE, "", undefined, home) as { active?: unknown; desired?: unknown; instance?: unknown; at?: number } | undefined;
 		if (!row) return undefined;
+		const split = Object.hasOwn(row, "active");
 		const errors: string[] = [];
-		const instance = normalizeInstance(row.instance ?? undefined, errors);
+		const activeSection = normalizeInstance((split ? row.active : row.instance) ?? undefined, errors);
+		const desired = split ? normalizeInstance(row.desired ?? undefined, errors) : activeSection;
 		if (errors.length) {
 			console.error(`[instance-config] ignoring the persisted instance snapshot: ${errors.join("; ")}`);
 			return undefined;
 		}
-		return { instance, at: typeof row.at === "number" ? row.at : 0 };
+		return { active: activeSection, desired, at: typeof row.at === "number" ? row.at : 0 };
 	} catch {
 		return undefined;
 	}
 };
 
-// The running snapshot for a home. The first read in a process boots from the persisted snapshot (synchronously; no
-// config evaluation), so every entry point — server, CLI, worker — starts on the last adopted section.
+// The running snapshot for a home. The first read in a process boots from the persisted `active` snapshot
+// (synchronously; no config evaluation), so every entry point — server, CLI, worker — runs the same section, and a
+// profile adopted live stays pending (in `declared`) until a startup reconcile promotes it.
 export const activeConfigInstance = (home: string): ActiveInstance => {
 	const key = keyOf(home);
 	let a = active.get(key);
 	if (!a) {
 		const p = readPersisted(home);
-		const instance = snapshot(p?.instance);
-		a = p ? Object.freeze({ instance, declared: instance, pendingRestart: Object.freeze([]), adoptedAt: p.at }) : NONE;
+		if (p) {
+			const instance = snapshot(p.active);
+			const declared = same(p.active, p.desired) ? instance : snapshot(p.desired);
+			a = Object.freeze({ instance, declared, pendingRestart: Object.freeze(pendingOf(instance, declared)), adoptedAt: p.at });
+		} else a = NONE;
 		active.set(key, a);
 	}
 	return a;
 };
 export const getConfigInstance = (home: string): Readonly<ConfigInstance> | undefined => activeConfigInstance(home).instance;
 
-// Publishes a cleanly compiled section as the running snapshot (undefined: the source declares none, so side-files and
-// defaults apply) and persists it. Only reconcile (config.ts reconcileFile) and a written bake call this, and only when
-// the compile is ok. `startup` adopts everything; otherwise restart-required sections keep their boot value and are
-// listed in pendingRestart until the process restarts (the persisted snapshot already has the new value).
+// Publishes a cleanly compiled section (undefined: the source declares none, so side-files and defaults apply) and
+// persists both snapshots. Only reconcile (config.ts reconcileFile) and a written bake call this, and only when the
+// compile is ok. `startup` (the boot reconcile) makes everything active; otherwise ui, schemes and mesh go active at
+// once while restart-required sections keep their active value, are recorded in `declared` only and are listed in
+// pendingRestart — for this process and for every fresh process — until the next startup reconcile.
 export const adoptConfigInstance = (home: string, instance: ConfigInstance | undefined, { startup = false, persist = true } = {}): ActiveInstance => {
 	const declared = snapshot(instance);
 	const running = activeConfigInstance(home).instance;
-	const pendingRestart: InstanceSection[] = [];
+	const pendingRestart = startup ? [] : pendingOf(running, declared);
 	let next = declared;
-	if (!startup) {
+	if (pendingRestart.length) {
 		const held: ConfigInstance = { ...declared };
-		for (const s of RESTART_SECTIONS) {
-			if (same(running?.[s], declared?.[s])) continue;
-			pendingRestart.push(s);
+		for (const s of pendingRestart) {
 			if (running?.[s]) (held as Record<string, unknown>)[s] = running[s];
 			else delete held[s];
 		}
-		if (pendingRestart.length) next = snapshot(Object.fromEntries(INSTANCE_SECTIONS.filter((s) => held[s]).map((s) => [s, held[s]])) as ConfigInstance);
+		next = snapshot(Object.fromEntries(INSTANCE_SECTIONS.filter((s) => held[s]).map((s) => [s, held[s]])) as ConfigInstance);
 	}
 	const at = Date.now();
-	if (persist && hasDb(home)) setState(STORE, "", { instance: declared ?? null, at }, home, at);
+	if (persist && hasDb(home)) setState(STORE, "", { active: next ?? null, desired: declared ?? null, at }, home, at);
 	const a: ActiveInstance = Object.freeze({ instance: next, declared, pendingRestart: Object.freeze(pendingRestart), adoptedAt: at });
 	active.set(keyOf(home), a);
 	return a;
+};
+// The restart boundary when the startup reconcile can't adopt the source (invalid or missing file): the last adopted
+// (desired) section was compiled cleanly when it was adopted, so a held profile still goes active now. No-op (the same
+// snapshot object) when nothing is pending.
+export const promotePendingConfigInstance = (home: string): ActiveInstance => {
+	const a = activeConfigInstance(home);
+	return a.pendingRestart.length ? adoptConfigInstance(home, a.declared as ConfigInstance | undefined, { startup: true }) : a;
 };
 // Forgets this process's snapshot for a home (the persisted one is kept), so the next read boots from it again.
 // For tests and tools that simulate a fresh process; never called on a read path.

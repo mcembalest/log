@@ -6,11 +6,12 @@
 // log_state "feedback" (state.ts) and deletes them from KV. Each note is also pushed onto the share's stack (sharing.ts:
 // the share's `pending`) until a sync clears it; the stack is not re-told. Names: a share may carry names {email: "Full Name"}; else the address stands alone.
 // A note left through a key link has {from: <label>, via: "key"} and no email; line() shows the label.
-import { installation } from "../server/installation.ts";
+import { currentInstallation } from "../server/installation.ts";
 import { readSecret } from "../server/secrets.ts";
 import { appendAll, getDoc } from "../server/state.ts";
 
-const ACC = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || installation.cloudflareAccount;
+// Read at use time (never frozen at import), so the account follows the active installation profile.
+const cloudflareAccountId = (home?: string): string => process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || currentInstallation(home).cloudflareAccount;
 
 export type FeedbackLineInput = {
 	version?: number | string;
@@ -51,12 +52,13 @@ type FeedbackOpts = {
 export function startFeedback({ home, ns, tell, stack, every = 300_000, api: base = "https://api.cloudflare.com/client/v4", token, fetchImpl = fetch }: FeedbackOpts) {
 	let busy = false;
 	const tok = async (): Promise<string> => {
-		const v = token ?? (await readSecret(installation.cloudflareItem));
-		if (!v) throw new Error(`missing secret ${installation.cloudflareItem}`);
+		const item = currentInstallation(home).cloudflareItem;
+		const v = token ?? (await readSecret(item));
+		if (!v) throw new Error(`missing secret ${item}`);
 		return v;
 	};
 	const api = async (method: string, path: string): Promise<Response> => {
-		const r = await fetchImpl(`${base}/accounts/${ACC}/storage/kv/namespaces/${ns}${path}`, { method, headers: { Authorization: `Bearer ${await tok()}` } });
+		const r = await fetchImpl(`${base}/accounts/${cloudflareAccountId(home)}/storage/kv/namespaces/${ns}${path}`, { method, headers: { Authorization: `Bearer ${await tok()}` } });
 		return r;
 	};
 	const names = async (): Promise<Record<string, string>> => {

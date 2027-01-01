@@ -10,6 +10,7 @@ import { bakeLogConfig, configSourceMeta, DEFINE_LOG_MODULE, defineLog, definePl
 import { activeConfigInstance, adoptConfigInstance, forgetActiveConfigInstance, getConfigInstance, normalizeInstance, sanitizeMesh } from "./instance-config.ts";
 import { configRoutes } from "./config-api.ts";
 import { conf, configFile, exportConfig, generations, inspectFile, inspectFileAsync, reconcileFile } from "./config.ts";
+import { get as getState, set as setState } from "./state.ts";
 
 const tempHome = (t: { after: (fn: () => void) => void }, db = true): string => {
 	const home = mkdtempSync(join(tmpdir(), "log-config-ir-"));
@@ -660,9 +661,62 @@ test("instance: a live adoption holds a changed profile until restart and flags 
 	assert.equal(meta.instance.profile.pendingRestart, true);
 	assert.equal(meta.instance.profile.pendingFile, false, "the file matches what was adopted");
 	assert.equal(meta.instance.ui.pendingRestart, false);
-	// Removing a profile live also waits; the fresh process (restart) runs what was adopted.
+	// Removing a profile live also waits. A fresh process (worker, CLI) boots on the persisted *active* snapshot, so it
+	// keeps the held profile and reports the same pending restart; only a startup reconcile promotes the desired one.
 	assert.deepEqual(adoptConfigInstance(home, { ui: { focusRooms: ["3"] } }).instance, { profile: { claudeWork: "boot-claude" }, ui: { focusRooms: ["3"] } });
 	forgetActiveConfigInstance(home);
-	assert.deepEqual(activeConfigInstance(home).instance, { ui: { focusRooms: ["3"] } });
+	assert.deepEqual(activeConfigInstance(home).instance, { profile: { claudeWork: "boot-claude" }, ui: { focusRooms: ["3"] } });
+	assert.deepEqual(activeConfigInstance(home).declared, { ui: { focusRooms: ["3"] } });
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, ["profile"]);
+	const restarted = adoptConfigInstance(home, activeConfigInstance(home).declared, { startup: true });
+	assert.deepEqual(restarted.instance, { ui: { focusRooms: ["3"] } });
+	assert.deepEqual(restarted.pendingRestart, []);
+	forgetActiveConfigInstance(home);
+	assert.deepEqual(activeConfigInstance(home).instance, { ui: { focusRooms: ["3"] } }, "after the restart every fresh process runs it");
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, []);
+});
+
+test("instance: active and desired persist separately; only a startup reconcile crosses the restart boundary", async (t) => {
+	const home = tempHome(t);
+	const ts = join(home, "log.config.ts");
+	const A = { claudeWork: "a-claude-work", claudePersonal: "a-claude-personal", geminiWork: "a-gemini-work", geminiPersonal: "a-gemini-personal", preamble: "Profile A.", cloudflareAccount: "acct-a" };
+	const B = { claudeWork: "b-claude-work", claudePersonal: "b-claude-personal", geminiWork: "b-gemini-work", geminiPersonal: "b-gemini-personal", preamble: "Profile B.", cloudflareAccount: "acct-b" };
+	const row = () => getState("config-instance", "", undefined, home) as { active: any; desired: any; at: number };
+	writeFileSync(ts, tsSource(`{ instance: { profile: ${JSON.stringify(A)}, ui: { focusRooms: ["1"] } } }`));
+	assert.equal((await reconcileFile({ home, startup: true })).ok, true);
+	assert.deepEqual(row().active, row().desired, "startup: active and desired agree");
+	assert.deepEqual(row().active.profile, A);
+	// Live edit to B (with a ui change): ui goes active, profile A stays active, B is desired only.
+	writeFileSync(ts, tsSource(`{ instance: { profile: ${JSON.stringify(B)}, ui: { focusRooms: ["2"] } } }`));
+	assert.equal((await reconcileFile({ home })).ok, true);
+	assert.deepEqual(row().active, { profile: A, ui: { focusRooms: ["2"] } });
+	assert.deepEqual(row().desired, { profile: B, ui: { focusRooms: ["2"] } });
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, ["profile"]);
+	assert.equal((await configSourceMeta(home)).instance.profile.pendingRestart, true);
+	// Another live reconcile (same process or a fresh one) never promotes B.
+	forgetActiveConfigInstance(home);
+	assert.equal((await reconcileFile({ home })).ok, true);
+	assert.deepEqual(getConfigInstance(home)?.profile, A);
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, ["profile"]);
+	// Restart: a fresh process's startup reconcile promotes B atomically.
+	forgetActiveConfigInstance(home);
+	assert.deepEqual(getConfigInstance(home)?.profile, A, "before its startup reconcile a fresh process is still on A");
+	assert.equal((await reconcileFile({ home, startup: true })).ok, true);
+	assert.deepEqual(getConfigInstance(home)?.profile, B);
+	assert.deepEqual(row().active, row().desired);
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, []);
+	// A restart onto an invalid file still promotes a profile that was adopted (cleanly) before it.
+	writeFileSync(ts, tsSource(`{ instance: { profile: ${JSON.stringify(A)}, ui: { focusRooms: ["2"] } } }`));
+	assert.equal((await reconcileFile({ home })).ok, true);
+	assert.deepEqual(getConfigInstance(home)?.profile, B);
+	writeFileSync(ts, tsSource(`{ instance: { profile: { token: "x" } } }`));
+	forgetActiveConfigInstance(home);
+	assert.equal((await reconcileFile({ home, startup: true })).ok, false);
+	assert.deepEqual(getConfigInstance(home)?.profile, A);
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, []);
+	// A row persisted before the split ({ instance }) reads as active = desired.
+	setState("config-instance", "", { instance: { profile: B }, at: 1 }, home, 1);
+	forgetActiveConfigInstance(home);
+	assert.deepEqual(getConfigInstance(home)?.profile, B);
 	assert.deepEqual(activeConfigInstance(home).pendingRestart, []);
 });

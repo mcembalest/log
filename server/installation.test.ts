@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_HOME_DIR, logHome, logInstance } from "./home.ts";
@@ -304,10 +304,24 @@ process.env = new Proxy(env, {
 Object.defineProperty(process, "platform", { value: "darwin" });
 const repo = (p) => import(pathToFileURL(process.argv[2] + "/" + p).href);
 const home = env.LOG_HOME;
-const [{ currentInstallation, installation, uiPrefs, resolveVisualSchemes }, models, drivers, mesh, ic] = await Promise.all([
+const [{ currentInstallation, installation, uiPrefs, resolveVisualSchemes }, models, drivers, mesh, ic, runner, prompt, feedback] = await Promise.all([
 	repo("server/installation.ts"), repo("harness/models.ts"), repo("harness/drivers.ts"), repo("server/mesh-stream.ts"), repo("server/instance-config.ts"),
+	repo("workers/runner.ts"), repo("harness/prompt.ts"), repo("usage/feedback.ts"),
 ]);
-const snap = () => ({
+// Worker readiness through a synthetic presence check (never the Keychain): records which item names are asked for.
+const readiness = () => {
+	const asked = [];
+	const r = runner.workerReadiness(home, (item) => (asked.push(item), item.includes("claude")));
+	return { ...r, asked };
+};
+// The Cloudflare account a feedback poll addresses, through a fake fetch and a synthetic token (no secret read).
+const feedbackAccount = async () => {
+	const urls = [];
+	const fetchImpl = async (url) => (urls.push(String(url)), new Response(JSON.stringify({ success: true, result: [] })));
+	await feedback.startFeedback({ home, ns: "ns", tell: () => {}, token: "synthetic", fetchImpl }).tick();
+	return urls[0]?.match(/\/accounts\/([^/]*)\//)?.[1];
+};
+const snap = async () => ({
 	profile: { ...currentInstallation() },
 	installation: { ...installation },
 	keyItems: {
@@ -319,6 +333,9 @@ const snap = () => ({
 	schemes: resolveVisualSchemes(home),
 	mesh: mesh.readInstanceMesh(home),
 	active: ic.activeConfigInstance(home),
+	runner: { items: runner.workerKeyItems(home), readiness: readiness(), openAp: runner.claudeOpenCommand("ap", "sess")[4], bootConstants: [runner.AP_KEY_ITEM, runner.PERSONAL_KEY_ITEM, runner.AP_GEMINI_KEY_ITEM, runner.PERSONAL_GEMINI_KEY_ITEM] },
+	preamble: prompt.preambleText().split(" Be brief.")[0],
+	cloudflareAccount: await feedbackAccount(),
 });
 const out = { snaps: {}, results: {}, same: {} };
 let route, last;
@@ -348,7 +365,7 @@ for (const step of process.argv.slice(3)) {
 		out.results[step] = last;
 	}
 	else if (op === "dry") out.results[step] = await (await repo("server/define-log.ts")).bakeLogConfig(home, { dryRun: true });
-	else if (op === "snap") out.snaps[arg] = snap();
+	else if (op === "snap") out.snaps[arg] = await snap();
 	else throw new Error("unknown step " + step);
 	out.same[step] = ic.activeConfigInstance(home) === before; // the very same immutable snapshot object
 }
@@ -379,7 +396,7 @@ test("fresh processes run the adopted log.config.ts instance: invalid edits chan
 	const liveEdit = src("live.ts", JSON.stringify({ threads: { model: "Fable" }, instance: { profile: { ...PROFILE, claudeWork: "next-claude-work", geminiWork: "next-gemini-work" }, ui: { focusRooms: ["3"] }, schemes: SCHEMES, mesh: { devices: [] } } }));
 	const resets = src("resets.ts", JSON.stringify({ threads: { model: "Fable" }, instance: { profile: { ...PROFILE, legacyName: null }, ui: null, schemes: null, mesh: { accounts: null, devices: [] } } }));
 	const env: NodeJS.ProcessEnv = { ...process.env, LOG_HOME: home };
-	for (const k of ["LOG_INSTANCE", "LOG_CONFIG", "LOG_PORT"]) delete env[k];
+	for (const k of ["LOG_INSTANCE", "LOG_CONFIG", "LOG_PORT", "CLOUDFLARE_ACCOUNT_ID"]) delete env[k];
 	for (const k of Object.keys(env)) if (k.startsWith("LOG_SECRET_")) delete env[k];
 	const run = (...steps: string[]) => {
 		const args = process.versions.bun ? [child, REPO, ...steps] : ["--experimental-strip-types", "--no-warnings", child, REPO, ...steps];
@@ -429,8 +446,10 @@ test("fresh processes run the adopted log.config.ts instance: invalid edits chan
 	// 3. A fresh CLI process (no reconcile, invalid file on disk) boots on the last adopted snapshot, even for the
 	//    import-time constants: never the defaults, never the invalid edit.
 	const cli = run("snap=cli");
-	assert.deepEqual({ ...cli.snaps.cli, keyItems: { ...cli.snaps.cli.keyItems, bootConstants: [] } }, { ...b, keyItems: { ...b.keyItems, bootConstants: [] } });
+	const runtime = (x: any) => ({ ...x, keyItems: { ...x.keyItems, bootConstants: [] }, runner: { ...x.runner, bootConstants: [] } });
+	assert.deepEqual(runtime(cli.snaps.cli), runtime(b));
 	assert.deepEqual(cli.snaps.cli.keyItems.bootConstants, ["fresh-gemini-work", "fresh-claude-work", "fresh-claude-personal", "fresh-cf"]);
+	assert.deepEqual(cli.snaps.cli.runner.bootConstants, ["fresh-claude-work", "fresh-claude-personal", "fresh-gemini-work", "fresh-gemini-personal"]);
 
 	// 4. A running server: a valid live edit adopts ui and mesh at once, holds the profile (payer and Keychain names)
 	//    until restart and flags it; after a restart the new profile runs.
@@ -449,7 +468,11 @@ test("fresh processes run the adopted log.config.ts instance: invalid edits chan
 	assert.equal(server.results.get.ir.instance.profile.pendingRestart, true);
 	assert.equal(server.results.get.ir.instance.profile.applies, "restart");
 	assert.equal(server.results.get.ir.instance.ui.pendingRestart, false);
-	const restarted = run("snap=restart");
+	// A fresh process spawned while the profile is pending stays on the active profile; its restart (startup reconcile) flips it.
+	const spawned = run("snap=spawned");
+	assert.equal(spawned.snaps.spawned.keyItems.work, "fresh-claude-work");
+	assert.deepEqual(spawned.snaps.spawned.active.pendingRestart, ["profile"]);
+	const restarted = run("startup", "snap=restart");
 	assert.equal(restarted.snaps.restart.keyItems.work, "next-claude-work");
 	assert.equal(restarted.snaps.restart.keyItems.google, "next-gemini-work");
 	assert.deepEqual(restarted.snaps.restart.active.pendingRestart, []);
@@ -467,4 +490,94 @@ test("fresh processes run the adopted log.config.ts instance: invalid edits chan
 	assert.equal(r.profile.workDomain, "fresh.example");
 	assert.deepEqual(r.schemes, { schemes: [] }, "schemes: null falls back to (no) schemes.json");
 	assert.deepEqual(r.mesh, { accounts: [{ id: "file-acct", label: "File" }] }, "accounts: null falls back to mesh.json, sanitized tolerantly; devices: [] shows none");
+});
+
+// ── The single restart boundary across processes ──────────────────────────────────────────────────────────────────────
+// Synthetic LOG_HOME, a non-default log.config.ts, zero side-files, zero Keychain / LOG_SECRET_* reads. A live profile
+// edit never reaches the running server nor any process spawned after it (worker readiness, key items, prompts,
+// Cloudflare account); the next startup reconcile switches the server and every later process together.
+test("single restart boundary: a live profile edit waits for restart in the server and in every fresh process", async (t) => {
+	const { spawnSync } = await import("node:child_process");
+	const { DEFINE_LOG_MODULE } = await import("./define-log.ts");
+	const root = mkdtempSync(join(tmpdir(), "log-restart-boundary-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const home = join(root, "home");
+	mkdirSync(home);
+	const child = join(root, "child.mjs");
+	writeFileSync(child, CHILD);
+	const src = (name: string, body: unknown) => {
+		const p = join(root, name);
+		writeFileSync(p, `import { defineLog } from ${JSON.stringify(DEFINE_LOG_MODULE)};\nexport default defineLog(${JSON.stringify(body)});\n`);
+		return p;
+	};
+	const profile = (x: string) => ({
+		claudeWork: `${x}-claude-work`, claudePersonal: `${x}-claude-personal`, geminiWork: `${x}-gemini-work`, geminiPersonal: `${x}-gemini-personal`,
+		preamble: `You are Log ${x.toUpperCase()}.`, cloudflareAccount: `acct-${x}`,
+	});
+	const A = profile("a"), B = profile("b");
+	const fileA = src("a.ts", { instance: { profile: A, ui: { focusRooms: ["1"] } } });
+	const fileB = src("b.ts", { instance: { profile: B, ui: { focusRooms: ["2", "3"] } } });
+	const env: NodeJS.ProcessEnv = { ...process.env, LOG_HOME: home };
+	for (const k of ["LOG_INSTANCE", "LOG_CONFIG", "LOG_PORT", "CLOUDFLARE_ACCOUNT_ID"]) delete env[k];
+	for (const k of Object.keys(env)) if (k.startsWith("LOG_SECRET_")) delete env[k];
+	const run = (...steps: string[]) => {
+		const args = process.versions.bun ? [child, REPO, ...steps] : ["--experimental-strip-types", "--no-warnings", child, REPO, ...steps];
+		const r = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 120_000, cwd: root });
+		const at = r.stdout.lastIndexOf("\n@@");
+		assert.ok(at >= 0, `child failed (${r.status}): ${r.stderr}\n${r.stdout}`);
+		const out = JSON.parse(r.stdout.slice(at + 3));
+		assert.deepEqual(out.keychain, [], "(d) no Keychain item or LOG_SECRET_* is read");
+		return out;
+	};
+	// Every runtime reader in one snapshot, against profile p.
+	const onProfile = (s: any, p: typeof A, what: string) => {
+		for (const k of Object.keys(p) as (keyof typeof A)[]) assert.equal(s.profile[k], p[k], `${what}: currentInstallation().${k}`);
+		assert.deepEqual(s.runner.items, { ap: p.claudeWork, personal: p.claudePersonal, apGemini: p.geminiWork, personalGemini: p.geminiPersonal }, `${what}: runner key items`);
+		assert.deepEqual(s.runner.readiness.asked, [p.claudeWork, p.claudePersonal, p.geminiWork, p.geminiPersonal], `${what}: runner readiness asks`);
+		assert.deepEqual(s.runner.readiness.workerReady, { ap: true, personal: true });
+		assert.equal(s.runner.openAp, p.claudeWork, `${what}: AP open command's Keychain item`);
+		assert.deepEqual([s.keyItems.work, s.keyItems.personal, s.keyItems.google], [p.claudeWork, p.claudePersonal, p.geminiWork], `${what}: harness/models.ts`);
+		assert.deepEqual(s.keyOwners, { [p.geminiWork]: "AP", [p.geminiPersonal]: "Personal" }, `${what}: harness/drivers.ts`);
+		assert.equal(s.preamble, p.preamble, `${what}: harness/prompt.ts`);
+		assert.equal(s.cloudflareAccount, p.cloudflareAccount, `${what}: usage/feedback.ts`);
+	};
+
+	// (a) Boot: the startup reconcile adopts A; a freshly spawned process (no reconcile) sees A too, even at import time.
+	writeFileSync(join(home, "log.config.ts"), readFileSync(fileA, "utf8"));
+	const boot = run("db", "startup", "snap=server");
+	assert.equal(boot.results.startup.ok, true, JSON.stringify(boot.results.startup));
+	onProfile(boot.snaps.server, A, "(a) server");
+	const spawnedA = run("snap=fresh").snaps.fresh;
+	onProfile(spawnedA, A, "(a) fresh process");
+	assert.deepEqual(spawnedA.runner.bootConstants, [A.claudeWork, A.claudePersonal, A.geminiWork, A.geminiPersonal]);
+
+	// (b) A running server (booted on A) takes a live edit to B: ui goes live, the profile is pending restart.
+	const live = run("startup", `write=${fileB}`, "reconcile", "snap=server", "get");
+	assert.equal(live.results.reconcile.ok, true, JSON.stringify(live.results.reconcile));
+	assert.deepEqual(live.snaps.server.ui, ["2", "3"], "(b) ui applies live");
+	onProfile(live.snaps.server, A, "(b) running server");
+	assert.deepEqual(live.snaps.server.active.pendingRestart, ["profile"]);
+	assert.deepEqual(live.results.get.ir.instance.profile.pendingRestart, true, "(b) ir.instance reports the pending profile");
+	assert.deepEqual(live.results.get.ir.instance.ui.pendingRestart, false);
+	// …and every process spawned now (worker, CLI, watchdog) stays on A too, with B reported as pending.
+	const spawnedB = run("snap=fresh").snaps.fresh;
+	onProfile(spawnedB, A, "(b) fresh process while pending");
+	assert.deepEqual(spawnedB.runner.bootConstants, [A.claudeWork, A.claudePersonal, A.geminiWork, A.geminiPersonal]);
+	assert.deepEqual(spawnedB.ui, ["2", "3"]);
+	assert.deepEqual(spawnedB.active.pendingRestart, ["profile"]);
+	// A live reconcile in a fresh process (e.g. a CLI) doesn't cross the boundary either.
+	onProfile(run("reconcile", "snap=cli").snaps.cli, A, "(b) fresh process after a live reconcile");
+
+	// (c) Restart: the new server's startup reconcile promotes B; it and every later process run B.
+	const restart = run("snap=before", "startup", "snap=server");
+	onProfile(restart.snaps.before, A, "(c) restarted server before its startup reconcile");
+	assert.equal(restart.results.startup.ok, true, JSON.stringify(restart.results.startup));
+	onProfile(restart.snaps.server, B, "(c) restarted server");
+	assert.deepEqual(restart.snaps.server.active.pendingRestart, []);
+	const spawnedC = run("snap=fresh").snaps.fresh;
+	onProfile(spawnedC, B, "(c) fresh process after restart");
+	assert.deepEqual(spawnedC.runner.bootConstants, [B.claudeWork, B.claudePersonal, B.geminiWork, B.geminiPersonal]);
+	assert.deepEqual(spawnedC.ui, ["2", "3"]);
+	assert.deepEqual(spawnedC.active.pendingRestart, []);
+	assert.ok(!existsSync(join(home, "instance")), "zero side-files throughout");
 });

@@ -14,7 +14,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 import { append, get, getDoc, set as setState, stateDb } from "./state.ts";
 import { logHome } from "./home.ts";
-import { adoptConfigInstance, type ConfigInstance } from "./instance-config.ts";
+import { adoptConfigInstance, promotePendingConfigInstance, type ConfigInstance } from "./instance-config.ts";
 import { isSafeColorList, SAFE_COLOR_RE, SAFE_FONT_RE, SAFE_SCHEME_ID_RE, visualSchemesProblem } from "../web/src/lib/visual-tokens.ts";
 import { sidebarConfigProblem } from "../web/src/lib/sidebar-config.ts";
 import { organigramConfigProblem } from "../web/src/lib/organigram-layout.ts";
@@ -707,8 +707,15 @@ export type ReconcileFileOptions = {
 
 // Explicit reconciliation of the config file through the same validation and effects path as HTTP edits.
 // The only place (with a written bake) where a config source's `instance` section starts running: it is adopted when
-// the source compiled cleanly and its values applied; a failed reconcile leaves the adopted snapshot as it was.
-export const reconcileFile = async ({
+// the source compiled cleanly and its values applied; a failed reconcile leaves the adopted snapshot as it was — except
+// that a failed startup reconcile still promotes a profile adopted live before the restart (the single restart boundary).
+export const reconcileFile = async (opts: ReconcileFileOptions = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
+	const res = await reconcileFileOnce(opts);
+	const home = opts.home ?? logHome();
+	if (opts.startup && !res.ok && hasDb(home)) promotePendingConfigInstance(home);
+	return res;
+};
+const reconcileFileOnce = async ({
 	home = logHome(),
 	by = "config.json",
 	why = "loaded from config.json",

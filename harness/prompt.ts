@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { conf } from "../server/config.ts";
-import { installation } from "../server/installation.ts";
+import { currentInstallation } from "../server/installation.ts";
 import { fkitPathEntries, fkitRoot, placed } from "../server/places.ts";
 import { MAIN, ORGANS } from "../server/organs.ts";
 
@@ -42,7 +42,7 @@ export const threadShellEnv = ({
 };
 
 export const preambleText = () =>
-	(installation.preamble || "You are the user's Log.") + " Be brief. Keep independent goals alive when they add another. Apply corrections and stops only to the intended work. " +
+	(currentInstallation().preamble || "You are the user's Log.") + " Be brief. Keep independent goals alive when they add another. Apply corrections and stops only to the intended work. " +
 	"Answer status questions without restarting work. Use the thread with the context and carry results back yourself. Ask only for decisions that change what you can safely do.";
 
 // How a thread delegates: job_submit and the worker CLI (workers/cli, run as `rexcel`).
@@ -93,7 +93,7 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	`Secrets are in the Keychain by name (list: GET /api/secrets); use one only inline, e.g. TOKEN=$(security find-generic-password -s NAME -w) cmd, and never print it: tool output is saved. ` +
 	(LAUNCHD ? `The server runs under launchd (${SERVER_LABEL}). ` : "") +
 	`Restarting Rex can interrupt running jobs. Check active jobs before a restart. ` +
-	(installation.development || "Develop shared features in this repository. Keep personal integrations and data in the local installation. Test the change, coordinate authorized deployments and verify the running revision before reporting success.") + " " +
+	(currentInstallation().development || "Develop shared features in this repository. Keep personal integrations and data in the local installation. Test the change, coordinate authorized deployments and verify the running revision before reporting success.") + " " +
 	"Organ threads (Log, UI, Todos, Usage, Artifacts, Workers, Library, Memory) and the Log room are passive views, specs and memos, not serial coordinators: don't bounce routine work to them or wake them to coordinate. " +
 	"Own the work in the thread that has the context: a todo you create is yours (owner = you), link its related organ view with `organ`, and launch workers directly. " +
 	"PR open or CI green is not done integrating: track open PRs on their canonical Todo (`owner`, `head`, `reviewer`/`holdReason`, separate `deployGate`); source merge does not clear deploy/pre-remote gates, and never guess external PR ownership. " +

@@ -4,9 +4,9 @@
 //   3. <LOG_HOME>/instance (default: ~/.log-server/instance),
 //   4. legacy <repo>/installation/ if present.
 // Each side-file (profile.json, ui.json, schemes.json) can instead be declared in log.config.ts under `instance`. Once a
-// reconcile adopts it, that snapshot (persisted in log.sqlite, so any fresh process boots on it) wins field by field
-// (instance-config.ts); the side-file and then the built-in default fill the rest. The profile is restart-required:
-// a live adoption keeps the profile this process booted with.
+// reconcile adopts it, that snapshot (its `active` half is persisted in log.sqlite, so any fresh process boots on it) wins
+// field by field (instance-config.ts); the side-file and then the built-in default fill the rest. The profile is
+// restart-required: a live adoption keeps the active profile here and in every fresh process until a startup reconcile.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { logHome, logInstance } from "./home.ts";
