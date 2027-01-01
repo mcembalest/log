@@ -1,5 +1,5 @@
 import { modules } from "./src/lib/vocabulary.ts"
-import { copyFileSync } from "fs"
+import { readFileSync } from "fs"
 import path from "path"
 import { defineConfig, type Plugin } from "vite"
 
@@ -18,19 +18,13 @@ const ENTRIES = {
   ui: "ui.ts",
 }
 
-// React Flow's stylesheet, beside the bundle (into the resolved outDir, so a trial build with --outDir stays there).
-const xyflowCss = (): Plugin => {
-  let outDir = ""
-  return {
-    name: "xyflow-css",
-    configResolved(c) {
-      outDir = path.resolve(c.root, c.build.outDir)
-    },
-    closeBundle() {
-      copyFileSync(path.resolve(__dirname, "node_modules/@xyflow/react/dist/style.css"), path.join(outDir, "xyflow.css"))
-    },
-  }
-}
+const xyflowCss = (): Plugin => ({
+  name: "xyflow-css",
+  generateBundle() {
+    const source = readFileSync(path.resolve(__dirname, "node_modules/@xyflow/react/dist/style.css"))
+    this.emitFile({ type: "asset", fileName: "xyflow.css", source })
+  },
+})
 
 export default defineConfig({
   plugins: [xyflowCss()],

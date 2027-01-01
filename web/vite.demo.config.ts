@@ -5,7 +5,6 @@ import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig, type Plugin } from "vite"
-import live from "./vite.config"
 import { worktreeServerConfig } from "./vite-worktree"
 
 const OUT = process.env.DEMO_OUT ?? path.resolve(__dirname, "dist-demo")
@@ -15,7 +14,6 @@ const wt = worktreeServerConfig(path.resolve(__dirname, ".."), "demo")
 const SCRUB: [string | RegExp, string][] = [
   ["local.log.", "com.example."],
 ]
-const ROOMS: [string | RegExp, string][] = []
 // A part modal's code and memo links open the repo's files, which the demo doesn't have ("Not found"): left out.
 // Its other links (parts, tabs, commits) stay. If PartModal.tsx changes these lines, the build says so.
 const NO_FILES: [string, string][] = [
@@ -33,7 +31,6 @@ const subpath = (): Plugin => ({
     if (id.endsWith("/web/src/index.css")) return `${code}\n@source ".";\n`
     if (!id.includes("/web/src/")) return
     let out = scrub(code.split('"/log.svg"').join('"./log.svg"'), SCRUB)
-    if (id.includes("/web/src/components/teach/")) out = scrub(out, ROOMS)
     if (id.endsWith("/web/src/components/teach/PartModal.tsx"))
       for (const [a, b] of NO_FILES) {
         if (!out.includes(a)) throw new Error(`demo-subpath: PartModal.tsx no longer has: ${a}`)
@@ -66,7 +63,7 @@ export default defineConfig({
   base: "./",
   publicDir: false,
   plugins: [subpath(), react(), tailwindcss()],
-  define: { ...live.define, __FOCUS_ROOMS__: "[]" },
+  define: { __FOCUS_ROOMS__: "[]" },
   server: {
     host: wt.host,
     port: wt.port,
