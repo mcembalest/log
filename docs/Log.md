@@ -93,7 +93,7 @@ For SQL queries in Code Mode, install the DuckDB CLI on the host or set `LOG_DUC
 
 Todos track the work and decisions associated with threads.
 
-## Workers and the multiplexer
+## Workers
 
 Workers can run in parallel or wait for the results of other workers. Their model, account and execution host can be chosen separately.
 

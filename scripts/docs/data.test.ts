@@ -104,7 +104,7 @@ describe("docs data modules", () => {
 		const nav = html.split('<nav aria-label="Docs">')[1].split("</nav>")[0];
 		assert.deepEqual([...nav.replaceAll("&amp;", "&").matchAll(/<a href="#([^"]+)">([^<]+)<\/a>/g)].map(m => m.slice(1)),
 			[["introduction", "Introduction"], ["running-your-own", "Devices & accounts"], ["architecture", "Chat & threads"],
-				["files-folders", "Files & folders"], ["models", "Multiplexer"], ["plugins", "Plugins"],
+				["files-folders", "Files & folders"], ["models", "Workers"], ["plugins", "Plugins"],
 				["mcp", "MCP"], ["config-reference", "Configuration"], ["api-reference", "Reference"]]);
 		assert.doesNotMatch(html, /<details[^>]*data-doc-part/);
 		for (const [, id] of html.matchAll(/data-doc-part="([^"]+)"/g)) {

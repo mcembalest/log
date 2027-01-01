@@ -83,7 +83,7 @@ const SYSTEM_PROMPT = [
 	`  {"kind":"topos","tab"?: "organigram"|"timeweave"|"timewire"|"threads","focus"?: "membrane","roomId"?: positiveInt}`,
 	`  {"kind":"library"}`,
 	`  {"kind":"system","tab"?: "settings"|"memory"|"design"} (System: settings, memory, Design Kit)`,
-	`  {"kind":"plex","cel"?: string} (Multiplexer: the live workers, jobs and Rex terminals; users may also call it "Plex"; cel an address like "1.0" or a worker name)`,
+	`  {"kind":"plex","cel"?: string} (Workers: the live workers, jobs and Rex terminals; users may also call it "Multiplexer" or "Plex"; cel an address like "1.0" or a worker name)`,
 	`  {"kind":"usage","span"?: "workers"}`,
 	`  {"kind":"artifact","id": positiveInt} (room or artifact from workspace)`,
 	`  {"kind":"file","path": string}`,

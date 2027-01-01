@@ -108,9 +108,9 @@ test("runSidebarAi resolves both 'Folders' and 'Files' to the default Folders bu
 	}
 });
 
-test("runSidebarAi resolves both 'Multiplexer' and 'Plex' to the default Multiplexer button instantly", async () => {
-	assert.equal(DEFAULT_SIDEBAR_ITEMS.find((i) => i.id === "plex")?.label, "Multiplexer");
-	for (const word of ["Multiplexer", "Plex"]) {
+test("runSidebarAi resolves 'Workers', 'Multiplexer' and 'Plex' to the default Workers button instantly", async () => {
+	assert.equal(DEFAULT_SIDEBAR_ITEMS.find((i) => i.id === "plex")?.label, "Workers");
+	for (const word of ["Workers", "Multiplexer", "Plex"]) {
 		let called = 0;
 		const res = await runSidebarAi({
 			prompt: `only Main chat, ${word}, Todos`,
@@ -124,7 +124,7 @@ test("runSidebarAi resolves both 'Multiplexer' and 'Plex' to the default Multipl
 		if (res.ok) {
 			assert.equal(res.source, "instant");
 			assert.deepEqual(res.items.map((i) => i.id), ["main", "plex", "todos"]);
-			assert.equal(res.items.find((i) => i.id === "plex")?.label, "Multiplexer");
+			assert.equal(res.items.find((i) => i.id === "plex")?.label, "Workers");
 		}
 		assert.equal(called, 0);
 	}
