@@ -16,6 +16,7 @@ import { polling, replayJobs } from "./mcp-events.ts";
 import { threadState as projectThreadState, treeInput, treeOutput } from "./mcp-thread-state.ts";
 import { threadControl, threadControlInput, threadState, threadStateInput } from "./mcp-thread-control.ts";
 import { usageSummary } from "./mcp-usage.ts";
+import { fileState, fileStateInput, fileUpdate, fileUpdateInput } from "./mcp-files.ts";
 import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, visibleMessage, type VisibleMessage } from "./mcp-mail.ts";
 import {
 	allowsId, hasScope, idScope, intersects, isWildcard, listJobs, listLibrary,
@@ -313,6 +314,17 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			threadStateInput, a => threadState(c, a, ownerOfThread(a.thread)), { readOnlyHint: true });
 		adminTool("thread_control", "Use thread_state revision and exact taskId (stop/retry) or submissionId (cancel/mode). Retry alone admits a continue, only after failure with an empty queue. Repeat identical arguments and nonce after a lost response.",
 			threadControlInput, (a, g) => threadControl(c, a, g.app, ownerOfThread(a.thread)));
+		// Files and folders: the Web view's rename and move (files/folders.ts), as the owner. Ids the grant can't see fail closed.
+		const ownerOf = (ids: number[]) => {
+			const g = auth();
+			const items = index(tree, g, db, false);
+			if (g.app !== principal.app || !isPrincipalAdmin(g) || ids.some(x => !items.has(x))) throw Error("Unavailable");
+		};
+		const files = () => ({ harness: c.harness, ctx: c.ctx, root: tree().root });
+		adminTool("file_state", "Read a file or folder's kind, title, parent folder, version (files) and revision. Main is not a file or folder. Starts no turn.",
+			fileStateInput, a => fileState(files(), a, ownerOf), { readOnlyHint: true });
+		adminTool("file_update", "Rename a file or folder, or move it to another parent folder (Main or a folder, never into itself). Use file_state revision. Keeps its id, thread, history, versions and disk path; never deletes. Starts no turn. Repeat identical arguments and nonce after a lost response.",
+			fileUpdateInput, (a, g) => fileUpdate(files(), a, g.app, ownerOf));
 		adminTool("todo_update", "Attributed, CAS-checked reversible todo update (patch/append/soft-archive; no hard drop).",
 			z.strictObject({ set: z.array(adminTodoPatch).max(40).optional(), archive: z.array(z.string().min(1).max(80)).max(40).optional(), base: z.int().nonnegative().optional() }),
 			(a, g) => adminTodoUpdate(c, tree().root, g.app, a));
