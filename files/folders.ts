@@ -6,6 +6,7 @@ import { namedTodos, ownerId, todoLine, type TodoItem } from "../todos/todos.ts"
 import { configure, defineDoc, type AgentChange, type ConversationId } from "@earendil-works/pi-durable";
 import {
 	ArtifactIndex,
+	markIndexChanged,
 	EVENT,
 	THIRD,
 	thirdInput,
@@ -68,6 +69,17 @@ export const homePath = (ix: ArtifactIndexView, id: number | string | null | und
 	for (let t = thingOf(ix, id); t && out.length < 64; t = t.home == null ? undefined : roomOf(ix, t.home)) out.unshift(t);
 	return out;
 };
+// homePath is a bounded display/context projection, not a cycle guard. Validate the full
+// destination ancestry; also fail closed for an already cyclic chain.
+export function roomMoveWouldCycle(ix: ArtifactIndexView, target: number | string, parent: number): boolean {
+	const rooms = new Map(ix.rooms?.map(r => [r.id, r]) ?? []);
+	const seen = new Set<number | string>();
+	for (let t = rooms.get(parent); t; t = t.home == null ? undefined : rooms.get(t.home)) {
+		if (t.id === target || seen.has(t.id)) return true;
+		seen.add(t.id);
+	}
+	return false;
+}
 export const roomScopes = async (harness: any, ctx: any, cid: number): Promise<string[]> => {
 	const ix = await harness?.snapshot(ArtifactIndex, ctx).catch(() => undefined);
 	return ix ? homePath(ix, cid).map((t) => `room:${t.id}`) : [];
@@ -220,7 +232,7 @@ export const migrateRooms = async (
 		delete t.refs;
 		if (t.id === rootId) continue;
 		const fresh = t.home === undefined && !cut;
-		if (t.home === undefined || !roomOf(ix, t.home)) t.home = rootId;
+		if (t.home === undefined || !roomOf(ix, t.home)) { t.home = rootId; markIndexChanged(t); }
 		if (fresh && !hasTodo.has(t.id)) await configure(tx, t.id as ConversationId, NO_TODO);
 	}
 	await syncRooms(tx, ix);
@@ -262,13 +274,13 @@ export const roomActIn = async (tx: any, action: string, { id, room, as }: { id:
 	let said: string;
 	if (action === "move") {
 		mustChange(ix, id, as, "move");
-		if (isRoom(ix, id) && homePath(ix, r).some((x) => x.id === id)) throw new Error(`room ${id} can't move into itself or a room inside it`);
+		if (isRoom(ix, id) && roomMoveWouldCycle(ix, id, r)) throw new Error(`room ${id} can't move into itself or a room inside it`);
 		if (t.home === r) return `${nameOf(ix, id)} is already homed in ${nameOf(ix, r)}.`;
 		const from = t.home;
 		t.home = r;
 		said = `Moved ${nameOf(ix, id)} from ${nameOf(ix, from)} to ${nameOf(ix, r)}.`;
 	} else throw new Error(`no room action ${action}`);
-	t.updatedAt = Date.now();
+	markIndexChanged(t);
 	await syncRooms(tx, ix);
 	return said[0].toUpperCase() + said.slice(1);
 };
@@ -285,7 +297,7 @@ export const deleteIn = async (tx: any, id: number | string, as?: number): Promi
 	const rooms = (ix.rooms ??= []);
 	if (room) {
 		for (const x of [...ix.items, ...rooms]) {
-			if (x.home === id) x.home = t.home;
+			if (x.home === id) { x.home = t.home; markIndexChanged(x); }
 		}
 		rooms.splice(rooms.indexOf(t as RoomEntry), 1);
 	} else ix.items.splice(ix.items.indexOf(t as ArtifactEntry), 1);

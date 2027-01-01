@@ -7,7 +7,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineDocFamily, type Harness } from "@earendil-works/pi-durable";
 import { z } from "zod";
 import { ArtifactIndex, type ArtifactEntry, type ArtifactIndexDoc, type RoomEntry } from "../files/docs.ts";
-import { homePath, isRoom, roomActIn, roomOf } from "../files/folders.ts";
+import { isRoom, roomActIn, roomMoveWouldCycle, roomOf } from "../files/folders.ts";
 import { updateIn } from "../files/tool.ts";
 import { scopedRequestId } from "./nonce.ts";
 
@@ -28,7 +28,7 @@ type Host = { harness: Harness; ctx: Context; root: number };
 type Authorize = (ids: number[]) => void;
 type Receipt = {
 	by: string; at: number; id: number; kind: "file" | "folder"; action: Update["change"]["action"];
-	revision: string; status: "changed" | "unchanged";
+	revision: string; nextRevision: string; status: "changed" | "unchanged";
 	title: string; parent: number; version?: number;
 };
 
@@ -40,7 +40,7 @@ const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).di
 function stale(): never { throw Error("conflict: stale target; read file_state again"); }
 function denied(why: string): never { throw Error("denied: " + why); }
 
-// updatedAt moves on every rename, move and new version, so A -> B -> A still invalidates the first read.
+// The durable change sequence invalidates A → B → A even with a frozen or reversing clock.
 function view(ix: ArtifactIndexDoc, target: number) {
 	if (target === ix.root) denied("Main is the outermost folder; it is not renamed or moved");
 	const folder = roomOf(ix, target) as RoomEntry | undefined;
@@ -51,7 +51,7 @@ function view(ix: ArtifactIndexDoc, target: number) {
 		id: target, kind: folder ? "folder" as const : "file" as const, title: t.title,
 		parent: t.home ?? ix.root!, ...(file && { version: file.version }),
 	};
-	return { ...state, revision: digest({ ...state, updatedAt: t.updatedAt }) };
+	return { ...state, revision: digest({ ...state, updatedAt: t.updatedAt, changeSeq: t.changeSeq ?? 0 }) };
 }
 
 async function rootConversation({ harness, ctx, root: rootId }: Host) {
@@ -89,7 +89,7 @@ export async function fileUpdate(host: Host, input: Update, app: string, authori
 		if (change.action === "move") {
 			if (change.parent === ix.root) { /* Main is always a valid parent. */ }
 			else if (!isRoom(ix, change.parent)) denied("parent is not a folder");
-			if (before.kind === "folder" && homePath(ix, change.parent).some(x => x.id === target))
+			if (before.kind === "folder" && roomMoveWouldCycle(ix, target, change.parent))
 				denied("a folder can't move into itself or a folder inside it");
 		}
 		authorize(ids);
@@ -99,7 +99,7 @@ export async function fileUpdate(host: Host, input: Update, app: string, authori
 		else await roomActIn(tx, "move", { id: target, room: change.parent });
 		const after = view(ix, target);
 		const receipt: Receipt = {
-			by: "mcp:" + app, at: Date.now(), id: target, kind: after.kind, action: change.action, revision: input.revision,
+			by: "mcp:" + app, at: Date.now(), id: target, kind: after.kind, action: change.action, revision: input.revision, nextRevision: after.revision,
 			status: after.revision === before.revision ? "unchanged" : "changed",
 			title: after.title, parent: after.parent, ...(after.kind === "file" && { version: after.version }),
 		};

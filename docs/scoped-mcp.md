@@ -44,7 +44,7 @@ Use `thread_control` with that revision, an exact task or submission ID, and a u
 
 An owner app can call `file_state` with a file or folder ID to read its kind, title, parent folder, version (files only) and `revision`. Main is the outermost folder and is not renamed or moved.
 
-Use `file_update` with that revision, a unique `nonce` and one change: `rename` with a new `title`, or `move` with a new `parent` (Main or a folder, never the folder itself or one inside it). These are the same operations as Rename and Move in the Web view. The file or folder keeps its ID, thread, history and versions, and a file keeps its path on disk. A moved folder takes its contents with it. Nothing is deleted or archived, and no turn starts. A stale revision fails, as does a nonce reused with different arguments. Replay the identical request with the same nonce after a lost response. Scoped clients never see these tools.
+Use `file_update` with that revision, a unique `nonce` and one change: `rename` with a new `title`, or `move` with a new `parent` (Main or a folder, never the folder itself or one inside it). These are the same operations as Rename and Move in the Web view. The file or folder keeps its ID, thread, history and versions, and a file keeps its path on disk. A moved folder takes its contents with it. Nothing is deleted or archived, and no turn starts. The receipt includes the consumed `revision` and the resulting `nextRevision`; a no-op leaves them equal. A stale revision fails, as does a nonce reused with different arguments. Replay the identical request with the same nonce after a lost response. Scoped clients never see these tools.
 
 ## Usage by thread
 

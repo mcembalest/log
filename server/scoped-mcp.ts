@@ -323,7 +323,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		const files = () => ({ harness: c.harness, ctx: c.ctx, root: tree().root });
 		adminTool("file_state", "Read a file or folder's kind, title, parent folder, version (files) and revision. Main is not a file or folder. Starts no turn.",
 			fileStateInput, a => fileState(files(), a, ownerOf), { readOnlyHint: true });
-		adminTool("file_update", "Rename a file or folder, or move it to another parent folder (Main or a folder, never into itself). Use file_state revision. Keeps its id, thread, history, versions and disk path; never deletes. Starts no turn. Repeat identical arguments and nonce after a lost response.",
+		adminTool("file_update", "Rename a file or folder, or move it to another parent folder (Main or a folder, never into itself). Use file_state revision. Keeps its id, thread, history, versions and disk path; never deletes. Starts no turn. The receipt includes the consumed revision and the resulting nextRevision. Repeat identical arguments and nonce after a lost response.",
 			fileUpdateInput, (a, g) => fileUpdate(files(), a, g.app, ownerOf));
 		adminTool("todo_update", "Attributed, CAS-checked reversible todo update (patch/append/soft-archive; no hard drop).",
 			z.strictObject({ set: z.array(adminTodoPatch).max(40).optional(), archive: z.array(z.string().min(1).max(80)).max(40).optional(), base: z.int().nonnegative().optional() }),
