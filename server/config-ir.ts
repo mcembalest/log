@@ -1,14 +1,19 @@
 // The typed Config IR: one versioned JSON envelope every declarative source compiles to before it touches the store.
 //
-//   { version: 1, sourceKind: "ts" | "json" | "cue" | "nix" | …, values: { "group.key": value }, plugins?, constraints? }
+//   { version: 1, sourceKind: "ts" | "json" | "cue" | "nix" | …, values: { "group.key": value }, plugins?, constraints?, instance? }
 //
 // `log.config.ts` (defineLog, define-log.ts) produces it natively; `cue export --out json` or `nix eval --json` can emit the
 // same envelope (or plain nested/flat values) and goes through the exact same compileConfigIR(): every key and value is
 // checked against SCHEMA (and registered plugin settings) with checked() from config.ts, defaults are dropped (minimal overrides), plugin defaults sit
 // under the config's own values, and built-in plus custom constraints run on the effective config (defaults + overrides).
 //
+// `instance` is the optional non-secret installation section ({ profile?, ui?, schemes?, mesh? }) that can stand in for the
+// <instanceDir>/*.json side-files; it is sanitized with the same rules as those files (instance-config.ts) and is never
+// part of `values` or the live generations. Token hashes (mcp-grants.json) and credentials never belong here.
+//
 // Effective runtime state = this authored layer + the live generations in log.sqlite (config.ts). Nothing here reads or
 // writes disk or state: compile, compose, check and render are pure, so the same input always gives the same output.
+import { mergeInstances, normalizeInstance, type ConfigInstance, type ConfigInstanceInput } from "./instance-config.ts";
 import { GROUPS, checked, isSetting, settingDef, settingPaths, type Change, type Group, type Overrides, type Path, type Value } from "./config.ts";
 
 export const CONFIG_IR_VERSION = 1;
@@ -41,13 +46,16 @@ export type ConfigIR = {
 	values: Overrides;
 	plugins?: PluginDeclaration[];
 	constraints?: ConfigConstraint[];
+	instance?: ConfigInstanceInput;
 };
+export type { ConfigInstance, ConfigInstanceInput };
 export type CompiledConfig = {
 	version: typeof CONFIG_IR_VERSION;
 	sourceKind: SourceKind;
 	values: Overrides; // validated, minimal (no defaults), schema order, plugin defaults folded in
 	plugins: PluginDeclaration[];
 	constraints: ConfigConstraint[];
+	instance?: ConfigInstance; // sanitized; absent when nothing is declared
 	results: ConstraintResult[];
 	errors: string[]; // schema and structural problems, then failed constraints
 	ok: boolean;
@@ -74,7 +82,7 @@ export const BUILTIN_CONSTRAINTS: readonly ConfigConstraint[] = [
 	},
 ];
 
-const RESERVED = new Set(["version", "sourceKind", "values", "plugins", "constraints"]);
+const RESERVED = new Set(["version", "sourceKind", "values", "plugins", "constraints", "instance"]);
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 export const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 	!!v && typeof v === "object" && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
@@ -241,46 +249,51 @@ export type CompileOptions = { sourceKind?: SourceKind; builtins?: boolean };
 // Any declarative input → the validated IR plus constraint results. Never throws: problems land in `errors`, ok is false.
 export const compileConfigIR = (input: unknown, { sourceKind, builtins = true }: CompileOptions = {}): CompiledConfig => {
 	const errors: string[] = [];
-	let raw: Record<string, unknown> = {}, kind: SourceKind = sourceKind ?? "inline", plugins: unknown, constraints: unknown;
+	let raw: Record<string, unknown> = {}, kind: SourceKind = sourceKind ?? "inline", plugins: unknown, constraints: unknown, inst: unknown;
 	if (!isPlainObject(input)) errors.push("config must be an object");
 	else if (isConfigIR(input)) {
 		if (input.version !== CONFIG_IR_VERSION) errors.push(`unsupported ConfigIR version ${JSON.stringify(input.version)} (expected ${CONFIG_IR_VERSION})`);
 		for (const k of Object.keys(input)) if (!RESERVED.has(k) && !k.startsWith("$")) errors.push(`${k}: not part of a ConfigIR envelope`);
 		raw = input.values ?? {};
 		kind = typeof input.sourceKind === "string" && input.sourceKind ? input.sourceKind : (sourceKind ?? "json");
-		({ plugins, constraints } = input);
+		({ plugins, constraints, instance: inst } = input);
 	} else {
-		const { plugins: p, constraints: c, ...rest } = input;
+		const { plugins: p, constraints: c, instance: i, ...rest } = input;
 		raw = rest;
 		plugins = p;
 		constraints = c;
+		inst = i;
 	}
 	const own = validate(flattenValues(raw, errors), errors);
 	const plugs = normalizePlugins(plugins, errors);
 	const cons = normalizeConstraints(constraints, errors);
+	const instance = normalizeInstance(inst, errors);
 	const active = plugs.filter((p) => p.enabled !== false);
 	const values = ordered(Object.assign({}, ...active.map((p) => p.defaults ?? {}), own) as Overrides);
 	const results = checkConstraints(values, [...active.flatMap((p) => p.constraints ?? []), ...cons], { builtins });
 	for (const r of results) if (!r.ok) errors.push(`constraint ${r.name}: ${r.message}`);
-	return { version: CONFIG_IR_VERSION, sourceKind: kind, values, plugins: plugs, constraints: cons, results, errors, ok: errors.length === 0 };
+	return { version: CONFIG_IR_VERSION, sourceKind: kind, values, plugins: plugs, constraints: cons, ...(instance && { instance }), results, errors, ok: errors.length === 0 };
 };
 
 // Pure, deterministic layering (base, plugin defaults, local overlay, …): later values win (null resets to the default),
-// plugins and constraints concatenate with later same-named entries replacing earlier ones. Returns an uncompiled IR.
+// plugins and constraints concatenate with later same-named entries replacing earlier ones, `instance` merges field by
+// field within each section (null clears a field or section). Returns an uncompiled IR.
 export const composeConfigs = (...layers: unknown[]): ConfigIR => {
 	const values: Record<string, unknown> = {};
 	const plugins: PluginDeclaration[] = [];
 	const constraints: ConfigConstraint[] = [];
+	const instances: unknown[] = [];
 	let sourceKind: SourceKind = "inline";
 	for (const layer of layers) {
 		if (layer === undefined || layer === null) continue;
 		if (!isPlainObject(layer)) throw new Error("composeConfigs: each layer must be an object");
-		let rest: Record<string, unknown>, p: unknown, c: unknown;
+		let rest: Record<string, unknown>, p: unknown, c: unknown, i: unknown;
 		if (isConfigIR(layer)) {
-			({ plugins: p, constraints: c } = layer);
+			({ plugins: p, constraints: c, instance: i } = layer);
 			rest = { ...layer.values };
 			if (typeof layer.sourceKind === "string" && layer.sourceKind) sourceKind = layer.sourceKind;
-		} else ({ plugins: p, constraints: c, ...rest } = layer);
+		} else ({ plugins: p, constraints: c, instance: i, ...rest } = layer);
+		if (i !== undefined && i !== null) instances.push(i);
 		const errors: string[] = [];
 		const flat = flattenValues(rest, errors);
 		if (errors.length) throw new Error(`composeConfigs: ${errors.join("; ")}`);
@@ -291,12 +304,19 @@ export const composeConfigs = (...layers: unknown[]): ConfigIR => {
 		if (Array.isArray(p)) plugins.push(...(p as PluginDeclaration[]));
 		if (Array.isArray(c)) constraints.push(...(c as ConfigConstraint[]));
 	}
+	let instance: Record<string, unknown> | undefined;
+	try {
+		instance = mergeInstances(...instances);
+	} catch (e) {
+		throw new Error(`composeConfigs: ${e instanceof Error ? e.message : String(e)}`);
+	}
 	return {
 		version: CONFIG_IR_VERSION,
 		sourceKind,
 		values: values as Overrides,
 		...(plugins.length > 0 && { plugins: dedupe(plugins) }),
 		...(constraints.length > 0 && { constraints: dedupe(constraints) }),
+		...(instance && Object.keys(instance).length > 0 && { instance: instance as ConfigInstanceInput }),
 	};
 };
 
@@ -332,6 +352,7 @@ export type RenderOptions = {
 	header?: string;
 	plugins?: readonly PluginDeclaration[];
 	constraints?: readonly ConfigConstraint[]; // only JSON-able ones render; `check` functions are dropped
+	instance?: ConfigInstance | ConfigInstanceInput; // sanitized first; empty sections are omitted
 };
 
 // Clean, deterministic log.config.ts: one block per schema group (GROUPS order, keys in SCHEMA order), defaults omitted.
@@ -369,6 +390,11 @@ export const renderLogConfigTs = (overrides: Overrides | Record<string, unknown>
 	if (plugins.length) body.push(`\tplugins: ${literal(plugins, "\t")},`);
 	const constraints = (opts.constraints ?? []).filter((c) => !c.check);
 	if (constraints.length) body.push(`\tconstraints: ${literal(constraints, "\t")},`);
+	if (opts.instance !== undefined) {
+		const instance = normalizeInstance(opts.instance, errors);
+		if (errors.length) throw new Error(`renderLogConfigTs: ${errors.join("; ")}`);
+		if (instance) body.push("\t// Instance (non-secret; stands in for the instance/*.json side-files)", `\tinstance: ${literal(instance, "\t")},`);
+	}
 	const header = opts.header ?? [
 		"// Log's declarative config. Edit freely: live edits from the app are kept as generations in log.sqlite and never",
 		"// rewrite this file; POST /api/config/bake folds them back in here. Settings left at their defaults are omitted.",

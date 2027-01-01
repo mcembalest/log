@@ -11,7 +11,7 @@
 // replyRun resumes the same conversation with the answer.
 import { parseNotify, type JobNotify } from "./job-notify.ts";
 import { admissionBlockers, computeCommand, hostCapacity, shellEnvironment, workerPath } from "./capacity.ts";
-import { installation } from "../server/installation.ts";
+import { currentInstallation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -43,11 +43,25 @@ const CONNECTED_TICK_MS = 15_000;
 const recordCheckMs = () => Number(process.env.LOG_RUN_RECORD_CHECK_MS) || 2_000; // how often a runner checks that its job's record is still there
 const START_MS = 60_000; // a queued job whose window never ran it is failed after this
 const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on. If you open or update a PR, include its URL, head SHA, CI status, and Todo: <id> in DONE: (done building is not done integrating).";
-const AP_KEY_ITEM = installation.claudeWork; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
-export const PERSONAL_KEY_ITEM = installation.claudePersonal; // a contained job's own sign-in on the personal plan
-export const AP_GEMINI_KEY_ITEM = installation.geminiWork; // AP Tier 3 Gemini API key (covered by credits)
-export const PERSONAL_GEMINI_KEY_ITEM = installation.geminiPersonal; // Personal Gemini API key
-export { AP_KEY_ITEM };
+// Worker Keychain item names, read at use time from the home's active installation profile (instance-config.ts), so a
+// profile adopted live stays pending until restart here too, and a restart switches every runner path at once.
+export const apKeyItem = (home?: string): string => currentInstallation(home).claudeWork; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
+export const personalKeyItem = (home?: string): string => currentInstallation(home).claudePersonal; // a contained job's own sign-in on the personal plan
+export const apGeminiKeyItem = (home?: string): string => currentInstallation(home).geminiWork; // AP Tier 3 Gemini API key (covered by credits)
+export const personalGeminiKeyItem = (home?: string): string => currentInstallation(home).geminiPersonal; // Personal Gemini API key
+export const workerKeyItems = (home?: string) => ({ ap: apKeyItem(home), personal: personalKeyItem(home), apGemini: apGeminiKeyItem(home), personalGemini: personalGeminiKeyItem(home) });
+const claudeKeyItem = (account: RunRecord["account"], home?: string): string => (accountOfJob(account) === "personal" ? personalKeyItem(home) : apKeyItem(home));
+const geminiKeyItem = (account: RunRecord["account"], home?: string): string => (accountOfJob(account) === "personal" ? personalGeminiKeyItem(home) : apGeminiKeyItem(home));
+// Which worker sign-ins exist (presence only; never reads a secret's value), for the model picker and readiness checks.
+export const workerReadiness = (home?: string, has: (item: string) => boolean = hasKey) => {
+	const k = workerKeyItems(home);
+	return { workerReady: { ap: has(k.ap), personal: has(k.personal) }, geminiReady: { ap: has(k.apGemini), personal: has(k.personalGemini) } };
+};
+/** @deprecated boot-time snapshots for tests; runtime paths call the accessors above. */
+export const AP_KEY_ITEM = apKeyItem();
+/** @deprecated */ export const PERSONAL_KEY_ITEM = personalKeyItem();
+/** @deprecated */ export const AP_GEMINI_KEY_ITEM = apGeminiKeyItem();
+/** @deprecated */ export const PERSONAL_GEMINI_KEY_ITEM = personalGeminiKeyItem();
 const PI_BIN = join(homedir(), ".local", "bin", "pi");
 export const PI_MODELS_JSON = JSON.stringify({
 	providers: {
@@ -517,7 +531,7 @@ const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; a
 	const personal = accountOfJob(job.account) === "personal";
 	if (isGeminiWorkerModel(modelId)) {
 		const gModel = geminiWorkerModelId(modelId);
-		const keyItem = personal ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
+		const keyItem = personal ? personalGeminiKeyItem(home) : apGeminiKeyItem(home);
 		const piArgs = ["--provider", "google", "--model", gModel, "--mode", "json", "--append-system-prompt", RULES, "-p", ...(job.resume ? ["--session", job.resume] : [])];
 		if (job.contained) {
 			return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--pi", ...piArgs], env: { ...baseEnv, LOG_WORKER_KEY: keyItem }, input: job.prompt };
@@ -538,10 +552,10 @@ const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; a
 	if (conflict) throw new Error(conflict);
 	const model = ["--model", modelId, "--append-system-prompt", RULES];
 	const resume = job.resume ? ["--resume", job.resume] : [];
-	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: { ...baseEnv, LOG_WORKER_KEY: personal ? PERSONAL_KEY_ITEM : AP_KEY_ITEM }, input: job.prompt };
+	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: { ...baseEnv, LOG_WORKER_KEY: personal ? personalKeyItem(home) : apKeyItem(home) }, input: job.prompt };
 	if (personal) baseEnv.CLAUDE_CONFIG_DIR = PERSONAL_CLAUDE_DIR;
 	else {
-		const token = readKey(AP_KEY_ITEM);
+		const token = readKey(apKeyItem(home));
 		if (!token) throw new Error("Missing selected AP Claude worker credential");
 		baseEnv.CLAUDE_CODE_OAUTH_TOKEN = token;
 	}
@@ -979,21 +993,21 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	}
 	if (kind === "agent" && !opts.uncontained) {
 		if (gemini) {
-			const item = job.account === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
+			const item = geminiKeyItem(job.account, home);
 			if (!hasKey(item)) throw new Error(`contained Gemini jobs need Keychain item ${item}`);
 		} else {
-			if (job.account === "personal" && !hasKey(PERSONAL_KEY_ITEM))
-				throw new Error(`contained jobs aren't signed in to the personal plan yet (no Keychain item ${PERSONAL_KEY_ITEM}, from \`CLAUDE_CONFIG_DIR=~/.claude-personal claude setup-token\`); add --uncontained or --account ap`);
-			if (job.account === "ap" && !hasKey(AP_KEY_ITEM))
-				throw new Error(`contained jobs aren't signed in to the AP plan yet (no Keychain item ${AP_KEY_ITEM}, from \`claude setup-token\`); add --uncontained or --account personal`);
+			if (job.account === "personal" && !hasKey(personalKeyItem(home)))
+				throw new Error(`contained jobs aren't signed in to the personal plan yet (no Keychain item ${personalKeyItem(home)}, from \`CLAUDE_CONFIG_DIR=~/.claude-personal claude setup-token\`); add --uncontained or --account ap`);
+			if (job.account === "ap" && !hasKey(apKeyItem(home)))
+				throw new Error(`contained jobs aren't signed in to the AP plan yet (no Keychain item ${apKeyItem(home)}, from \`claude setup-token\`); add --uncontained or --account personal`);
 		}
 		job.contained = { name: containerOf(job), image: opts.image ?? "log-worker", ...(opts.allow?.length && { allow: opts.allow }) };
 	} else if (kind === "agent") {
 		if (gemini) {
-			const item = job.account === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
+			const item = geminiKeyItem(job.account, home);
 			if (!hasKey(item)) throw new Error(`Gemini jobs need Keychain item ${item}`);
-		} else if (job.account === "ap" && !hasKey(AP_KEY_ITEM)) {
-			throw new Error(`uncontained AP jobs need Keychain item ${AP_KEY_ITEM} (from \`claude setup-token\`) so they don't bill your interactive ~/.claude sign-in`);
+		} else if (job.account === "ap" && !hasKey(apKeyItem(home))) {
+			throw new Error(`uncontained AP jobs need Keychain item ${apKeyItem(home)} (from \`claude setup-token\`) so they don't bill your interactive ~/.claude sign-in`);
 		}
 		const repo = toplevel(cwd);
 		if (repo) installHook(repo, home); // a commit it makes names its job
@@ -1086,7 +1100,7 @@ export const openRun = (id: string, home = logHome(), opts?: { host?: string }) 
 	if (isGeminiWorkerModel(job.model)) {
 		const agentDir = ensurePiAgentDir(home);
 		const sessDir = join(home, "jobs", "pi-sessions", job.id);
-		const item = personal ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
+		const item = personal ? personalGeminiKeyItem(home) : apGeminiKeyItem(home);
 		return openWindow(`${job.name} (open)`, job.cwd, [
 			"sh",
 			"-c",
@@ -1103,7 +1117,7 @@ export const openRun = (id: string, home = logHome(), opts?: { host?: string }) 
 	const conflict = workerAccountConflict(accountOfJob(job.account), true);
 	if (conflict) throw new Error(conflict);
 	trustWorktree(job.cwd, personal ? join(PERSONAL_CLAUDE_DIR, ".claude.json") : undefined);
-	return openWindow(`${job.name} (open)`, job.cwd, claudeOpenCommand(job.account, job.progress.sessionId));
+	return openWindow(`${job.name} (open)`, job.cwd, claudeOpenCommand(job.account, job.progress.sessionId, "claude", home));
 };
 
 // The command that resumes a Claude job's conversation interactively, on the plan that paid for it. Personal: its own
@@ -1111,10 +1125,10 @@ export const openRun = (id: string, home = logHome(), opts?: { host?: string }) 
 // is never in argv or on disk and the conversation doesn't fall through to whoever ~/.claude is signed in as.
 export const CLAUDE_OPEN_SCRIPT =
 	`${clearAuth} ${requireKey} export CLAUDE_CODE_OAUTH_TOKEN="$t"; unset t; exec "$2" --no-chrome --resume "$3"`;
-export const claudeOpenCommand = (account: RunRecord["account"], sessionId: string, bin = "claude"): string[] =>
+export const claudeOpenCommand = (account: RunRecord["account"], sessionId: string, bin = "claude", home?: string): string[] =>
 	accountOfJob(account) === "personal"
 		? ["sh", "-c", `${clearAuth} export CLAUDE_CONFIG_DIR="$1"; exec "$2" --no-chrome --resume "$3"`, "_", PERSONAL_CLAUDE_DIR, bin, sessionId]
-		: ["sh", "-c", CLAUDE_OPEN_SCRIPT, "_", AP_KEY_ITEM, bin, sessionId];
+		: ["sh", "-c", CLAUDE_OPEN_SCRIPT, "_", claudeKeyItem(account, home), bin, sessionId];
 
 export const waitRun = async (id: string, home = logHome(), opts?: { timeoutMs?: number }): Promise<RunRecord> => {
 	const store = openStore(home);

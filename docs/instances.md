@@ -27,6 +27,8 @@ Setup installs the locked dependencies and verifies the release's exact Git comm
   instance/                 # optional private git repo (never committed to Log)
     profile.json            # service prefix, Keychain item names, short prompt prefs
     ui.json                 # { "focusRooms": [...] } served at runtime (never baked into web/dist)
+    schemes.json            # optional private color schemes, { "schemes": [...], "defaultPreset"? }
+    mesh.json               # optional Mesh display topology, { "accounts": [...], "devices": [...] }
     plugins/
       personal.ts           # exports createInstance(core) -> { personalPlugins, ... }
       backup.ts             # optional daily backup runner (invoked with LOG_CORE_DIR)
@@ -68,6 +70,32 @@ The file may also export `config`, or a zero-argument factory. It is imported fr
 cue export log.cue --out json > ~/.log-server/config.json
 nix eval --json .#logConfig > ~/.log-server/config.json
 ```
+
+### Instance settings in `log.config.ts`
+
+The non-secret side-files `profile.json`, `ui.json`, `schemes.json` and `mesh.json` can instead be declared in the config source under `instance`:
+
+```ts
+export default defineLog({
+	threads: { model: "NeonApi" },
+	instance: {
+		profile: { workDomain: "example.org", preamble: "You are the user's Log." },
+		ui: { focusRooms: ["12"] },
+		schemes: { schemes: [{ id: "night-desk", base: "studio", label: "Night desk" }], defaultPreset: "night-desk" },
+		mesh: { accounts: [{ id: "laptop-app", label: "Laptop", kind: "mcp" }], devices: [] },
+	},
+});
+```
+
+Each section uses the same rules as its file: `profile` takes only the allowlisted installation fields as non-empty strings, `ui.focusRooms` is a list of strings, `schemes` is a list or `{ schemes?, defaultPreset? }` sanitized like `schemes.json`, and `mesh` keeps display metadata only. Declared in the config source, every section is strict: unknown sections or fields, wrong shapes, and in `mesh` any account or device that is not an object, lacks `id` or `label`, has an unknown `kind` or field, repeats an `id`, or has a link without a `to` or with a `kind` other than `device`, `pwa` or `direct` make the config invalid. The legacy `mesh.json` stays tolerant so existing files keep working: it drops malformed entries instead. The section never enters `values` or the live generations. Bake copies it through unchanged, and a JSON `ConfigIR` envelope from CUE or Nix may carry the same `instance` object.
+
+Precedence is per field: the adopted `log.config.ts` section first, then the side-file, then the built-in default. A field left out falls back to its file. `null` means "not declared here": `instance: null`, a section set to `null` (`ui: null`) or a field set to `null` (`legacyName: null`, `accounts: null`) falls back to its side-file and then the default, and when config layers are composed it also clears what a lower layer declared. A declared empty list, such as `devices: []` above or `focusRooms: []`, shows none even when the side-file has entries.
+
+Reading, compiling, showing (`GET /api/config`, `GET /api/config/file`) or dry-running a bake of the config source never changes what runs. The section is adopted as one immutable snapshot only when a reconcile succeeds: at startup, on `POST /api/config/file` or `POST /api/config/reconcile`, or by a written bake. If the file is invalid, it reports its errors and the adopted snapshot stays exactly as it was. The adopted snapshot is stored in `log.sqlite` (`log_state` store `config-instance`) as two snapshots: `active`, what runs now, and `desired`, what was last adopted. Every fresh process, including the server, CLIs, `scripts/deploy.ts`, the watchdog and workers, reads `active` synchronously on boot without evaluating `log.config.ts`. A home with no adopted snapshot uses the side-files and defaults.
+
+`ui`, `schemes` and `mesh` apply live. `profile` needs a restart because it names the launch identity and the Keychain items that pay for and sign in to models. A live reconcile that changes `profile` records the new value only in `desired`. The running server, and every worker or CLI started after it, keep the `active` profile and report it as pending. The next startup reconcile promotes the desired profile into `active`, so the restarted server and every later process switch at the same time. This also happens when the file is invalid at that restart, because the desired profile compiled cleanly when it was adopted. Worker readiness and key selection in `workers/runner.ts` use `apKeyItem(home)`, `personalKeyItem(home)`, `apGeminiKeyItem(home)` and `personalGeminiKeyItem(home)`. Code reads payer and credential names when it uses them, through `currentInstallation()` and the `installation` view in `server/installation.ts`, and `googleKeyItem()` and the other item helpers in `harness/models.ts`. It does not copy them into constants at import.
+
+`GET /api/config` (`ir.instance`) describes the running snapshot. For each section it shows whether the value comes from `log.config`, the side-file, both, or the default, with field names only. It also reports `applies` (`live` or `restart`), `pendingRestart` when an adopted `profile` change is waiting for a restart, and `pendingFile` when the config file has a valid edit that is not adopted yet. `mcp-grants.json` stays a separate file because it holds token hashes, and no secret or token may appear in a config source.
 
 ## External plugin seam (`createInstance`)
 

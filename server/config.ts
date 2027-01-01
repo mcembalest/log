@@ -14,6 +14,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 import { append, get, getDoc, set as setState, stateDb } from "./state.ts";
 import { logHome } from "./home.ts";
+import { adoptConfigInstance, promotePendingConfigInstance, type ConfigInstance } from "./instance-config.ts";
 import { isSafeColorList, SAFE_COLOR_RE, SAFE_FONT_RE, SAFE_SCHEME_ID_RE, visualSchemesProblem } from "../web/src/lib/visual-tokens.ts";
 import { sidebarConfigProblem } from "../web/src/lib/sidebar-config.ts";
 import { organigramConfigProblem } from "../web/src/lib/organigram-layout.ts";
@@ -603,7 +604,7 @@ export type FileStatus =
 // keys the author changed since, so live edits (generations) to other keys survive restarts.
 const SCRIPT_RE = /\.(?:[cm]?ts|[cm]?js)$/;
 const ADOPTED = "config-source";
-type Authored = { mtime: number; values?: Overrides; error?: string };
+type Authored = { mtime: number; values?: Overrides; instance?: ConfigInstance; error?: string };
 const authoredCache = new Map<string, Authored>();
 export const isAuthoredSource = (path: string): boolean => {
 	if (SCRIPT_RE.test(path)) return true;
@@ -635,7 +636,9 @@ export const loadAuthored = async (home = logHome()): Promise<(Authored & { path
 		const { loadConfigSource } = await import("./define-log.ts");
 		const src = await loadConfigSource(home);
 		if (!src) return undefined;
-		a = src.compiled.ok ? { mtime: src.mtime, values: src.compiled.values } : { mtime: src.mtime, error: src.compiled.errors.join("; ") };
+		a = src.compiled.ok
+			? { mtime: src.mtime, values: src.compiled.values, ...(src.compiled.instance && { instance: src.compiled.instance }) }
+			: { mtime: src.mtime, error: src.compiled.errors.join("; ") };
 	} catch (e) {
 		a = { mtime: existsSync(path) ? statSync(path).mtimeMs : 0, error: e instanceof Error ? e.message : String(e) };
 	}
@@ -699,10 +702,20 @@ export type ReconcileFileOptions = {
 	effects?: (paths: Path[], changes: Change[]) => void | Promise<void>;
 	materializeIfMissing?: boolean;
 	reset?: boolean; // authored source: replace with it whole, dropping live edits, instead of applying the author's delta
+	startup?: boolean; // the boot reconcile: restart-required instance sections (profile) adopt too, instead of waiting
 };
 
 // Explicit reconciliation of the config file through the same validation and effects path as HTTP edits.
-export const reconcileFile = async ({
+// The only place (with a written bake) where a config source's `instance` section starts running: it is adopted when
+// the source compiled cleanly and its values applied; a failed reconcile leaves the adopted snapshot as it was — except
+// that a failed startup reconcile still promotes a profile adopted live before the restart (the single restart boundary).
+export const reconcileFile = async (opts: ReconcileFileOptions = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
+	const res = await reconcileFileOnce(opts);
+	const home = opts.home ?? logHome();
+	if (opts.startup && !res.ok && hasDb(home)) promotePendingConfigInstance(home);
+	return res;
+};
+const reconcileFileOnce = async ({
 	home = logHome(),
 	by = "config.json",
 	why = "loaded from config.json",
@@ -710,6 +723,7 @@ export const reconcileFile = async ({
 	effects,
 	materializeIfMissing = false,
 	reset = false,
+	startup = false,
 }: ReconcileFileOptions = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
 	const generation = latestGeneration(home);
 	if (!hasDb(home)) return { ok: true, changes: [], generation: 0, paths: [], file: inspectFile(home, refuse) };
@@ -717,6 +731,7 @@ export const reconcileFile = async ({
 	if (!existsSync(path)) {
 		if (materializeIfMissing) {
 			writeConfigFile(home, newest(home));
+			adoptConfigInstance(home, undefined, { startup });
 			return { ok: true, changes: [], generation, paths: [], file: inspectFile(home, refuse) };
 		}
 		return { ok: false, stage: "plan", error: `${path}: file not found`, changes: [], generation, file: { path, status: "missing" } };
@@ -725,7 +740,10 @@ export const reconcileFile = async ({
 		const a = await loadAuthored(home);
 		if (!a?.values) return { ok: false, stage: "plan", error: `${path}: ${a?.error ?? "invalid config"}`, changes: [], generation, file: inspectFile(home, refuse) };
 		const res = await applyConfig(authoredAsk(home, path, a.values, reset), { home, by, why, refuse, effects });
-		if (res.ok) adoptAuthored(home, path, a.values, a.mtime);
+		if (res.ok) {
+			adoptAuthored(home, path, a.values, a.mtime);
+			adoptConfigInstance(home, a.instance, { startup });
+		}
 		return { ...res, file: inspectFile(home, refuse) };
 	}
 	let raw: Record<string, unknown>;
@@ -737,6 +755,7 @@ export const reconcileFile = async ({
 		return { ok: false, stage: "plan", error: `${path}: ${e instanceof Error ? e.message : String(e)}`, changes: [], generation, file: inspectFile(home, refuse) };
 	}
 	const res = await applyConfig({ replace: raw }, { home, by, why, refuse, effects });
+	if (res.ok) adoptConfigInstance(home, undefined, { startup }); // plain config.json declares no instance section
 	return { ...res, file: inspectFile(home, refuse) };
 };
 

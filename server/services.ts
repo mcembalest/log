@@ -3,13 +3,13 @@
 // routes (tailscale serve); the edges between them, each with its evidence; the last deploys; and the requests this
 // server heard per caller per minute (hear(), kept in memory for a day). A sampler appends each change (a service up,
 // down, restarted, healthy or not) to ~/.log/services.jsonl, so the explorer can draw a service's history.
-import { installation } from "./installation.ts";
+import { currentInstallation } from "./installation.ts";
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-const PREFIX = installation.launchPrefix; // launchd labels of Log's agents
+const prefix = (): string => currentInstallation().launchPrefix; // launchd labels of Log's agents (read at use time: the active profile)
 const run = promisify(execFile);
 const HOME = process.env.HOME ?? "";
 const AGENTS = join(HOME, "Library/LaunchAgents");
@@ -69,6 +69,7 @@ type Service = { name: string; label: string; state: string; pid?: number; runs?
 const field = (s: string, k: string) => s.match(new RegExp(`^\\t${k} = (.*)$`, "m"))?.[1]?.trim();
 
 async function snapshot(): Promise<Service[]> {
+	const PREFIX = prefix();
 	const uid = String(process.getuid?.() ?? "");
 	const files = existsSync(AGENTS) ? readdirSync(AGENTS).filter((f) => f.startsWith(PREFIX) && f.endsWith(".plist")) : [];
 	const [listen, ps] = await Promise.all([out("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]), out("/bin/ps", ["-A", "-o", "pid=,ppid=,etime="])]);

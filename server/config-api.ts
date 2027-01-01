@@ -17,7 +17,7 @@ import { basename } from "node:path";
 import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
 import { buildActivitySnapshot, type ActivitySnapshot, type WorkspaceTree } from "./activity.ts";
-import { instanceDefaultScheme, instanceSchemes, uiPrefs } from "./installation.ts";
+import { resolveUiPrefs, resolveVisualSchemes } from "./installation.ts";
 import {
 	mergeVisualSchemes,
 	parseVisualSchemes,
@@ -82,7 +82,7 @@ type Options = {
 	threadTitle: (id: number) => string | undefined;
 	tree?: () => WorkspaceTree;
 	currentModel?: () => string | undefined;
-	// Private schemes from <instanceDir>/schemes.json (defaults to installation.ts); injectable for tests.
+	// Private schemes: log.config.ts `instance.schemes`, else <instanceDir>/schemes.json (installation.ts); injectable for tests.
 	instanceSchemes?: readonly VisualScheme[];
 	instanceDefaultScheme?: string;
 	// Public metadata of the registered plugins (plugins.ts manifests()), shown as ConfigRead.plugins when given.
@@ -176,7 +176,7 @@ export const configView = ({
 		file: configFile(home),
 		declarative: exportConfig(home),
 		sync: currentSync,
-		ui: { focusRooms: [...uiPrefs.focusRooms] },
+		ui: { focusRooms: [...resolveUiPrefs(home).focusRooms] },
 		groups: Object.entries(GROUPS).map(([id, g]) => ({ id, ...g })),
 		settings: settingPaths().map((path): ConfigSetting => {
 			const { match: _, problem: __, ...f } = settingDef(path) as SettingDef & { match?: unknown; problem?: unknown };
@@ -258,8 +258,9 @@ const visualRegistry = (home: string, instance: readonly VisualScheme[]): Visual
 	mergeVisualSchemes(instance, parseVisualSchemes(conf("visual.schemes", home), "config"));
 
 const visualState = (o: Options) => {
-	const schemes = visualRegistry(o.home, o.instanceSchemes ?? instanceSchemes);
-	const identity = resolveVisualIdentity(readVisualConfig(o.home, o.instanceDefaultScheme ?? instanceDefaultScheme), schemes);
+	const instance = resolveVisualSchemes(o.home); // held in memory: no disk read
+	const schemes = visualRegistry(o.home, o.instanceSchemes ?? instance.schemes);
+	const identity = resolveVisualIdentity(readVisualConfig(o.home, o.instanceDefaultScheme ?? instance.defaultPreset), schemes);
 	return { schemes, identity };
 };
 
@@ -348,7 +349,8 @@ export const configRoutes = (o: Options): ConfigHandler => {
 		why = `loaded from ${sourceName()}`,
 		materializeIfMissing = false,
 		reset = false,
-	}: { by?: string; why?: string; materializeIfMissing?: boolean; reset?: boolean } = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
+		startup = false,
+	}: { by?: string; why?: string; materializeIfMissing?: boolean; reset?: boolean; startup?: boolean } = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
 		const res = await reconcileFile({
 			home: o.home,
 			by,
@@ -357,6 +359,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			effects: runEffects,
 			materializeIfMissing,
 			reset,
+			startup,
 		});
 		if (res.ok) {
 			if (res.changes.length) {
@@ -377,7 +380,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 	};
 
 	const reconcileStartup = async (): Promise<ApplyOutcome & { file: FileStatus }> => {
-		const fileRes = await reconcileFromFile({ by: sourceName(), why: `loaded from ${sourceName()}`, materializeIfMissing: true });
+		const fileRes = await reconcileFromFile({ by: sourceName(), why: `loaded from ${sourceName()}`, materializeIfMissing: true, startup: true });
 		// Even if config.json had no changes (or was refused), ensure the running model aligns with the active generation.
 		if (o.currentModel) {
 			const live = o.currentModel();

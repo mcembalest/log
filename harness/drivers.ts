@@ -13,7 +13,7 @@ import {
 	anthropicAccount,
 	anthropicKeychainToken,
 	effectiveAnthropicAuth,
-	GOOGLE_KEY_ITEM,
+	googleKeyItem,
 	googleApiKey,
 	type AnthropicAccount,
 	type AnthropicCredentialSource,
@@ -110,7 +110,8 @@ export const claudeCodePayer = (claudeJson = `${homedir()}/.claude.json`) => {
 //   Neon on AI Pro          agy-pro's own log ("authenticated successfully as …", ~/.agy-personal);
 //   Neon on a key           the Keychain item agy-key reads; a key has no email, so its owner is stated here;
 //   Claude Code (workers)   ~/.claude.json oauthAccount.emailAddress.
-const KEY_OWNERS: Record<string, string> = { [installation.geminiWork]: "AP", [installation.geminiPersonal]: "Personal" };
+// Read at use time from the adopted installation snapshot, never frozen at import.
+export const keyOwners = (): Record<string, string> => ({ [installation.geminiWork]: "AP", [installation.geminiPersonal]: "Personal" });
 const fetched = new Map<string, string>();
 const who = (email?: string) => {
 	const a = accountOfEmail(email);
@@ -153,7 +154,10 @@ const agyEmail = () => [...tail(join(homedir(), ".agy-personal/.gemini/antigravi
 const keyItem = () => tail(join(homedir(), ".local/bin/agy-key"), 4000).match(/find-generic-password -s (\S+) -w/)?.[1] ?? "";
 const account = (provider: string, plan: string | undefined, authPath: string) => {
 	if (provider === "anthropic") return { who: who(fetched.get("anthropic")), email: fetched.get("anthropic") ?? "" };
-	if (provider === "google") return { who: KEY_OWNERS[GOOGLE_KEY_ITEM] ?? "", email: `Keychain ${GOOGLE_KEY_ITEM}` };
+	if (provider === "google") {
+		const item = googleKeyItem();
+		return { who: keyOwners()[item] ?? "", email: `Keychain ${item}` };
+	}
 	if (provider === "openai") {
 		const email = jwtEmail(readJson(authPath).openai?.access);
 		return { who: who(email), email: email ?? "" };
@@ -163,7 +167,7 @@ const account = (provider: string, plan: string | undefined, authPath: string) =
 		return { who: who(email), email: email ?? "" };
 	}
 	const item = keyItem();
-	return { who: KEY_OWNERS[item] ?? "", email: item ? `Keychain ${item}` : "" };
+	return { who: keyOwners()[item] ?? "", email: item ? `Keychain ${item}` : "" };
 };
 
 // A Claude worker row's email and how, with what the org probe found: a mismatch is stated in both (and as `warning`)

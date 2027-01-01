@@ -11,7 +11,8 @@ import { append, stateDb } from "../server/state.ts";
 import { readRun, unsettledRuns } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
 import { isJobWakeEvent, watchJobEvents, type JobEventsSpawn } from "./rex-events.ts";
-import { AP_KEY_ITEM, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, detachedBlockRequest, execRun, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, startSweep, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { adoptConfigInstance, forgetActiveConfigInstance } from "../server/instance-config.ts";
+import { AP_KEY_ITEM, apKeyItem, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, detachedBlockRequest, execRun, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, startSweep, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun, workerKeyItems, workerReadiness } from "./runner.ts";
 import { detectWorkerOrphans, pgidAlive } from "./process-tree.ts";
 import { endRunners, runnersOf } from "./test-runners.ts";
 
@@ -1519,4 +1520,38 @@ inHome("execRun settles an unbound agent or a shared Pi auth override without sp
 		assert.equal(result.child, undefined);
 		assert.match(result.result ?? "", account ? /Shared Pi worker auth/ : /account/);
 	}
+});
+
+// Worker key items, readiness and the commands that name a Keychain item follow the home's *active* installation
+// profile at use time: a live profile adoption stays pending here, the next startup adoption switches every path.
+// Synthetic home and profile names; presence is checked through a fake or an empty environment, never the Keychain.
+test("runner readiness and command key items follow the active profile across the restart boundary", (t) => {
+	const home = mkdtempSync(join(tmpdir(), "runner-profile-"));
+	t.after(() => (forgetActiveConfigInstance(home), rmSync(home, { recursive: true, force: true })));
+	stateDb(home);
+	const cwd = join(home, "cwd");
+	mkdirSync(cwd);
+	const profile = (x: string) => ({ claudeWork: `${x}-claude-work`, claudePersonal: `${x}-claude-personal`, geminiWork: `${x}-gemini-work`, geminiPersonal: `${x}-gemini-personal` });
+	const A = profile("a"), B = profile("b");
+	const on = (p: typeof A, what: string) => {
+		assert.deepEqual(workerKeyItems(home), { ap: p.claudeWork, personal: p.claudePersonal, apGemini: p.geminiWork, personalGemini: p.geminiPersonal }, what);
+		const asked: string[] = [];
+		const r = workerReadiness(home, (item) => (asked.push(item), item === p.claudeWork));
+		assert.deepEqual(r, { workerReady: { ap: true, personal: false }, geminiReady: { ap: false, personal: false } }, what);
+		assert.deepEqual(asked, [p.claudeWork, p.claudePersonal, p.geminiWork, p.geminiPersonal], what);
+		assert.equal(apKeyItem(home), p.claudeWork);
+		assert.deepEqual(claudeOpenCommand("ap", "sess", "claude", home).slice(3), ["_", p.claudeWork, "claude", "sess"], what);
+		// A contained AP job's readiness check names the active AP item (no LOG_SECRET_* for it is set, so it is missing).
+		assert.throws(() => startRun({ home, cwd, prompt: "hi", account: "ap" }), new RegExp(`no Keychain item ${p.claudeWork}\\b`), what);
+	};
+	adoptConfigInstance(home, { profile: A }, { startup: true });
+	on(A, "boot on A");
+	adoptConfigInstance(home, { profile: B, ui: { focusRooms: ["1"] } }); // live edit: pending restart
+	on(A, "live edit to B is pending");
+	forgetActiveConfigInstance(home); // a fresh worker process
+	on(A, "fresh process while B is pending");
+	adoptConfigInstance(home, { profile: B, ui: { focusRooms: ["1"] } }, { startup: true }); // restart
+	on(B, "after restart");
+	forgetActiveConfigInstance(home);
+	on(B, "fresh process after restart");
 });

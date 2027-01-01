@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { change } from "./config.ts";
-import { createMeshStream, entryToMeshEvent, parseThinking, parseThirdSender, readMcpClients } from "./mesh-stream.ts";
+import { createMeshStream, entryToMeshEvent, parseThinking, parseThirdSender, readInstanceMesh, readMcpClients } from "./mesh-stream.ts";
+import { adoptConfigInstance, forgetActiveConfigInstance, normalizeInstance } from "./instance-config.ts";
 import {
 	ROLES,
 	membraneThreadsFor,
@@ -397,6 +398,105 @@ describe("mesh-stream", () => {
 			assert.equal(hasTodo.has(25243), true);
 			assert.equal(hasTodo.has(16670), true);
 		} finally {
+			cleanup();
+		}
+	});
+});
+
+describe("instance mesh topology", () => {
+	const declare = (home: string, mesh: unknown) => {
+		const errors: string[] = [];
+		adoptConfigInstance(home, normalizeInstance({ mesh }, errors), { startup: true, persist: false }); // in memory only
+		assert.deepEqual(errors, []);
+	};
+	const withHome = (fn: (home: string) => void) => {
+		const home = mkdtempSync(join(tmpdir(), "log-mesh-instance-"));
+		try {
+			fn(home);
+		} finally {
+			forgetActiveConfigInstance(home);
+			rmSync(home, { recursive: true, force: true });
+		}
+	};
+	const FILE = {
+		accounts: [{ id: "file-acct", label: "File account", kind: "host", secret: "tok_never" }],
+		devices: [{ id: "file-dev", label: "File device", links: [{ to: "file-acct", kind: "direct" }] }],
+	};
+
+	it("reads and sanitizes mesh.json, or nothing when neither source exists", () => {
+		withHome((home) => {
+			assert.deepEqual(readInstanceMesh(home), {});
+			mkdirSync(join(home, "instance"));
+			writeFileSync(join(home, "instance", "mesh.json"), "{ not json");
+			assert.deepEqual(readInstanceMesh(home), {}, "a broken side-file reads as none");
+			writeFileSync(join(home, "instance", "mesh.json"), JSON.stringify(FILE));
+			const m = readInstanceMesh(home);
+			assert.deepEqual(m, {
+				accounts: [{ id: "file-acct", label: "File account", kind: "host" }],
+				devices: [{ id: "file-dev", label: "File device", links: [{ to: "file-acct", kind: "direct" }] }],
+			});
+			assert.ok(!JSON.stringify(m).includes("tok_never"));
+		});
+	});
+
+	it("log.config.ts instance.mesh wins per list; undeclared lists fall back to mesh.json", () => {
+		withHome((home) => {
+			mkdirSync(join(home, "instance"));
+			writeFileSync(join(home, "instance", "mesh.json"), JSON.stringify(FILE));
+			declare(home, { accounts: [{ id: "cfg-acct", label: "  Config   account ", kind: "mcp", clientId: "cfg-client" }] });
+			assert.deepEqual(readInstanceMesh(home), {
+				accounts: [{ id: "cfg-acct", label: "Config account", clientId: "cfg-client", kind: "mcp" }],
+				devices: [{ id: "file-dev", label: "File device", links: [{ to: "file-acct", kind: "direct" }] }],
+			});
+			// A declared empty list shows none, even with the file present.
+			declare(home, { devices: [] });
+			assert.deepEqual(readInstanceMesh(home), { accounts: [{ id: "file-acct", label: "File account", kind: "host" }] });
+			// Declared only, no side-file.
+			rmSync(join(home, "instance", "mesh.json"));
+			declare(home, { devices: [{ id: "cfg-dev", label: "Config device", links: [] }] });
+			assert.deepEqual(readInstanceMesh(home), { devices: [{ id: "cfg-dev", label: "Config device", links: [] }] });
+			forgetActiveConfigInstance(home);
+			assert.deepEqual(readInstanceMesh(home), {});
+		});
+	});
+
+	it("an authored mesh is strict (malformed entries are errors, nothing adopted); mesh.json stays tolerant", () => {
+		withHome((home) => {
+			mkdirSync(join(home, "instance"));
+			writeFileSync(join(home, "instance", "mesh.json"), JSON.stringify({ ...FILE, accounts: [...FILE.accounts, { id: "no-label" }, "junk"] }));
+			declare(home, { accounts: [{ id: "cfg-acct", label: "Config account" }] });
+			const before = readInstanceMesh(home);
+			for (const mesh of [
+				{ accounts: [{ id: "no-label" }] },
+				{ accounts: [{ id: "a", label: "A", kind: "bridge" }] },
+				{ accounts: ["junk"] },
+				{ devices: [{ id: "d", label: "D", links: [{ to: "x", kind: "wormhole" }] }] },
+				{ devices: [{ id: "d", label: "D", links: [{ kind: "pwa" }] }] },
+			]) {
+				const errors: string[] = [];
+				const section = normalizeInstance({ mesh }, errors);
+				assert.match(errors.join("; "), /^instance\.mesh: /, JSON.stringify(mesh));
+				assert.equal(section, undefined, "the broken section is dropped, and the compile is not ok");
+			}
+			assert.deepEqual(readInstanceMesh(home), before, "nothing was adopted");
+			assert.deepEqual(before.devices, [{ id: "file-dev", label: "File device", links: [{ to: "file-acct", kind: "direct" }] }], "the tolerant file still fills undeclared lists");
+		});
+	});
+
+	it("the snapshot carries the declared topology", () => {
+		const { home, cleanup } = makeTempHome();
+		try {
+			declare(home, { accounts: [{ id: "cfg-acct", label: "Config account" }] });
+			const stream = createMeshStream({ home, pollMs: 60_000 });
+			try {
+				const snap = stream.snapshot();
+				assert.deepEqual(snap.accounts, [{ id: "cfg-acct", label: "Config account" }]);
+				assert.equal(snap.devices, undefined);
+			} finally {
+				stream.close();
+			}
+		} finally {
+			forgetActiveConfigInstance(home);
 			cleanup();
 		}
 	});

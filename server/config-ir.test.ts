@@ -6,9 +6,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkConstraints, compileConfigIR, composeConfigs, renderLogConfigTs } from "./config-ir.ts";
-import { bakeLogConfig, DEFINE_LOG_MODULE, defineLog, definePlugin, loadConfigSource, resolveConfigFile } from "./define-log.ts";
+import { bakeLogConfig, configSourceMeta, DEFINE_LOG_MODULE, defineLog, definePlugin, loadConfigSource, resolveConfigFile } from "./define-log.ts";
+import { activeConfigInstance, adoptConfigInstance, forgetActiveConfigInstance, getConfigInstance, normalizeInstance, sanitizeMesh } from "./instance-config.ts";
 import { configRoutes } from "./config-api.ts";
 import { conf, configFile, exportConfig, generations, inspectFile, inspectFileAsync, reconcileFile } from "./config.ts";
+import { get as getState, set as setState } from "./state.ts";
 
 const tempHome = (t: { after: (fn: () => void) => void }, db = true): string => {
 	const home = mkdtempSync(join(tmpdir(), "log-config-ir-"));
@@ -433,4 +435,288 @@ test("bake leaves a linked source and an independently selected output untouched
 		if (prior.home === undefined) delete process.env.LOG_HOME; else process.env.LOG_HOME = prior.home;
 		if (prior.config === undefined) delete process.env.LOG_CONFIG; else process.env.LOG_CONFIG = prior.config;
 	}
+});
+
+// ── instance: the non-secret side-files (profile, ui, schemes, mesh) as a declarative section ──────────────────────────
+const INSTANCE = {
+	profile: { workDomain: "example.org", legacyName: "Demo", preamble: "You are a test Log." },
+	ui: { focusRooms: ["12", "7"] },
+	schemes: { schemes: [{ id: "night-desk", base: "studio", label: "Night desk", scale: 0.95 }], defaultPreset: "night-desk" },
+	mesh: {
+		accounts: [{ id: "laptop-app", label: "  Laptop   app ", kind: "mcp" }],
+		devices: [{ id: "phone", label: "Phone", links: [{ to: "laptop-app", kind: "pwa" }] }],
+	},
+} as const;
+
+test("instance: validated and sanitized with the side-file rules; absent leaves ConfigIR v1 untouched", () => {
+	const c = compileConfigIR(defineLog({ ...NESTED, instance: INSTANCE as never }));
+	assert.equal(c.ok, true, c.errors.join("; "));
+	assert.deepEqual(c.values, FLAT, "instance never enters values");
+	assert.deepEqual(c.instance?.profile, INSTANCE.profile);
+	assert.deepEqual(c.instance?.ui, { focusRooms: ["12", "7"] });
+	assert.equal(c.instance?.schemes?.defaultPreset, "night-desk");
+	assert.deepEqual(c.instance?.schemes?.schemes?.map((s) => [s.id, s.label, s.scale, s.source]), [["night-desk", "Night desk", 0.95, "instance"]]);
+	// Mesh: strings collapsed and clipped.
+	assert.deepEqual(c.instance?.mesh, {
+		accounts: [{ id: "laptop-app", label: "Laptop app", kind: "mcp" }],
+		devices: [{ id: "phone", label: "Phone", links: [{ to: "laptop-app", kind: "pwa" }] }],
+	});
+
+	// Without an instance section, nothing changes: no key, same values as before.
+	const plain = compileConfigIR(defineLog(NESTED));
+	assert.equal(Object.hasOwn(plain, "instance"), false);
+	assert.equal(Object.hasOwn(defineLog(NESTED), "instance"), false);
+	// Empty sections drop out.
+	assert.equal(compileConfigIR({ instance: { profile: {}, ui: {}, mesh: {} } }).instance, undefined);
+
+	// Rejections: unknown profile fields (e.g. a raw secret), blanks where a default exists, bad service prefix,
+	// non-strings, unknown sections and fields, wrong shapes, unsafe scheme ids.
+	const bad = (instance: unknown, re: RegExp) => {
+		const r = compileConfigIR({ instance });
+		assert.equal(r.ok, false, JSON.stringify(instance));
+		assert.match(r.errors.join("; "), re);
+		return r;
+	};
+	bad({ profile: { token: "secret" } }, /instance\.profile: Invalid installation field: token/);
+	bad({ profile: { claudeWork: " " } }, /instance\.profile: Empty installation field: claudeWork/);
+	bad({ profile: { launchPrefix: "../" } }, /instance\.profile: Invalid service prefix/);
+	bad({ profile: { legacyName: 2 } }, /Invalid installation field: legacyName/);
+	bad({ profile: { preamble: "a\0b" } }, /Invalid installation field: preamble/);
+	bad({ grants: [] }, /instance\.grants: no such section/);
+	bad({ ui: { focusRooms: [1] } }, /instance\.ui: Invalid focusRooms/);
+	bad({ ui: { theme: "x" } }, /instance\.ui: Invalid UI preferences field: theme/);
+	bad({ schemes: { defaultPreset: "../x" } }, /instance\.schemes: Invalid defaultPreset/);
+	bad({ schemes: { schemes: "x" } }, /instance\.schemes: Expected a schemes array/);
+	bad({ schemes: "x" }, /instance\.schemes: Expected a schemes array/);
+	bad({ mesh: { accounts: "x" } }, /instance\.mesh: Invalid mesh accounts: must be a list/);
+	bad({ mesh: { grants: [] } }, /instance\.mesh: Invalid mesh field: grants/);
+	// Authored mesh is strict: every malformed entry fails the compile instead of being dropped.
+	bad({ mesh: { accounts: [{ id: "a", label: "A", token: "never-kept" }] } }, /instance\.mesh: accounts\[0\]\.token: no such field/);
+	bad({ mesh: { accounts: [{ id: "no-label" }] } }, /instance\.mesh: accounts\[0\]\.label: required/);
+	bad({ mesh: { accounts: [{ label: "No id" }] } }, /instance\.mesh: accounts\[0\]\.id: required/);
+	bad({ mesh: { accounts: ["laptop"] } }, /instance\.mesh: accounts\[0\]: must be an object/);
+	bad({ mesh: { accounts: [{ id: "a", label: "A", kind: "bridge" }] } }, /instance\.mesh: accounts\[0\]\.kind: must be one of mcp, host, unconnected/);
+	bad({ mesh: { accounts: [{ id: "a", label: "A", sub: 3 }] } }, /instance\.mesh: accounts\[0\]\.sub: must be a non-empty string/);
+	bad({ mesh: { accounts: [{ id: "a", label: "A" }, { id: "a", label: "B" }] } }, /instance\.mesh: accounts\[1\]\.id: duplicate id "a"/);
+	bad({ mesh: { devices: [{ id: "d", label: "D", links: "x" }] } }, /instance\.mesh: devices\[0\]\.links: must be a list/);
+	bad({ mesh: { devices: [{ id: "d", label: "D", links: [{ to: "x", kind: "wormhole" }] }] } }, /instance\.mesh: devices\[0\]\.links\[0\]\.kind: must be one of device, pwa, direct/);
+	bad({ mesh: { devices: [{ id: "d", label: "D", links: [{ kind: "pwa" }] }] } }, /instance\.mesh: devices\[0\]\.links\[0\]\.to: required/);
+	bad({ mesh: { devices: [{ id: "d", label: "D", links: [{ to: 7, kind: "pwa" }] }] } }, /links\[0\]\.to: required/);
+	bad({ mesh: { devices: [{ id: "d", label: "D", links: ["x"] }] } }, /instance\.mesh: devices\[0\]\.links\[0\]: must be an object/);
+	bad({ mesh: { devices: [{ id: "d", label: "D", links: [{ to: "x", kind: "pwa", via: "y" }] }] } }, /links\[0\]\.via: no such field/);
+	// The same entries in a legacy mesh.json are tolerated for migration: dropped, never fatal.
+	assert.deepEqual(
+		sanitizeMesh({
+			accounts: [{ id: "a", label: "A", token: "never-kept", kind: "bridge" }, { id: "no-label" }, "laptop"],
+			devices: [{ id: "d", label: "D", links: [{ to: "x", kind: "wormhole" }, "y", { to: "ok", kind: "pwa" }] }],
+		}),
+		{ accounts: [{ id: "a", label: "A" }], devices: [{ id: "d", label: "D", links: [{ to: "ok", kind: "pwa" }] }] },
+	);
+	bad("x", /instance: must be an object/);
+	// One bad section doesn't hide the good ones from the IR, but the config is not ok.
+	const mixed = bad({ profile: { token: "x" }, ui: { focusRooms: ["3"] } }, /token/);
+	assert.deepEqual(mixed.instance, { ui: { focusRooms: ["3"] } });
+	// null resets: a null section or field is not declared, so it falls back to its side-file, then the default.
+	const reset = compileConfigIR({ instance: { profile: { legacyName: null, workDomain: "x.example" }, ui: null, schemes: { defaultPreset: null, schemes: null }, mesh: { accounts: null, devices: [] } } });
+	assert.equal(reset.ok, true, reset.errors.join("; "));
+	assert.deepEqual(reset.instance, { profile: { workDomain: "x.example" }, mesh: { devices: [] } });
+	assert.equal(compileConfigIR({ instance: null }).instance, undefined);
+	assert.equal(compileConfigIR({ instance: { profile: null, ui: { focusRooms: null } } }).instance, undefined);
+	// Scheme entries are sanitized like schemes.json: unsafe ids skipped, a bare list accepted.
+	assert.deepEqual(compileConfigIR({ instance: { schemes: [{ id: "Bad Id" }, { id: "ok-one" }] } }).instance?.schemes?.schemes?.map((s) => s.id), ["ok-one"]);
+});
+
+test("instance: composeConfigs layers field by field, null clears back to the side-file", () => {
+	const base = defineLog({ threads: { model: "Fable" }, instance: { profile: { workDomain: "a.example", preamble: "base" }, ui: { focusRooms: ["1"] }, mesh: { devices: [{ id: "d", label: "D", links: [] }] } } });
+	const overlay = { instance: { profile: { workDomain: "b.example", preamble: null }, ui: null, mesh: { accounts: [] } } };
+	const more = { instance: { schemes: [{ id: "extra" }] } };
+	const composed = composeConfigs(base, overlay, more);
+	assert.deepEqual(composeConfigs(base, overlay, more), composed, "pure and deterministic");
+	assert.deepEqual(composed.instance, {
+		profile: { workDomain: "b.example" },
+		mesh: { devices: [{ id: "d", label: "D", links: [] }], accounts: [] },
+		schemes: { schemes: [{ id: "extra" }] },
+	});
+	const c = compileConfigIR(composed);
+	assert.equal(c.ok, true, c.errors.join("; "));
+	assert.deepEqual(c.values, { "threads.model": "Fable" });
+	assert.deepEqual(c.instance?.mesh?.accounts, [], "a declared empty list is kept: it shows none");
+	assert.equal(c.instance?.ui, undefined);
+	// Layers without instance compose exactly as before.
+	assert.equal(Object.hasOwn(composeConfigs(defineLog(NESTED), { limits: { gates: 3 } }), "instance"), false);
+	assert.throws(() => composeConfigs({ instance: { ui: 3 } }), /composeConfigs: instance\.ui: must be an object/);
+});
+
+test("instance: CUE/Nix JSON envelopes carry the same section as defineLog", async (t) => {
+	const ts = compileConfigIR(defineLog({ ...NESTED, instance: INSTANCE as never }));
+	const cue = compileConfigIR(JSON.parse(JSON.stringify({ version: 1, sourceKind: "cue", values: NESTED, instance: INSTANCE })));
+	const nix = compileConfigIR(JSON.parse(JSON.stringify({ version: 1, sourceKind: "nix", values: FLAT, instance: INSTANCE })));
+	assert.equal(cue.ok && nix.ok, true, [...cue.errors, ...nix.errors].join("; "));
+	assert.deepEqual(cue.instance, ts.instance);
+	assert.deepEqual(nix.instance, ts.instance);
+	assert.deepEqual(nix.values, ts.values);
+	assert.equal(compileConfigIR({ version: 1, values: {}, instance: { nope: 1 } }).ok, false);
+	// Loaded from config.json the envelope compiles to the same section; loading alone adopts nothing.
+	const home = tempHome(t, false);
+	writeFileSync(join(home, "config.json"), JSON.stringify({ version: 1, sourceKind: "nix", values: FLAT, instance: INSTANCE }));
+	const loaded = await loadConfigSource(home);
+	assert.equal(loaded?.compiled.sourceKind, "nix");
+	assert.deepEqual(loaded?.compiled.instance, ts.instance);
+	assert.equal(getConfigInstance(home), undefined, "compiling is pure");
+});
+
+test("instance: renderLogConfigTs renders it deterministically and bake round-trips it", async (t) => {
+	const normalized = normalizeInstance(INSTANCE, []);
+	const src = renderLogConfigTs(FLAT, { importFrom: DEFINE_LOG_MODULE, instance: INSTANCE as never });
+	assert.equal(renderLogConfigTs({ ...FLAT }, { importFrom: DEFINE_LOG_MODULE, instance: normalized }), src, "deterministic, raw or sanitized");
+	assert.match(src, /\n\tinstance: \{\n\t\tprofile: \{\n\t\t\tworkDomain: "example\.org",/);
+	assert.ok(src.indexOf("threads: {") < src.indexOf("instance: {"), "after the settings");
+	assert.match(renderLogConfigTs(FLAT, { instance: { mesh: { accounts: [{ id: "a", label: "  A  b " }] } } }), /label: "A b"/, "rendered sanitized");
+	assert.ok(!renderLogConfigTs(FLAT, { instance: { ui: {}, profile: {} } }).includes("instance"), "empty sections omitted");
+	assert.ok(!renderLogConfigTs(FLAT).includes("instance"), "absent: unchanged output");
+	assert.throws(() => renderLogConfigTs({}, { instance: { profile: { token: "x" } } as never }), /renderLogConfigTs: instance\.profile/);
+
+	const home = tempHome(t);
+	writeFileSync(join(home, "log.config.ts"), src);
+	const loaded = await loadConfigSource(home);
+	assert.ok(loaded, "log.config.ts loaded");
+	assert.equal(loaded.compiled.ok, true, loaded.compiled.errors.join("; "));
+	assert.deepEqual(loaded.compiled.instance, normalized);
+	assert.equal(getConfigInstance(home), undefined, "a clean compile alone publishes nothing");
+
+	// Bake keeps the section as written (it is not part of the live generations) and the result loads back the same.
+	const dry = await bakeLogConfig(home, { dryRun: true });
+	assert.equal(dry.ok, true, dry.errors.join("; "));
+	assert.match(dry.source, /instance: \{/);
+	assert.equal(getConfigInstance(home), undefined, "a dry run publishes nothing");
+	const baked = await bakeLogConfig(home);
+	assert.equal(baked.written, true);
+	assert.deepEqual((await loadConfigSource(home))?.compiled.instance, normalized);
+	assert.deepEqual(getConfigInstance(home)?.ui, normalized?.ui, "a written bake adopts what it wrote");
+});
+
+test("instance: only a clean reconcile adopts the section; reads, failures and status never change it", async (t) => {
+	const home = tempHome(t);
+	const ts = join(home, "log.config.ts");
+	const live = () => ({ ...activeConfigInstance(home) });
+	writeFileSync(ts, tsSource(`{ instance: { profile: { legacyName: "Secretive" }, ui: { focusRooms: ["4"] } } }`));
+	await loadConfigSource(home);
+	assert.equal(getConfigInstance(home), undefined, "loading adopts nothing");
+	assert.equal((await reconcileFile({ home, startup: true })).ok, true);
+	const adopted = getConfigInstance(home);
+	assert.deepEqual(adopted, { profile: { legacyName: "Secretive" }, ui: { focusRooms: ["4"] } });
+	assert.ok(Object.isFrozen(adopted) && Object.isFrozen(adopted?.ui?.focusRooms), "immutable snapshot");
+	mkdirSync(join(home, "instance"));
+	writeFileSync(join(home, "instance", "ui.json"), JSON.stringify({ focusRooms: ["9"] }));
+	writeFileSync(join(home, "instance", "mesh.json"), JSON.stringify({ devices: [] }));
+	const meta = await configSourceMeta(home);
+	const sec = (source: string, declared: string[], applies = "live") => ({ source, declared, applies, pendingRestart: false, pendingFile: false });
+	assert.deepEqual(meta.instance, {
+		profile: sec("log.config", ["legacyName"], "restart"),
+		ui: sec("log.config+side-file", ["focusRooms"]),
+		schemes: sec("default", []),
+		mesh: sec("side-file", []),
+	});
+	assert.ok(!JSON.stringify(meta.instance).includes("Secretive"), "never values");
+	// An invalid edit: loading, status, dry-run bake and reconcile all report it and leave the snapshot untouched.
+	const before = live();
+	writeFileSync(ts, tsSource(`{ instance: { profile: { token: "x" }, ui: { focusRooms: ["8"] } } }`));
+	assert.equal((await loadConfigSource(home))?.compiled.ok, false);
+	assert.match((await configSourceMeta(home)).errors.join("; "), /instance\.profile: Invalid installation field: token/);
+	assert.equal((await bakeLogConfig(home, { dryRun: true })).ok, false);
+	assert.equal((await reconcileFile({ home })).ok, false);
+	assert.deepEqual(live(), before);
+	assert.equal(activeConfigInstance(home).instance, before.instance, "the very same snapshot object");
+	// A clean but not yet reconciled edit is reported as pending, never shown as running.
+	writeFileSync(ts, tsSource(`{ instance: { profile: { legacyName: "Secretive" }, ui: { focusRooms: ["5"] } } }`));
+	const pending = await configSourceMeta(home);
+	assert.equal(pending.instance.ui.pendingFile, true);
+	assert.equal(pending.instance.profile.pendingFile, false);
+	assert.deepEqual(getConfigInstance(home)?.ui, { focusRooms: ["4"] });
+	assert.equal((await reconcileFile({ home })).ok, true);
+	assert.deepEqual(getConfigInstance(home)?.ui, { focusRooms: ["5"] });
+	// A clean source without the section adopts "none": side-files and defaults apply again.
+	writeFileSync(ts, tsSource(`{ threads: { model: "Fable" } }`));
+	assert.equal((await reconcileFile({ home, startup: true })).ok, true);
+	assert.equal(getConfigInstance(home), undefined);
+	// The adoption is persisted: a process that hasn't reconciled boots on the last adopted snapshot.
+	writeFileSync(ts, tsSource(`{ instance: { ui: { focusRooms: ["6"] } } }`));
+	assert.equal((await reconcileFile({ home })).ok, true);
+	forgetActiveConfigInstance(home);
+	assert.deepEqual(getConfigInstance(home), { ui: { focusRooms: ["6"] } });
+	unlinkSync(ts);
+	assert.equal(await loadConfigSource(home), undefined);
+	assert.deepEqual(getConfigInstance(home), { ui: { focusRooms: ["6"] } }, "a missing source is a read, not an adoption");
+});
+
+test("instance: a live adoption holds a changed profile until restart and flags it; ui and mesh apply live", async (t) => {
+	const home = tempHome(t);
+	adoptConfigInstance(home, { profile: { claudeWork: "boot-claude" }, ui: { focusRooms: ["1"] } }, { startup: true });
+	const next = adoptConfigInstance(home, { profile: { claudeWork: "new-claude" }, ui: { focusRooms: ["2"] }, mesh: { devices: [] } });
+	assert.deepEqual(next.instance, { profile: { claudeWork: "boot-claude" }, ui: { focusRooms: ["2"] }, mesh: { devices: [] } });
+	assert.deepEqual(next.pendingRestart, ["profile"]);
+	assert.deepEqual(next.declared?.profile, { claudeWork: "new-claude" });
+	writeFileSync(join(home, "log.config.ts"), tsSource(`{ instance: { profile: { claudeWork: "new-claude" }, ui: { focusRooms: ["2"] }, mesh: { devices: [] } } }`));
+	const meta = await configSourceMeta(home);
+	assert.equal(meta.instance.profile.pendingRestart, true);
+	assert.equal(meta.instance.profile.pendingFile, false, "the file matches what was adopted");
+	assert.equal(meta.instance.ui.pendingRestart, false);
+	// Removing a profile live also waits. A fresh process (worker, CLI) boots on the persisted *active* snapshot, so it
+	// keeps the held profile and reports the same pending restart; only a startup reconcile promotes the desired one.
+	assert.deepEqual(adoptConfigInstance(home, { ui: { focusRooms: ["3"] } }).instance, { profile: { claudeWork: "boot-claude" }, ui: { focusRooms: ["3"] } });
+	forgetActiveConfigInstance(home);
+	assert.deepEqual(activeConfigInstance(home).instance, { profile: { claudeWork: "boot-claude" }, ui: { focusRooms: ["3"] } });
+	assert.deepEqual(activeConfigInstance(home).declared, { ui: { focusRooms: ["3"] } });
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, ["profile"]);
+	const restarted = adoptConfigInstance(home, activeConfigInstance(home).declared, { startup: true });
+	assert.deepEqual(restarted.instance, { ui: { focusRooms: ["3"] } });
+	assert.deepEqual(restarted.pendingRestart, []);
+	forgetActiveConfigInstance(home);
+	assert.deepEqual(activeConfigInstance(home).instance, { ui: { focusRooms: ["3"] } }, "after the restart every fresh process runs it");
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, []);
+});
+
+test("instance: active and desired persist separately; only a startup reconcile crosses the restart boundary", async (t) => {
+	const home = tempHome(t);
+	const ts = join(home, "log.config.ts");
+	const A = { claudeWork: "a-claude-work", claudePersonal: "a-claude-personal", geminiWork: "a-gemini-work", geminiPersonal: "a-gemini-personal", preamble: "Profile A.", cloudflareAccount: "acct-a" };
+	const B = { claudeWork: "b-claude-work", claudePersonal: "b-claude-personal", geminiWork: "b-gemini-work", geminiPersonal: "b-gemini-personal", preamble: "Profile B.", cloudflareAccount: "acct-b" };
+	const row = () => getState("config-instance", "", undefined, home) as { active: any; desired: any; at: number };
+	writeFileSync(ts, tsSource(`{ instance: { profile: ${JSON.stringify(A)}, ui: { focusRooms: ["1"] } } }`));
+	assert.equal((await reconcileFile({ home, startup: true })).ok, true);
+	assert.deepEqual(row().active, row().desired, "startup: active and desired agree");
+	assert.deepEqual(row().active.profile, A);
+	// Live edit to B (with a ui change): ui goes active, profile A stays active, B is desired only.
+	writeFileSync(ts, tsSource(`{ instance: { profile: ${JSON.stringify(B)}, ui: { focusRooms: ["2"] } } }`));
+	assert.equal((await reconcileFile({ home })).ok, true);
+	assert.deepEqual(row().active, { profile: A, ui: { focusRooms: ["2"] } });
+	assert.deepEqual(row().desired, { profile: B, ui: { focusRooms: ["2"] } });
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, ["profile"]);
+	assert.equal((await configSourceMeta(home)).instance.profile.pendingRestart, true);
+	// Another live reconcile (same process or a fresh one) never promotes B.
+	forgetActiveConfigInstance(home);
+	assert.equal((await reconcileFile({ home })).ok, true);
+	assert.deepEqual(getConfigInstance(home)?.profile, A);
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, ["profile"]);
+	// Restart: a fresh process's startup reconcile promotes B atomically.
+	forgetActiveConfigInstance(home);
+	assert.deepEqual(getConfigInstance(home)?.profile, A, "before its startup reconcile a fresh process is still on A");
+	assert.equal((await reconcileFile({ home, startup: true })).ok, true);
+	assert.deepEqual(getConfigInstance(home)?.profile, B);
+	assert.deepEqual(row().active, row().desired);
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, []);
+	// A restart onto an invalid file still promotes a profile that was adopted (cleanly) before it.
+	writeFileSync(ts, tsSource(`{ instance: { profile: ${JSON.stringify(A)}, ui: { focusRooms: ["2"] } } }`));
+	assert.equal((await reconcileFile({ home })).ok, true);
+	assert.deepEqual(getConfigInstance(home)?.profile, B);
+	writeFileSync(ts, tsSource(`{ instance: { profile: { token: "x" } } }`));
+	forgetActiveConfigInstance(home);
+	assert.equal((await reconcileFile({ home, startup: true })).ok, false);
+	assert.deepEqual(getConfigInstance(home)?.profile, A);
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, []);
+	// A row persisted before the split ({ instance }) reads as active = desired.
+	setState("config-instance", "", { instance: { profile: B }, at: 1 }, home, 1);
+	forgetActiveConfigInstance(home);
+	assert.deepEqual(getConfigInstance(home)?.profile, B);
+	assert.deepEqual(activeConfigInstance(home).pendingRestart, []);
 });
