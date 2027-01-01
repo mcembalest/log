@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Todos, type TodosDoc } from "../todos/todos.ts";
-import { AP_KEY_ITEM, kickDependents, startRun, stopRun, sweepRuns, waitRun, replyRun, type RunRecord, type StartRunOptions } from "../workers/runner.ts";
+import { AP_KEY_ITEM, kickDependents, startRun, stopRun, sweepRuns, waitRun, replyRun, resumeRun, answerRun, type RunRecord, type StartRunOptions } from "../workers/runner.ts";
 import { createSignalBroker } from "../harness/signals.ts";
 import { openStore } from "../workers/jobs-store.ts";
 import { noticeJob } from "../workers/job-notify.ts";
@@ -608,15 +608,17 @@ test("a passive job never wakes anyone, through asking, a reply, a stop and a re
 
 	// Answered: the same job goes on, and a retried submit is still that job.
 	writeFileSync(join(r.home, "say"), "DONE: used main");
-	replyRun(id, "main", r.home);
+	answerRun(id, "main", r.home, { attempt: 1 });
 	assert.equal((await r.call("job_submit", ask())).id, id);
 	await waitRun(id, r.home, { timeoutMs: 10_000 });
 	await n.sweep();
 	assert.deepEqual([(await receipt()).state, (await receipt()).reported], ["completed", "used main"]);
 
-	// Resumed after it ended, then stopped.
+	// A plain reply to a job that ended is refused and starts nothing; an explicit resume goes on, then is stopped.
 	writeFileSync(join(r.home, "hold"), "");
-	replyRun(id, "one more thing", r.home);
+	assert.throws(() => replyRun(id, "one more thing", r.home), /reply refused: .*"reason":"terminal"/);
+	assert.equal(starts(r.home), 2);
+	resumeRun(id, "one more thing", r.home, { attempt: 2 });
 	for (let i = 0; i < 100 && starts(r.home) < 3; i++) await new Promise((ok) => setTimeout(ok, 50));
 	assert.equal((await receipt()).state, "running");
 	stopRun(id, r.home);
@@ -648,7 +650,7 @@ test("a fail job wakes its thread when it asks, and only leaves a receipt when i
 	assert.equal(n.receipts().length, 0);
 
 	writeFileSync(join(r.home, "say"), "DONE: used main");
-	replyRun(id, "main", r.home);
+	answerRun(id, "main", r.home, { attempt: 1 });
 	await waitRun(id, r.home, { timeoutMs: 10_000 });
 	n.wakes.length = 0;
 	await n.sweep();

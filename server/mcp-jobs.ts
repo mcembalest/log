@@ -22,7 +22,7 @@ import { containerName } from "../workers/jobs-shared.ts";
 import { dataCwd } from "../workers/jobs-worktree.ts";
 import { JOB_NOTIFY } from "../workers/job-notify.ts";
 import { kickSoon, startRun, waitingReason, type RunRecord } from "../workers/runner.ts";
-import { findKeyedRun, readRun } from "./runs.ts";
+import { findKeyedRun, readRun, readRunAttemptGate } from "./runs.ts";
 import { placePath } from "./places.ts";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -124,6 +124,7 @@ export function receiptOf(job: RunRecord, home: string, extra: { replayed?: bool
 	job = receiptProgress(job, home);
 	const status = job.outcome === "waiting" ? (readRun(job.id, home)?.status ?? "waiting") : job.outcome;
 	const ended = job.end !== undefined;
+	const attempt = readRunAttemptGate(job.id, home)?.attempt;
 	const state: JobState = job.outcome === "asking" ? "asking" : ended ? "completed" : status === "running" ? "running" : status === "waiting" ? "admitted" : "queued";
 	const launched = job.events.find((e) => e.kind === "admitted")?.at;
 	const started = job.runs[0]?.start ?? job.start;
@@ -135,6 +136,7 @@ export function receiptOf(job: RunRecord, home: string, extra: { replayed?: bool
 		...(extra.nonce && { nonce: extra.nonce }),
 		...(extra.replayed !== undefined && { replayed: extra.replayed }),
 		state,
+		...(attempt !== undefined && { attempt }),
 		...(state === "completed" && { outcome: job.outcome }),
 		...(ended && job.result && { reported: redact(job.result) }),
 		...(reason && { reason: redact(reason) }),

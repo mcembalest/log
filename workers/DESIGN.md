@@ -6,8 +6,9 @@ A job is one program Rex starts, with one record. Nothing is typed into a termin
    Rex session `jobs` running `runner.ts exec JOB`.
 2. That program runs Claude with the prompt on its stdin and its structured output back (`claude -p --output-format
    stream-json`), or a shell command. It writes the record as it goes: turns, tokens, cost, the last thing it did.
-3. The last line says how it ended: `DONE:`, `FAILED:`, or `ASK:` with a question. `rexcel reply JOB 'text'` answers it,
-   in the same conversation; `rexcel open JOB` puts that conversation in a terminal for the user (not for a contained job).
+3. The last line says how it ended: `DONE:`, `FAILED:`, or `ASK:` with a question. Read the attempt with `rexcel status JOB`.
+   `rexcel answer JOB 'text' --attempt N` answers that ASK in the same conversation.
+   `rexcel reply JOB 'text' --attempt N` steers only that attempt; `rexcel resume JOB 'text' --attempt N` explicitly continues an ended job. `rexcel open JOB` puts that conversation in a terminal for the user (not for a contained job).
 4. The server looks at open records every 3 seconds. It tells the thread that set the job how it ended, once, and
    starts the jobs that were waiting for it (`--after`). A job whose program died is closed FAILED.
 

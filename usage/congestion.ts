@@ -344,10 +344,10 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 
 			for (const it of awaitingDelivery.items) {
 				if (it.outcomeClass === "failed") push(it, "awaiting_delivery", "failed awaiting delivery", `inspect \`rexcel log ${it.id}\` and resolve or retry`, "failed");
-				else if (it.outcomeClass === "asking") push(it, "awaiting_delivery", "asking awaiting delivery", `reply with \`rexcel reply ${it.id} "..."\` or route to Todos gate${it.todo ? ` (todo:${it.todo})` : ""} if user input is needed`, "asking");
+				else if (it.outcomeClass === "asking") push(it, "awaiting_delivery", "asking awaiting delivery", `read \`rexcel status ${it.id}\`, then \`rexcel answer ${it.id} "..." --attempt N\` or route to Todos gate${it.todo ? ` (todo:${it.todo})` : ""} if user input is needed`, "asking");
 				else if (it.deliveryAttempts >= 2 || it.ageMs >= th.deliveryStallMs) push(it, "awaiting_delivery", "stalled delivery", `inspect \`rexcel status ${it.id}\` and deliver/land its result`);
 			}
-			for (const it of askingOpen.items) push(it, "asking", "waiting on owner reply", `reply with \`rexcel reply ${it.id} "..."\` or route to Todos gate${it.todo ? ` (todo:${it.todo})` : ""} if user input is needed`, "asking");
+			for (const it of askingOpen.items) push(it, "asking", "waiting on owner reply", `read \`rexcel status ${it.id}\`, then \`rexcel answer ${it.id} "..." --attempt N\` or route to Todos gate${it.todo ? ` (todo:${it.todo})` : ""} if user input is needed`, "asking");
 			for (const it of handoffAsks.items) if (it.ageMs >= th.askStallMs) push(it, "handoff_ask", "queued ask awaiting delivery", "open thread to read and answer pending ask", "asking");
 			for (const it of queued.items) {
 				if (it.blockedReason) push(it, "queued", it.blockedReason, `retry failed upstream or \`rexcel stop ${it.id}\``, "failed");

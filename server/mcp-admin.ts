@@ -231,7 +231,7 @@ export function adminRoomMute(
 
 export function adminJobControl(
 	app: string,
-	args: { id: string; action: "stop" | "reply"; text?: string },
+	args: { id: string; action: "stop" | "reply" | "answer" | "resume"; text?: string; attempt?: number },
 	runner: (argv: string[]) => { status: number | null; stdout: string; stderr: string } = (argv) => {
 		const r = spawnSync("rexcel", argv, { encoding: "utf8", timeout: 10_000, maxBuffer: 65_536 });
 		return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
@@ -240,10 +240,11 @@ export function adminJobControl(
 	if (!JOB_ID_RE.test(args.id)) throw Error("Invalid job id");
 	const argv = args.action === "stop"
 		? ["stop", args.id]
-		: ["reply", args.id, `[MCP app ${app}] ${(args.text ?? "").trim()}`];
-	if (args.action === "reply" && !(args.text ?? "").trim()) throw Error("reply requires text");
+		: [args.action, args.id, `[MCP app ${app}] ${(args.text ?? "").trim()}`, ...(args.attempt === undefined ? [] : ["--attempt", String(args.attempt)])];
+	if (args.action !== "stop" && !(args.text ?? "").trim()) throw Error("reply requires text");
+	if (args.attempt !== undefined && (!Number.isSafeInteger(args.attempt) || args.attempt < 1)) throw Error("Invalid attempt");
 	const res = runner(argv);
-	if (res.status !== 0) throw Error((res.stderr || res.stdout || "rexcel failed").trim().slice(0, 240));
+	if (res.status !== 0) throw Error((res.stderr || res.stdout || "rexcel failed").trim().slice(0, 500));
 	return { id: args.id, action: args.action, ok: true, output: (res.stdout || "").trim().slice(0, 500), by: `mcp:${app}` };
 }
 

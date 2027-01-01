@@ -120,7 +120,7 @@ A settled job always leaves its record. Unless it woke the thread, it also leave
 
 An exact receipt can show a published result before the SQLite mirror catches up, even after a writer crash. Lists, aggregate views and status events can lag. Read the exact ID again before acting on an apparent mismatch. A completed worker has finished its attempt. Review, landing and deployment need separate evidence.
 
-Use `job_control` to reply or stop. Preserve the job ID and inspect its worktree before cleanup. The seven-day cleanup keeps a contained worktree with uncommitted changes and its Git directory. A clean, unlanded worktree can be removed while its unmerged branch is retained in the repository.
+Use `job_control` to stop a job. A reply steers only the observed attempt; it never launches a new one. Read `job_receipt` and pass its `attempt` to `reply`, `answer` (when asking), or `resume` (after completion). A stale attempt is refused. If a continuation reservation expires before launch, it is retired rather than replayed; start a new job if needed. Preserve the job ID and inspect its worktree before cleanup. The seven-day cleanup keeps a contained worktree with uncommitted changes and its Git directory. A clean, unlanded worktree can be removed while its unmerged branch is retained in the repository.
 
 ### Review and land changes
 

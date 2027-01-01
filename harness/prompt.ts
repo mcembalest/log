@@ -57,7 +57,7 @@ export const workersText = () => placed(
 	"the local account or the live web build need. Options include --model haiku|sonnet|opus, --name, --todo ID. " +
 	`Results return to this thread by default (--from THREAD overrides). Unowned jobs go to ${ORGANS.workers ? `the Workers thread (artifact ${ORGANS.workers})` : "the main chat"}. ` +
 	"Check `tools.observe({ workers: true })` before launching (or `rexcel jobs`), `rexcel status JOB` for blockers, `rexcel log JOB` for output. " +
-	"Use `rexcel stop JOB` to cancel or `rexcel reply JOB 'text'` to continue an agent conversation. " +
+	"Use `rexcel stop JOB` to cancel. Read `rexcel status JOB` before controlling it: `rexcel reply JOB 'text' --attempt N` steers only that attempt; `rexcel answer JOB 'text' --attempt N` answers its ASK, and `rexcel resume JOB 'text' --attempt N` continues a completed job explicitly. " +
 	"The Rex session `rexcel` holds the user's own terminals: never type into them. " +
 	"The owner verifies the result before reporting success. Give independent jobs a clear outcome and shared constraints.");
 /** @deprecated older name for workersText */

@@ -437,7 +437,8 @@ function RunPanel({ run, onClose }: { run: StructuredRun; onClose?: () => void }
     return !r.error
   }
   const send = async () => {
-    if (reply.trim() && (await act(() => postRun("reply", { id: run.id, text: reply }), "sent"))) setReply("")
+    // An answer to an ASK is a reply; more work for a job that ended is the explicit resume control.
+    if (reply.trim() && (await act(() => postRun(run.status === "asking" ? "answer" : "resume", { id: run.id, text: reply, attempt: run.attempt }), "sent"))) setReply("")
   }
   const contained = !!run.contained
   const open = ["running", "queued", "waiting"].includes(run.status)

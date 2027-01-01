@@ -47,6 +47,7 @@ export type StructuredRun = {
   todo?: string | null
   place?: string | null
   status: string
+  attempt?: number
   started?: number | null
   ended?: number | null
   cost?: number | null
@@ -455,7 +456,7 @@ export const postCel = async (block: string, action: string, body: Record<string
 }
 
 // A job's own actions (workers/runner.ts): start one, answer it, stop it, take it over in Rex.
-export const postRun = async (action: "start" | "reply" | "stop" | "open", body: Record<string, unknown>) => {
+export const postRun = async (action: "start" | "reply" | "answer" | "resume" | "stop" | "open", body: Record<string, unknown>) => {
   try {
     const r = await fetch(`/api/runs/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
     const j = await r.json().catch(() => ({ error: `error ${r.status}` }))
