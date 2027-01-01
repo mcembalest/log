@@ -303,11 +303,11 @@
       <path d="M11 0h6m4 3h6m4-5h6m-16 11h6" stroke="#b1b4b8" stroke-width="3" stroke-linecap="round"/>
     </g>
     <g id="cm-web-port">
-      <rect x="-26" y="-13" width="52" height="26" rx="7" fill="#ffffff" stroke="#565656" stroke-width="1.5"/>
+      <rect x="-32" y="-15" width="64" height="30" rx="15" fill="#ffffff" stroke="#565656" stroke-width="1.5"/>
       <text y="5" fill="#171717">Web</text>
     </g>
     <g id="cm-mcp-port">
-      <rect x="-26" y="-13" width="52" height="26" rx="7" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+      <rect x="-32" y="-15" width="64" height="30" rx="15" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
       <text y="5" fill="#2563eb">MCP</text>
     </g>
     <g id="cm-ask">
@@ -344,14 +344,20 @@
     <path d="M600 674v7m-10 0h20" stroke="#666666" stroke-width="2.8" stroke-linecap="round"/>
   </g>
   <g aria-label="Tailscale">
-    <rect x="40" y="549" width="205" height="40" rx="20" fill="#f0f5fa" stroke="#6c97c6" stroke-opacity=".45"/>
-    <use href="#cm-mark-tailscale" transform="translate(52 553) scale(1.33)"/>
-    <text x="92" y="575" font-size="18" fill="#565656">Private network</text>
+    <rect x="49" y="552" width="196" height="34" rx="17" fill="#f0f5fa" stroke="#6c97c6" stroke-opacity=".45"/>
+    <use href="#cm-mark-tailscale" transform="translate(59 556) scale(1.08)"/>
+    <text x="93" y="575" font-size="17" fill="#565656">Private network</text>
   </g>
   <g fill="none" stroke-linecap="round">
-    <path d="M600 194V222" stroke="#171717" stroke-width="2.6"/>
-    <path d="M310 349C335 349 322 292 345 292M890 349C865 349 878 292 855 292" stroke="#565656" stroke-width="1.9" stroke-dasharray="5 5"/>
-    <path d="M310 366C328 366 324 355 340 355M890 366C872 366 876 355 860 355" stroke="#2563eb" stroke-width="2.7"/>
+    <path data-route="browser web" d="M600 194V207" stroke="#171717" stroke-width="2.6"/>
+    <g stroke="#565656" stroke-width="2" stroke-dasharray="5 5">
+      <path data-route="chatgpt web" d="M279 326C310 183 413 200 568 222"/>
+      <path data-route="claude web" d="M921 326C890 183 787 200 632 222"/>
+    </g>
+    <g stroke="#2563eb" stroke-width="2.3">
+      <path data-route="chatgpt mcp" d="M279 384C295 570 386 616 568 562"/>
+      <path data-route="claude mcp" d="M921 384C905 570 814 616 632 562"/>
+    </g>
   </g>
   <g aria-label="Clients">
     <use href="#cm-client" x="600" y="165"/>
@@ -361,19 +367,17 @@
     <use href="#cm-client" x="944" y="355"/>
     <use href="#cm-mark-claude" transform="translate(897 340) scale(1.25)"/>
   </g>
-  <rect x="365" y="222" width="470" height="328" rx="24" fill="#f0f1f4" stroke="#b6b9be" stroke-width="2"/>
+  <rect x="365" y="222" width="470" height="340" rx="24" fill="#f0f1f4" stroke="#b6b9be" stroke-width="2"/>
   <g text-anchor="middle" font-size="15">
     <use href="#cm-web-port" x="600" y="222"/>
-    <use href="#cm-web-port" x="365" y="292"/>
-    <use href="#cm-mcp-port" x="365" y="355"/>
-    <use href="#cm-web-port" x="835" y="292"/>
-    <use href="#cm-mcp-port" x="835" y="355"/>
+    <use href="#cm-mcp-port" x="600" y="562"/>
   </g>
   <use href="#cm-mark-log" transform="translate(385 234) scale(1.55)"/>
   <text x="430" y="261" font-size="25">Log</text>
   <g aria-label="Pi">
-    <use href="#cm-mark-pi-official" transform="translate(651 241) scale(.85)"/>
-    <text x="682" y="258" font-size="17" fill="#565656">Thread history</text>
+    <rect x="638" y="235" width="177" height="34" rx="17" fill="#f0f5fa" stroke="#6c97c6" stroke-opacity=".45"/>
+    <use href="#cm-mark-pi-official" transform="translate(653 244) scale(.6154)"/>
+    <text x="678" y="258" font-size="17" fill="#565656">Thread history</text>
   </g>
   <rect data-focus="main" x="562" y="274" width="76" height="182" rx="10" fill="#ffffff" stroke="#e3e6ea"/>
   <text x="600" y="291" text-anchor="middle" font-size="13">Main chat</text>
@@ -419,8 +423,8 @@
   <g transform="translate(748 387)"><rect width="32" height="29" rx="3" fill="#fcfdfe" stroke="#91a0ad" stroke-width=".9"/><rect x="1" y="1" width="30" height="27" rx="2.7" fill="#f0f3f5"/><path d="M16 4L27 10 27 20 16 25 5 20 5 10ZM16 4V25M5 10L27 20M27 10L5 20M5 10L16 15 27 10M5 20L16 15 27 20" fill="none" stroke="#91a7b7" stroke-width=".65" stroke-linejoin="round"/></g>
   <g transform="translate(748 417)"><rect width="32" height="29" rx="3" fill="#fcfdfe" stroke="#91a0ad" stroke-width=".9"/><rect x="1" y="1" width="30" height="27" rx="2.7" fill="#243642"/><path d="M16 3L28 9 28 19 16 26 4 19 4 9Z" fill="#6b8792" stroke="#b4d4d3" stroke-width=".6"/><path d="M16 3L28 9 16 15 4 9Z" fill="#a3c9bc"/><path d="M4 9L16 15V26L4 19Z" fill="#6785a6"/><path d="M16 15L28 9V19L16 26Z" fill="#887caa"/><path d="M10 6L22 12M10 12L22 6M10 12V22M22 12V22M4 14L16 20 28 14" fill="none" stroke="#d8e7df" stroke-width=".55" opacity=".8"/><circle cx="16" cy="15" r="2" fill="#f0c792"/></g>
   <g transform="translate(503 313)"><rect width="32" height="29" rx="3" fill="#fcfdfe" stroke="#91a0ad" stroke-width=".9"/><rect x="1" y="1" width="30" height="27" rx="2.7" fill="#293943"/><path d="M4 14H10V7H17M10 14V22H17M17 7H24V14H28M17 22H24V14H28M17 14H24" fill="none" stroke="#a3ccc0" stroke-width=".9" stroke-linecap="round"/><path d="M4 14H10V7H17M17 22H24" fill="none" stroke="#e3b17e" stroke-width=".9"/><rect x="2.2" y="12.2" width="3.6" height="3.6" rx=".7" fill="#e3b17e"/><rect x="15.2" y="5.2" width="3.6" height="3.6" rx=".7" fill="#d4e8de"/><rect x="15.2" y="12.2" width="3.6" height="3.6" rx=".7" fill="#b8b0d6"/><rect x="15.2" y="20.2" width="3.6" height="3.6" rx=".7" fill="#d4e8de"/><rect x="26.2" y="12.2" width="3.6" height="3.6" rx=".7" fill="#88c4b9"/></g>
-  <rect x="379" y="466" width="442" height="74" rx="14" fill="#eeeff2" stroke="#d6dadf"/>
-  <path d="M395 521H535M665 521H805" stroke="#c1c4c9" stroke-linecap="round"/>
+  <rect x="379" y="466" width="442" height="78" rx="14" fill="#eeeff2" stroke="#d6dadf"/>
+  <path d="M395 521H524M676 521H805" stroke="#c1c4c9" stroke-linecap="round"/>
   <g fill="none" stroke-width="1.7" stroke-linejoin="round">
     <path data-job="left" d="M438 380H452V471H456V480" stroke="#c81e1e"/>
     <path data-result="left" d="M465 480V467H458V435H438" stroke="#0759b0"/>
@@ -435,6 +439,7 @@
   <use href="#cm-terminal-130" x="535" y="490"/>
   <use href="#cm-terminal-130" x="675" y="490"/>
   <g aria-label="Rex">
+    <rect x="536" y="504" width="128" height="34" rx="17" fill="#f0f5fa" stroke="#6c97c6" stroke-opacity=".45"/>
     <use href="#cm-mark-rex" x="548" y="509"/>
     <text x="579" y="527" font-size="17" fill="#565656">Workers</text>
   </g>
