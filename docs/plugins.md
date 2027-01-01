@@ -91,12 +91,14 @@ A plugin that throws in `setup` is recorded as failed and skipped, and the serve
 
 ## Bundled standard plugins
 
-Two plugins ship with public Log as `kind: "standard"` and register through the same contract:
+Four plugins ship with public Log as `kind: "standard"` and register through the same contract:
 
 - `custodian` (`server/custodian-plugin.ts`): serves `GET /api/custodian` (host vitals and recent reaper receipts) after the page-origin check, and declares four hot-apply settings on the System page: `custodian.shedLoadRatio`, `custodian.criticalLoadRatio` and `custodian.minFreeDiskGb` (read live through `liveThresholds()` in `server/custodian.ts`, which falls back to its defaults when they're unset), and `custodian.scheduledTidy`, the operator's opt-in to scheduled deletion. That last one is off by default, and while it's off the custodian only reports stale worktrees and contained folders. When it's on, the watchdog runs the audited tidy at most once a day, and only while Log is healthy and the host is nominal. The tidy keeps its dirty, live and ownership checks, and every run writes an audit receipt. Scratch is only ever reported.
 - `scoped-mcp` (`server/scoped-mcp.ts`): the scoped local MCP server for external AI clients, started only when `LOG_MCP_PORT` is set.
+- `usage` (`server/usage-plugin.ts`): the Usage and Cost views' routes, all after the page-origin check: `GET /api/usage` and `/api/usage/overview`, `/api/usage/routing-shadow`, `/api/usage/congestion` (503 when congestion can't be read) and `/api/usage/quota`; `GET /api/q/<name>`, a saved query run through `usage/view.ts` and its cache (the name, day and passed filters are validated first); `/api/cost/*` (the Cost explorer, `usage/costhistory.ts`); `POST /api/use` (how the view is used); and the OTLP receiver `POST /v1/logs`, `/v1/metrics` and `/v1/traces`. `log.ts` hands it typed callbacks over its own data, so the plugin is tested without booting the server. The cost gate keeps reading the same cost view in `log.ts`.
+- `library` (`server/library-plugin.ts`): the Library's file viewer and provenance, after the page-origin check: `GET /api/file`, `/api/dir` and `/media/*` (`library/files.ts`, which refuses secrets and `../` and sends a page-rendering request to the embed origin), then `GET /api/mentions` and `/api/library/provenance` (also `/api/ref/provenance`), whose handler is built on first use. It registers after local plugins, where these routes always sat.
 
-Both follow `LOG_PLUGINS` and `system.plugins` like any other plugin, so a narrowed list turns them off.
+All four follow `LOG_PLUGINS` and `system.plugins` like any other plugin, so a narrowed list turns them off. Leave `usage` and `library` on unless you mean to turn off the Usage, Cost and Library views.
 
 ## Keeping core public
 
