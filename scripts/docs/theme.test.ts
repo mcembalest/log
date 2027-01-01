@@ -7,7 +7,7 @@ import { BUILTIN_SCHEMES, LOG_PUBLIC_SCHEME, parseVisualSchemes, renderVisualCss
 import { codeLines, highlightJs, syntaxCss } from "./highlight.ts";
 import { iconCss } from "./icons.ts";
 import { matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
-import { codemodeMapProblems, headlineInset } from "./codemode-map.ts";
+import { codemodeMapProblems, headlineFocus, headlineInset } from "./codemode-map.ts";
 import { CIRCUITS, circuitGraph, circuitWireProblems, codemodeMapSvg, frameAt, NARROW_VIEWPORT, visualProblems } from "./pilot.ts";
 import { compileHeadlineSvg, docsThemeCss, headlineTokens, presetExampleProblems, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
 
@@ -189,7 +189,35 @@ describe("headline diagram", () => {
 		assert.equal(compileHeadlineSvg(template), svg);
 		assert.equal(read(`${TEACH}/thread-map.svg`), svg);
 		assert.doesNotMatch(svg, /\{\{|\}\}|var\(/);
-		assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 1300 920"/);
+		assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 1200 742"/);
+	});
+
+	test("each device reaches every client, with distinct Web and MCP ports", () => {
+		const links = [...svg.matchAll(/data-link="([^"]+)"/g)].map(m => m[1]);
+		assert.deepEqual(links.sort(), ["desktop", "laptop", "phone"].flatMap(d => ["browser", "chatgpt", "claude"].map(c => d + " " + c)));
+		assert.equal(svg.match(/href="#web-port"/g)?.length, 3);
+		assert.equal(svg.match(/href="#mcp-port"/g)?.length, 2);
+		for (const [mark, label] of [["tailscale", "Private network"], ["pi-official", "Thread history"], ["rex", "Workers"]]) {
+			assert.ok(svg.split(`href="#mark-${mark}"`)[1]?.split("</g>")[0].includes(`>${label}</text>`));
+		}
+		for (const job of ["left", "main", "right"]) {
+			const start = new RegExp(`data-job="${job}" d="M(\\d+) (\\d+)`).exec(svg)!;
+			const end = new RegExp(`data-result="${job}" d="[^"]+V(\\d+)H(\\d+)"`).exec(svg)!;
+			assert.equal(start[1], end[2]);
+			assert.ok(Number(start[2]) < Number(end[1]));
+		}
+	});
+
+	test("the overview zoom follows Main chat and the folder even when the frame moves", () => {
+		const { width, height, x, y, w, h } = headlineFocus(svg);
+		assert.deepEqual([width, height, x, y, w, h], [1200, 742, 554, 266, 253, 198]);
+		const moved = svg.replace('data-focus="folder" x="649"', 'data-focus="folder" x="669"');
+		assert.equal(headlineFocus(moved).w, w + 20);
+		const zoom = (s: string) => codemodeMapSvg(s, PROFILE, "overview").match(/<rect data-zoom="main folder"[^>]+>/)?.[0];
+		assert.ok(zoom(svg));
+		assert.notEqual(zoom(svg), zoom(moved));
+		assert.throws(() => headlineFocus(svg.replace('data-focus="main"', "")), /one headline frame/);
+		assert.throws(() => headlineFocus(svg.replace('data-focus="folder" x="649"', 'data-focus="folder" x="1199"')), /Invalid headline frame/);
 	});
 
 	test("uses every token the profile declares, and fails on one it doesn't", () => {

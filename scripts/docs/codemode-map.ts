@@ -511,8 +511,27 @@ const ICONS = {
 
 // ---- The headline diagram, small ----
 
-/** What is enlarged, on the headline: the room with an artifact at its third version and a room inside it, and Main chat. */
-export const LENS = { x: 36, y: 228, w: 594, h: 476 };
+/** The inset and its enlargement follow the two visible frames in headline coordinates. */
+export function headlineFocus(headline: string) {
+	const view = /^<svg [^>]*\bviewBox="0 0 (\d+) (\d+)"/.exec(headline);
+	if (!view) throw new Error("Missing headline viewBox");
+	const width = Number(view[1]), height = Number(view[2]);
+	const anchors = [...headline.matchAll(/<rect [^>]*data-focus="([^"]+)"[^>]*>/g)];
+	const frames = ["main", "folder"].map(name => {
+		const matches = anchors.filter(m => m[1] === name);
+		if (matches.length !== 1) throw new Error(`Expected one headline frame for ${name}`);
+		const attrs = Object.fromEntries([...matches[0][0].matchAll(/ (x|y|width|height)="([\d.]+)"/g)].map(m => [m[1], Number(m[2])]));
+		const { x, y, width: w, height: h } = attrs;
+		if (!(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width && y + h <= height)) throw new Error(`Invalid headline frame for ${name}`);
+		return { x, y, right: x + w, bottom: y + h };
+	});
+	const pad = 8;
+	const x = Math.min(...frames.map(f => f.x)) - pad;
+	const y = Math.min(...frames.map(f => f.y)) - pad;
+	const w = Math.max(...frames.map(f => f.right)) + pad - x;
+	const h = Math.max(...frames.map(f => f.bottom)) + pad - y;
+	return { width, height, x, y, w, h };
+}
 
 /** All of the compiled thread-map.svg but its outer tag, title and description, with its ids made this file's own. */
 export function headlineInset(headline: string): string {
@@ -652,8 +671,6 @@ export function fileVersionsSvg(): string {
 // ---- The picture ----
 
 const { EDGE, TURN } = LAYOUT;
-const INSET = { x: EDGE, y: EDGE, w: LAYOUT.SIDE_W, h: Math.round(((LAYOUT.SIDE_W - 8) * 920) / 1300) + 8 };
-const MAIN = { x: EDGE, y: EDGE + INSET.h + 16, w: LAYOUT.SIDE_W };
 const TAB_H = 24;
 const PAD = 12;
 const HEAD_H = 20;
@@ -831,11 +848,13 @@ function draw(headline: string, style: string, layout: OverviewLayout, view: Map
 	];
 
 	// 2. The headline, and the part of it that is enlarged
-	// As the browser fits it: centered, at the smaller of the two scales
-	const k = Math.min((INSET.w - 8) / 1300, (INSET.h - 8) / 920);
-	const lens = { x: INSET.x + (INSET.w - 1300 * k) / 2 + LENS.x * k, y: INSET.y + (INSET.h - 920 * k) / 2 + LENS.y * k, w: LENS.w * k, h: LENS.h * k };
+	const focus = headlineFocus(headline);
+	const k = (LAYOUT.SIDE_W - 8) / focus.width;
+	const INSET = { x: EDGE, y: EDGE, w: LAYOUT.SIDE_W, h: focus.height * k + 8 };
+	const MAIN = { x: EDGE, y: EDGE + INSET.h + 16, w: LAYOUT.SIDE_W };
+	const lens = { x: INSET.x + 4 + focus.x * k, y: INSET.y + 4 + focus.y * k, w: focus.w * k, h: focus.h * k };
 	out.push(`<rect x="${INSET.x}" y="${INSET.y}" width="${INSET.w}" height="${INSET.h}" rx="8" fill="${c("surface")}" stroke="${c("logLine")}"/>`);
-	out.push(`<svg x="${INSET.x + 4}" y="${INSET.y + 4}" width="${INSET.w - 8}" height="${INSET.h - 8}" viewBox="0 0 1300 920" aria-hidden="true" data-inset="thread-map.svg">\n${headlineInset(headline)}\n</svg>`);
+	out.push(`<svg x="${INSET.x + 4}" y="${INSET.y + 4}" width="${INSET.w - 8}" height="${INSET.h - 8}" viewBox="0 0 ${focus.width} ${focus.height}" aria-hidden="true" data-inset="thread-map.svg">\n${headlineInset(headline)}\n</svg>`);
 
 	// 3. Main chat, outside the room
 	const turns = (x: number, y1: number, y2: number, step: number, own: number[], reply: number[], h: [number, number], fill = "surface") => {
@@ -933,7 +952,7 @@ function draw(headline: string, style: string, layout: OverviewLayout, view: Map
 	// The enlargement, over everything it opens onto
 	const zoom = (x1: number, y1: number, x2: number, y2: number) => `M${n1(x1)} ${n1(y1)}L${n1(x2)} ${n1(y2)}`;
 	out.push(`<path d="${zoom(lens.x + lens.w, lens.y, ROOM.x, ROOM.y + 12)}${zoom(lens.x, lens.y + lens.h, MAIN.x + 6, MAIN.y)}${zoom(lens.x + lens.w, lens.y + lens.h, MAIN.x + MAIN.w - 6, MAIN.y)}" stroke="${c("request")}" stroke-width="1" stroke-opacity="0.6" stroke-dasharray="4 3.5"/>`);
-	out.push(`<rect x="${n1(lens.x)}" y="${n1(lens.y)}" width="${n1(lens.w)}" height="${n1(lens.h)}" rx="4" fill="${c("request")}" fill-opacity="0.05" stroke="${c("request")}" stroke-width="1.8"/>`);
+	out.push(`<rect data-zoom="main folder" x="${n1(lens.x)}" y="${n1(lens.y)}" width="${n1(lens.w)}" height="${n1(lens.h)}" rx="4" fill="${c("request")}" fill-opacity="0.05" stroke="${c("request")}" stroke-width="1.8"/>`);
 	out.push("</svg>");
 	return out.join("\n") + "\n";
 }
