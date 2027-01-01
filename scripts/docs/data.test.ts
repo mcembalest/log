@@ -4,6 +4,7 @@ import { join, relative, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { CAPABILITIES as CAPABILITY_ROWS } from "./capabilities-data.ts";
 import { CAPABILITIES, renderSystemMapTable, verifyCapabilities } from "./capabilities.ts";
+import { fileVersionsSvg } from "./codemode-map.ts";
 import { DOCS_DATA, docsDataProblem } from "./inputs.ts";
 import { guideLink, renderGuide, renderMarkdown } from "./guides.ts";
 import { HTTP_INDEX } from "./http-data.ts";
@@ -140,8 +141,10 @@ describe("docs data modules", () => {
 		const html = read("docs/index.html");
 		const page = (id: string) => html.split(`<section id="${id}"`)[1].split("<footer>")[0];
 		const home = page("introduction");
-		assert.match(home, /long-term goals[\s\S]*<figure class="hero-figure"><img[\s\S]*id="quickstart"[\s\S]*class="file-versions" data-roles="diagram" href="#files-artifacts"/);
-		assert.deepEqual([...home.matchAll(/data-version="(\d+)"/g)].map(m => m[1]), ["1", "2", "3", "4"]);
+		assert.match(home, /long-term goals[\s\S]*<figure class="hero-figure"><img[\s\S]*id="quickstart"/);
+		assert.doesNotMatch(home, /class="file-versions"|data-version="/);
+		assert.ok(page("files-folders").includes('id="files-artifacts"'));
+		assert.deepEqual([...fileVersionsSvg().matchAll(/data-version="(\d+)"/g)].map(m => m[1]), ["1", "2", "3", "4"]);
 		assert.doesNotMatch(home, /system-map|System map|tailscale serve status|host\.ts run/);
 		for (const id of ["connect-a-model-account", "set-up-private-access"]) {
 			assert.ok(home.includes(`href="#${id}"`));
