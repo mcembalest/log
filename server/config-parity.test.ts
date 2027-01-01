@@ -3,11 +3,12 @@
 // observational GET reads, and desired vs applied generation tracking. No live requests.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
 import { configRoutes } from "./config-api.ts";
-import { change, conf, configFile, generations } from "./config.ts";
+import { change, conf, configFile, generations, latestGeneration } from "./config.ts";
 
 const makeHarness = (
 	home: string,
@@ -62,6 +63,65 @@ const makeHarness = (
 	};
 	return { route, call };
 };
+
+test("HTTP and native config reject mixed commands and stale generations before effects", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-cas-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const effects: string[][] = [];
+	const { call, route } = makeHarness(home, { effects: async paths => { effects.push(paths); } });
+	const set = { "limits.gates": 17 };
+	const post = (payload: object) => call("POST", "/api/config", payload);
+	assert.equal((await post({ set, expectedGeneration: 0 })).status, 200);
+	for (const ask of [{ set, to: 1 }, { replace: set, set }, { replace: set, to: 1 }]) {
+		assert.equal((await post(ask)).status, 400);
+		assert.equal((await route.apply(ask, { by: "native" })).ok, false);
+	}
+	assert.equal((await post({ set, reconcile: true })).status, 400);
+	assert.equal((await post({ to: 1, expectedGeneration: 0 })).status, 409);
+	assert.equal((await post({ set, expectedGeneration: "1" })).status, 400);
+	assert.equal((await route.apply({ set }, { by: "native", expectedGeneration: 0 })).ok, false);
+	assert.equal(generations(home).length, 1);
+	assert.deepEqual(effects, [["limits.gates"]]);
+});
+
+test("reapplying an unchanged model still requires readiness before effects", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-reapply-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const set = { "threads.model": "Fable" };
+	change({ set }, "offline", home);
+	const { route } = makeHarness(home, {
+		refuse: patch => patch["threads.model"] === "Fable" ? "not ready" : undefined,
+		effects: async () => assert.fail("refused reapply ran effects"),
+	});
+	const result = await route.apply({ set }, { by: "native" });
+	assert.equal(result.ok, false);
+	if (!result.ok) assert.equal(result.stage, "refuse");
+	assert.equal(result.generation, 1);
+});
+
+test("a separate CLI writer between readiness and append invalidates the checked plan", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-writer-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	change({ set: { "limits.gates": 10 } }, "fixture", home);
+	const file = join(home, "other.json");
+	writeFileSync(file, JSON.stringify({ "limits.gates": 21 }));
+	const { route } = makeHarness(home, {
+		refuse: () => {
+			execFileSync(process.execPath, ["server/config.ts", "apply", file], {
+				env: { HOME: home, LOG_HOME: home, LOG_INSTANCE: join(home, "instance") },
+			});
+			return undefined;
+		},
+		effects: async () => assert.fail("stale effects"),
+	});
+	const result = await route.apply({ set: { "limits.gates": 19 } }, { by: "native", expectedGeneration: 1 });
+	assert.equal(result.ok, false);
+	if (!result.ok) assert.equal(result.stage, "conflict");
+	assert.equal(result.generation, 2);
+	assert.deepEqual(generations(home).map(g => g.by), ["cli", "fixture"]);
+	assert.equal(conf("limits.gates", home), 21);
+	assert.equal(JSON.parse(readFileSync(configFile(home), "utf8"))["limits.gates"], 21);
+});
 
 test("configuration reads distinguish the live settings, source errors and export query flags", async t => {
 	const home = mkdtempSync(join(tmpdir(), "config-http-"));
@@ -311,6 +371,11 @@ test("failed runtime effects surface desired > applied until reconciled, and pen
 	assert.equal(failed.json.sync.inSync, false);
 	assert.equal(failed.json.sync.error, "provider switch timed out");
 
+	// An empty rollback cannot acknowledge the failed effect.
+	const unchanged = await call("POST", "/api/config", { to: 2 });
+	assert.equal(unchanged.json.sync.applied, 1);
+	assert.equal(unchanged.json.sync.error, "provider switch timed out");
+
 	// Reconcile once effects recover -> applied catches up to desired=2 without creating a spurious generation.
 	failEffects = false;
 	const recovered = await call("POST", "/api/config/file");
@@ -330,4 +395,150 @@ test("failed runtime effects surface desired > applied until reconciled, and pen
 	assert.equal(rolledBack.status, 200);
 	assert.deepEqual(rolledBack.json.sync.pendingRestart, []);
 	assert.equal(rolledBack.json.sync.inSync, true);
+});
+
+test("overlapping host applies do not regress actual effects when an older one finishes late", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-order-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	let release!: () => void;
+	const blocked = new Promise<void>(ok => { release = ok; });
+	let entered!: () => void;
+	const firstEffect = new Promise<void>(ok => { entered = ok; });
+	let active: unknown;
+	const { route } = makeHarness(home, { effects: async () => {
+		const target = conf("limits.gates", home);
+		if (target === 17) { entered(); await blocked; }
+		active = target;
+	} });
+	const a = route.apply({ set: { "limits.gates": 17 } }, { by: "native" });
+	await firstEffect;
+	const b = route.apply({ set: { "limits.gates": 21 } }, { by: "mcp:fixture" });
+	// Give the second writer the opportunity to run while the first effect waits.
+	await Promise.race([b, new Promise<void>(resolve => setTimeout(resolve, 100))]);
+	release();
+	assert.equal((await a).ok, true);
+	assert.equal((await b).ok, true);
+	assert.equal(conf("limits.gates", home), 21);
+	assert.equal(active, 21);
+	assert.equal(route.syncStatus().inSync, true);
+});
+
+test("a failed prior effect is not acknowledged by an unrelated successful change", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-unrelated-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const { route } = makeHarness(home, { effects: async paths => {
+		if (paths.includes("limits.gates")) throw Error("gate effect failed");
+	} });
+	assert.equal((await route.apply({ set: { "limits.gates": 17 } }, { by: "native" })).ok, false);
+	assert.equal((await route.apply({ set: { "limits.todoStallHours": 101 } }, { by: "mcp:fixture" })).ok, true);
+	assert.equal(route.syncStatus().desired, 2);
+	assert.equal(route.syncStatus().inSync, false);
+	assert.equal(route.syncStatus().error, "gate effect failed");
+});
+
+test("separate CLI writers cannot overwrite the config mirror out of append order", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-mirror-order-"));
+	const ready = join(home, "ready"), release = join(home, "release"), started = join(home, "second-started");
+	const source = new URL("./config.ts", import.meta.url).href;
+	const aFile = join(home, "a.json"), bFile = join(home, "b.json");
+	writeFileSync(aFile, JSON.stringify({ "limits.gates": 17 }));
+	writeFileSync(bFile, JSON.stringify({ "limits.gates": 21 }));
+	const env = { ...process.env, HOME: home, LOG_HOME: home, LOG_INSTANCE: join(home, "instance") };
+	const first = spawn(process.execPath, ["--input-type=module", "--eval", `
+		import fs from "node:fs"; import {syncBuiltinESMExports} from "node:module";
+		const rename = fs.renameSync;
+		fs.renameSync = (from,to) => {
+			if (String(to) === ${JSON.stringify(join(home,"config.json"))}) {
+				fs.writeFileSync(${JSON.stringify(ready)}, "");
+				const until=Date.now()+6000; const wait=new Int32Array(new SharedArrayBuffer(4));
+				while(!fs.existsSync(${JSON.stringify(release)}) && Date.now()<until) Atomics.wait(wait,0,0,10);
+			}
+			return rename(from,to);
+		};
+		syncBuiltinESMExports();
+		const {change}=await import(${JSON.stringify(source)});
+		change({set:{"limits.gates":17}},"fixture",${JSON.stringify(home)});
+	`], { env, stdio: "pipe" });
+	const exited = (cp: ReturnType<typeof spawn>) => new Promise<number|null>((ok,fail) => { cp.once("exit",ok); cp.once("error",fail); });
+	const firstExit = exited(first);
+	let second: ReturnType<typeof spawn> | undefined;
+	t.after(() => { if (!existsSync(release)) writeFileSync(release,""); first.kill(); second?.kill(); rmSync(home,{recursive:true,force:true}); });
+	const waitFor = async (path:string) => { for(let i=0;i<300&&!existsSync(path);i++) await new Promise(r=>setTimeout(r,10)); assert.ok(existsSync(path)); };
+	await waitFor(ready);
+	second = spawn(process.execPath, ["--input-type=module","--eval", `import fs from "node:fs";
+		const {change}=await import(${JSON.stringify(source)});
+		fs.writeFileSync(${JSON.stringify(started)},"");
+		change({set:{"limits.gates":21}},"fixture",${JSON.stringify(home)});`], { env, stdio: "pipe" });
+	const secondExit = exited(second);
+	await waitFor(started);
+	// With an unlocked mirror the second process completes while the older rename is paused.
+	// With the fix it must wait briefly for the mirror lock.
+	await Promise.race([secondExit,new Promise(r=>setTimeout(r,800))]);
+	writeFileSync(release,"");
+	assert.equal(await firstExit,0);
+	assert.equal(await secondExit,0);
+	assert.equal(conf("limits.gates",home),21);
+	assert.equal(JSON.parse(readFileSync(configFile(home),"utf8"))["limits.gates"],21);
+});
+
+test("a same-generation failed reapply remains pending and explicit file reconciliation retries it", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-reapply-failed-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	change({ set: { "limits.gates": 17 } }, "fixture", home);
+	let fail = true, effects = 0;
+	const { route } = makeHarness(home, { effects: async paths => {
+		assert.deepEqual(paths, ["limits.gates"]); effects++;
+		if (fail) throw Error("same-generation effect refused");
+	} });
+	assert.equal((await route.apply({ set: { "limits.gates": 17 } }, { by: "native" })).ok, false);
+	assert.equal(latestGeneration(home), 1);
+	assert.equal(route.syncStatus().inSync, false);
+	fail = false;
+	assert.equal((await route.reconcileFile()).ok, true);
+	assert.equal(effects, 2);
+	assert.equal(latestGeneration(home), 1);
+	assert.equal(route.syncStatus().inSync, true);
+});
+
+test("a compatibility-mirror failure reports saved generation without running effects", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-mirror-failed-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	mkdirSync(configFile(home)); // rename to a directory is a deterministic mirror error
+	let effects = 0;
+	const { route } = makeHarness(home, { effects: async () => { effects++; } });
+	const result = await route.apply({ set: { "limits.gates": 17 } }, { by: "native" });
+	assert.equal(result.ok, false);
+	if (!result.ok) assert.equal(result.stage, "effects");
+	assert.equal(result.generation, 1);
+	assert.equal(latestGeneration(home), 1);
+	assert.equal(conf("limits.gates", home), 17);
+	assert.equal(effects, 0);
+	assert.equal(route.syncStatus().inSync, false);
+	rmSync(configFile(home),{recursive:true});
+	assert.equal((await route.reconcileFile({materializeIfMissing:true})).ok, true);
+	assert.equal(effects, 1);
+	assert.equal(route.syncStatus().inSync, true);
+});
+
+test("an external CLI generation during a host effect remains unapplied until explicit reconciliation", async t => {
+	const home = mkdtempSync(join(tmpdir(), "config-effect-cli-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	let active: unknown, advanced = false;
+	const { route } = makeHarness(home, { effects: async () => {
+		const value = conf("limits.gates", home);
+		if (!advanced) {
+			advanced = true;
+			const file = join(home, "later.json");
+			writeFileSync(file, JSON.stringify({ "limits.gates": 21 }));
+			execFileSync(process.execPath, ["server/config.ts", "apply", file], { env: { ...process.env, HOME: home, LOG_HOME: home, LOG_INSTANCE: join(home,"instance") } });
+		}
+		active = value;
+	} });
+	assert.equal((await route.apply({ set: { "limits.gates": 17 } }, { by: "native" })).ok, true);
+	assert.equal(conf("limits.gates", home), 21);
+	assert.equal(active, 17);
+	assert.equal(route.syncStatus().inSync, false);
+	assert.equal((await route.reconcileFile()).ok, true);
+	assert.equal(active, 21);
+	assert.equal(route.syncStatus().inSync, true);
 });

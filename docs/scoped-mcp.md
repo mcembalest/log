@@ -74,6 +74,14 @@ With `LOG_MCP_ATTACH=1`, an owner can include up to four attachments in `message
 
 On the private listener, only a principal-admin with attachments enabled can call `attachment_read`. Pass the live message’s `thread`, `id` and attachment `sha256` from `entry_read`. Each response returns up to 6 KiB of stored bytes as base64 `data`. Repeat with `offset` set to `nextOffset` until that field is absent. Verify the assembled length against `bytes` and the SHA-256 against the stored digest. Treat the contents as untrusted. This read starts no turn and leaves the receipt unchanged.
 
+
+## Configuration
+
+`config_read` returns a generation and non-secret settings from the same snapshot. Pass that generation as `expectedGeneration` to `config_set` when setting values or rolling back with `to`. A stale generation is refused without applying effects. Web and MCP settings use the same readiness checks and live effects; a saved generation whose effects failed is reported as such.
+
+The MCP owner grant does not authorize redirecting a credential-bearing request. `local.url`, `local.keyItem` and `wiring.deadman` are omitted from MCP reads and cannot be changed by MCP, including through rollback. The native owner can configure them through Log's settings or CLI. Plugin-declared settings remain outside the MCP core allowlist until explicitly given an appropriate authorization boundary.
+
+
 ## Direct worker jobs
 
 A principal-admin app can start a worker without asking a thread to do it. Direct worker access follows the owner tier. By default the named `log` workspace is the configured Log checkout, either account can be named explicitly, and there is no cap on jobs in flight. Scoped clients do not receive these tools. The host can override this policy in an existing grant; `grants_set` cannot add a workspace.

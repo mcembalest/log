@@ -44,6 +44,7 @@ import {
 } from "./config-evidence.ts";
 import {
 	applyConfig,
+	type ApplyMeta,
 	type ApplyOutcome,
 	type Ask,
 	type Change,
@@ -109,7 +110,7 @@ export type SyncStatus = {
 	file: FileStatus;
 };
 export type ConfigHandler = ((req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>) & {
-	apply: (ask: Ask, meta: { by: string; why?: string }) => Promise<ApplyOutcome>;
+	apply: (ask: Ask, meta: ApplyMeta) => Promise<ApplyOutcome>;
 	reconcileFile: (meta?: { by?: string; why?: string; materializeIfMissing?: boolean; reset?: boolean }) => Promise<ApplyOutcome & { file: FileStatus }>;
 	reconcileStartup: () => Promise<ApplyOutcome & { file: FileStatus }>;
 	syncStatus: () => SyncStatus;
@@ -272,6 +273,15 @@ export const configRoutes = (o: Options): ConfigHandler => {
 		...(initialGen > 0 && { appliedAt: Date.now() }),
 	};
 
+	// Serialize configuration effects in this host (UI, native, MCP and file reconcile share this queue).
+	// Do not hold SQLite locks across provider calls; an external CLI may still advance desired independently.
+	let applying: Promise<unknown> = Promise.resolve();
+	const serialized = <T>(fn: () => Promise<T>): Promise<T> => {
+		const next = applying.then(fn, fn);
+		applying = next.then(() => undefined, () => undefined);
+		return next;
+	};
+	const failedPaths = new Set<Path>();
 	const syncStatus = (): SyncStatus => {
 		const desired = latestGeneration(o.home);
 		const values = config(o.home);
@@ -284,7 +294,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 		const applied = tracker.appliedGeneration;
 		const inSync =
 			applied === desired &&
-			!tracker.applyError &&
+			!tracker.applyError && failedPaths.size === 0 &&
 			pendingRestart.length === 0 &&
 			(file.status === "in-sync" || (desired === 0 && file.status === "missing"));
 		return {
@@ -308,43 +318,57 @@ export const configRoutes = (o: Options): ConfigHandler => {
 		await o.effects(paths);
 	};
 
-	const apply = async (ask: Ask, { by, why }: { by: string; why?: string }): Promise<ApplyOutcome> => {
-		const res = await applyConfig(ask, { home: o.home, by, why, refuse: o.refuse, effects: runEffects });
-		if (res.ok) {
-			tracker.appliedGeneration = res.generation;
-			tracker.appliedAt = Date.now();
-			tracker.applyError = undefined;
-		} else if (res.stage === "effects") {
-			tracker.applyError = res.error;
+	// A later successful edit is not evidence that a different earlier failed effect ran.
+	const recordApplied = (result: Extract<ApplyOutcome, { ok: true }>, allowEmpty = false): void => {
+		if (result.generation !== latestGeneration(o.home)) {
+			for (const path of result.paths) failedPaths.add(path);
+			return;
 		}
-		return res;
+		for (const path of result.paths) failedPaths.delete(path);
+		const pending = changesBetween(o.home, tracker.appliedGeneration, result.generation);
+		if ((!result.paths.length && !allowEmpty) || failedPaths.size || pending.some(c => !result.paths.includes(c.path))) return;
+		tracker.appliedGeneration = result.generation;
+		tracker.appliedAt = Date.now();
+		tracker.applyError = undefined;
+	};
+	const recordFailed = (result: Extract<ApplyOutcome, { ok: false }>) => {
+		if (result.stage !== "effects") return;
+		tracker.applyError = result.error;
+		for (const path of result.paths ?? result.changes.map(c => c.path)) failedPaths.add(path);
 	};
 
+	const apply: ConfigHandler["apply"] = (ask, meta) => serialized(async () => {
+		const res = await applyConfig(ask, { ...meta, home: o.home, refuse: o.refuse, effects: runEffects });
+		if (res.ok) recordApplied(res);
+		else recordFailed(res);
+		return res;
+	});
+
 	const catchUpApplied = async (desired: number, file: FileStatus): Promise<(ApplyOutcome & { file: FileStatus }) | undefined> => {
-		if (tracker.appliedGeneration >= desired) return undefined;
+		if (tracker.appliedGeneration >= desired && !failedPaths.size) return undefined;
 		const pending = changesBetween(o.home, tracker.appliedGeneration, desired);
-		const refused = pending.length ? o.refuse(Object.fromEntries(pending.map((c) => [c.path, c.to]))) : undefined;
+		const paths = [...new Set([...pending.map(c => c.path), ...failedPaths])];
+		const refused = paths.length ? o.refuse(Object.fromEntries(paths.map(path => [path, conf(path, o.home)]))) : undefined;
 		if (refused) {
 			tracker.applyError = refused;
 			return { ok: false, stage: "refuse", error: refused, changes: pending, generation: desired, file };
 		}
-		const paths = pending.map((c) => c.path);
 		try {
 			await runEffects(paths, pending);
-			tracker.appliedGeneration = desired;
-			tracker.appliedAt = Date.now();
-			tracker.applyError = undefined;
-			return { ok: true, changes: pending, generation: desired, paths, file };
+			const res = { ok: true as const, changes: pending, generation: desired, paths, file };
+			recordApplied(res, true);
+			return res;
 		} catch (e) {
 			const error = e instanceof Error ? e.message : String(e);
-			tracker.applyError = error;
-			return { ok: false, stage: "effects", error, changes: pending, generation: desired, file };
+			const res = { ok: false as const, stage: "effects" as const, error, changes: pending, generation: desired, paths, file };
+			recordFailed(res);
+			return res;
 		}
 	};
 
 	// "config.json" or "log.config.ts": who a file reconciliation is by, unless the request names a sender.
 	const sourceName = () => basename(configFile(o.home));
-	const reconcileFromFile = async ({
+	const reconcileFromFileNow = async ({
 		by = sourceName(),
 		why = `loaded from ${sourceName()}`,
 		materializeIfMissing = false,
@@ -362,25 +386,16 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			startup,
 		});
 		if (res.ok) {
-			if (res.changes.length) {
-				tracker.appliedGeneration = res.generation;
-				tracker.appliedAt = Date.now();
-				tracker.applyError = undefined;
-				return res;
-			}
+			recordApplied(res, true);
 			const caughtUp = await catchUpApplied(res.generation, res.file);
 			if (caughtUp) return caughtUp;
-			tracker.appliedGeneration = res.generation;
-			if (res.generation > 0 && tracker.appliedAt === undefined) tracker.appliedAt = Date.now();
-			tracker.applyError = undefined;
-		} else if (res.stage === "effects") {
-			tracker.applyError = res.error;
-		}
+		} else recordFailed(res);
 		return res;
 	};
 
-	const reconcileStartup = async (): Promise<ApplyOutcome & { file: FileStatus }> => {
-		const fileRes = await reconcileFromFile({ by: sourceName(), why: `loaded from ${sourceName()}`, materializeIfMissing: true, startup: true });
+	const reconcileFromFile: ConfigHandler["reconcileFile"] = (meta = {}) => serialized(() => reconcileFromFileNow(meta));
+	const reconcileStartup = (): Promise<ApplyOutcome & { file: FileStatus }> => serialized(async () => {
+		const fileRes = await reconcileFromFileNow({ by: sourceName(), why: `loaded from ${sourceName()}`, materializeIfMissing: true, startup: true });
 		// Even if config.json had no changes (or was refused), ensure the running model aligns with the active generation.
 		if (o.currentModel) {
 			const live = o.currentModel();
@@ -419,7 +434,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			}
 		}
 		return fileRes;
-	};
+	});
 
 	// Evaluates an authored source first (so the sync file status is current), then adds its IR metadata.
 	const view = async () => {
@@ -581,7 +596,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			}
 			const by = (await o.sender?.(req)) ?? sourceName();
 			const outcome = await reconcileFromFile({ by, why: why ?? `reconciled from ${sourceName()}`, reset });
-			if (!outcome.ok) return fail(outcome.error, outcome.stage === "effects" ? 500 : 400, { stage: outcome.stage, sync: syncStatus() });
+			if (!outcome.ok) return fail(outcome.error, outcome.stage === "effects" ? 500 : outcome.stage === "conflict" ? 409 : 400, { stage: outcome.stage, sync: syncStatus() });
 			return o.json(req, res, { ...(await view()), picks: await o.picks?.() }), true;
 		}
 		if (url.pathname === "/api/activity" && req.method === "GET") {
@@ -599,19 +614,22 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			} catch (e) {
 				return fail(e instanceof Error ? e.message : String(e));
 			}
+			if (!payload || typeof payload !== "object" || Array.isArray(payload)) return fail("expected config command");
+			if (payload.reconcile === true && [payload.set, payload.replace, payload.to].some(v => v !== undefined))
+				return fail("choose exactly one config command");
+			const expectedGeneration = payload.expectedGeneration;
+			if (expectedGeneration !== undefined && (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0 || payload.reconcile === true))
+				return fail("expectedGeneration requires a nonnegative generation and a set, replace or to command");
 			const by = (await o.sender?.(req)) ?? "a script";
 			const why = typeof payload.why === "string" ? payload.why.slice(0, 200) : undefined;
 			const outcome = payload.reconcile === true
 				? await reconcileFromFile({ by, why: why ?? `reconciled from ${sourceName()}`, reset: payload.reset === true })
-				: await apply(
-					payload.to !== undefined
-						? { to: Number(payload.to) }
-						: payload.replace !== undefined
-							? { replace: payload.replace as Record<string, unknown> }
-							: { set: (payload.set as Record<string, unknown> | undefined) ?? {} },
-					{ by, why },
-				);
-			if (!outcome.ok) return fail(outcome.error, outcome.stage === "effects" ? 500 : 400, { stage: outcome.stage, sync: syncStatus() });
+				: await apply({
+					set: payload.set as Ask["set"],
+					replace: payload.replace as Ask["replace"],
+					to: payload.to as Ask["to"],
+				}, { by, why, expectedGeneration });
+			if (!outcome.ok) return fail(outcome.error, outcome.stage === "effects" ? 500 : outcome.stage === "conflict" ? 409 : 400, { stage: outcome.stage, sync: syncStatus() });
 			return o.json(req, res, { ...(await view()), picks: await o.picks?.() }), true;
 		}
 		if (url.pathname === "/api/watchers" && req.method === "POST") {

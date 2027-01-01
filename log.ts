@@ -915,7 +915,7 @@ const library = libraryPlugin({
 	refTrace: () => makeRefTrace({ dbPath, title: artifacts.title, artifacts: artifacts.list, readSnapshot: async (id) => (await harness.snapshot(Artifact, id as typeof root.id, ctx).catch(() => undefined))?.source, allTodos: async () => (await harness.snapshot(Todos, root.id, ctx))?.items ?? [] }),
 });
 // Plugins' declared settings become live config (config.ts registerPluginSchema) before the config file is reconciled.
-const pluginList = [custodianPlugin({ home }), usage, ...(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, (id) => harnesses.stop(id))] : []), ...personalPlugins, library];
+const pluginList = [custodianPlugin({ home }), usage, ...(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, (id) => harnesses.stop(id), (ask, meta) => configApi.apply(ask, meta))] : []), ...personalPlugins, library];
 for (const r of registerPluginSchema(declaredConfigSchemas(pluginList)).rejected) console.log(`log: plugin ${r.plugin} setting ${r.path} ignored: ${r.why}`);
 const configApi = configRoutes({
 	home, json, body, sender, watchers: listenerStore, tree: workspaceTree, plugins: () => plugins.manifests(), pluginSchemas: () => plugins.configSchemas(), pluginStatuses: () => plugins.status(), threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), currentModel: () => modelName(model),

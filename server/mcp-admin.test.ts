@@ -10,6 +10,9 @@ import { Artifact, type ArtifactDoc } from "../files/docs.ts";
 import { ensureMemory, topicHistory } from "../memory/memtable.ts";
 import { Todos, type TodosDoc } from "../todos/todos.ts";
 import { readMcpClients } from "./mesh-stream.ts";
+import { configRoutes } from "./config-api.ts";
+import { change, configFile, generations, latestGeneration, registerPluginSchema, unregisterPluginSchema } from "./config.ts";
+import { append } from "./state.ts";
 import { listener } from "./scoped-mcp.ts";
 
 const sha = (tok: string) => createHash("sha256").update(tok).digest("hex");
@@ -89,12 +92,27 @@ test("principal-admin tier exposes full observability + attributed reversible co
 		}),
 	};
 
+	const effects: string[][] = [];
+	let failEffects = false;
+	let holdEffects: (() => Promise<void>) | undefined;
+	let queuedConfig: (() => void) | undefined;
+	const config = configRoutes({
+		home, body: async () => "", sender: async () => undefined, json: () => {},
+		picks: async () => ({}), threadTitle: () => undefined, watchers: { all: () => [], setPaused: () => {} },
+		refuse: set => set["threads.model"] === "Fable" ? "unavailable fixture model" : undefined,
+		effects: async paths => {
+			effects.push(paths);
+			await holdEffects?.();
+			if (failEffects) throw Error("private fixture detail");
+		},
+	});
 	const srv = listener(
 		{
 			home,
 			dir: home,
 			harness,
 			mcpMemoryDb: db,
+			applyConfig: (ask: Parameters<typeof config.apply>[0], meta: Parameters<typeof config.apply>[1]) => { queuedConfig?.(); return config.apply(ask, meta); },
 			mcpJobRunner: (argv: string[]) => {
 				jobCalls.push(argv);
 				return { status: 0, stdout: "ok", stderr: "" };
@@ -202,6 +220,125 @@ test("principal-admin tier exposes full observability + attributed reversible co
 		arguments: { set: { api_secret_token: "bad" } },
 	})).result;
 	assert.equal(secretCfg.isError, true);
+	assert.deepEqual(effects, Array(3).fill(["activity.mutedRooms"]));
+	assert.equal(config.syncStatus().applied, rollbackRes.generation);
+	assert.equal(generations(home)[0].by, "mcp:owner_admin");
+
+	const configure = async (args: object) =>
+		(await rpc(adminTok, "tools/call", { name: "config_set", arguments: args })).result;
+	const set = { "limits.gates": 17 };
+	const expectedGeneration = rollbackRes.generation;
+	const scopedConfig = await rpc(scopedTok, "tools/call", { name: "config_set", arguments: { set } });
+	assert.ok(scopedConfig.error || scopedConfig.result?.isError);
+	assert.equal((await configure({ set, to: unmuteRes.generation })).isError, true);
+	assert.equal((await configure({ set: { "threads.model": "Fable" } })).isError, true);
+	assert.equal(latestGeneration(home), expectedGeneration);
+	const savedConfig = (await configure({ set, expectedGeneration })).structuredContent;
+	assert.equal(savedConfig.generation, expectedGeneration + 1);
+	assert.equal(savedConfig.by, "mcp:owner_admin");
+	assert.deepEqual(effects.at(-1), ["limits.gates"]);
+	const stale = await configure({ to: unmuteRes.generation, expectedGeneration });
+	assert.match(stale.content[0].text, /^conflict:/);
+	assert.equal(latestGeneration(home), savedConfig.generation);
+	assert.equal(effects.length, 4);
+
+	// Offline/native generations can contain settings MCP cannot change. Check
+	// additions AND removals, even a plugin override absent from the display diff.
+	for (const patch of [{ "threads.model": "Fable" }, { "threads.verbatimMaxTokens": 5100 }, { "plugin.dormant": "private fixture detail" }]) {
+		append("generation", { by: "fixture", set: { ...patch, "limits.gates": 19 } }, home);
+		const target = latestGeneration(home);
+		change({ replace: set }, "fixture", home);
+		const before = latestGeneration(home);
+		const file = readFileSync(configFile(home), "utf8");
+		const refused = await configure({ to: target });
+		assert.equal(refused.isError, true);
+		assert.doesNotMatch(JSON.stringify(refused), /private fixture detail|unavailable fixture model/);
+		assert.equal(latestGeneration(home), before);
+		assert.equal(readFileSync(configFile(home), "utf8"), file);
+	}
+	change({ set: { "threads.verbatimMaxTokens": 5300, "limits.gates": 22 } }, "fixture", home);
+	const before = latestGeneration(home);
+	assert.equal((await configure({ to: savedConfig.generation })).isError, true);
+	assert.equal(latestGeneration(home), before);
+	assert.equal(effects.length, 4);
+	failEffects = true;
+	const failed = await configure({ set });
+	assert.equal(failed.isError, true);
+	assert.match(failed.content[0].text, /saved but effects failed/);
+	assert.doesNotMatch(JSON.stringify(failed), /private fixture detail/);
+	assert.equal(config.syncStatus().desired, before + 1);
+	assert.equal(config.syncStatus().applied, savedConfig.generation);
+	failEffects = false;
+
+	// A queued MCP write must recheck its live grant after the earlier native effect finishes.
+	let release!: () => void, entered!: () => void, queued!: () => void;
+	const held = new Promise<void>(ok => { release = ok; });
+	const firstEntered = new Promise<void>(ok => { entered = ok; });
+	const secondQueued = new Promise<void>(ok => { queued = ok; });
+	holdEffects = async () => { entered(); await held; };
+	const native = config.apply({ set: { "limits.gates": 18 } }, { by: "native" });
+	await firstEntered;
+	const beforeQueued = latestGeneration(home);
+	queuedConfig = queued;
+	const pending = configure({ set: { "limits.gates": 23 } });
+	await secondQueued;
+	const priorGrants = JSON.parse(readFileSync(grantsFile,"utf8"));
+	writeGrants([{ app: "owner_admin", sha256: adminDigest, tier: "scoped", threads: [2] }]);
+	release();
+	assert.equal((await native).ok, true);
+	const rejected = await pending;
+	assert.equal(rejected.isError, true);
+	assert.equal(latestGeneration(home), beforeQueued);
+	assert.equal(generations(home)[0].by, "native");
+	writeGrants(priorGrants);
+	queuedConfig = undefined;
+	holdEffects = undefined;
+	const bothTargets = (await rpc(adminTok, "tools/call", { name: "room_mute", arguments: { room:2, thread:8, muted:true } })).result;
+	assert.equal(bothTargets.isError, true);
+	assert.equal(latestGeneration(home), beforeQueued);
+
+	// Actual credential destinations are not non-secret settings. Native config remains available;
+	// owner MCP may neither inspect nor redirect them, including via rollback addition/removal.
+	for (const [key, value] of [
+		["local.url", "https://fixture.invalid/v1?private=route-fixture"],
+		["local.keyItem", "fixture-key-item"],
+		["wiring.deadman", "https://fixture.invalid/watch?private=beat-fixture"],
+	] as const) {
+		const without = latestGeneration(home);
+		change({ set: { [key]: value } }, "native", home);
+		const withKey = latestGeneration(home);
+		assert.equal(generations(home)[0].set[key], value);
+		const read = (await rpc(adminTok, "tools/call", { name: "config_read", arguments: { full: true } })).result;
+		assert.equal(Object.hasOwn(read.structuredContent.settings,key), false);
+		assert.ok(!JSON.stringify(read).includes(value));
+		assert.equal((await configure({ set: { [key]: value } })).isError, true); // explicit no-op
+		assert.equal((await configure({ to: without })).isError, true); // removal
+		assert.equal(latestGeneration(home),withKey);
+		change({ set: { [key]: null } }, "native", home);
+		const reset = latestGeneration(home);
+		assert.equal((await configure({ to: withKey })).isError,true); // addition
+		assert.equal(latestGeneration(home),reset);
+	}
+
+	// A live plugin declaration is not a new grant to MCP, regardless of its name or value.
+	registerPluginSchema({ fixture: { "fixture.setting": { group:"system", type:"text", default:"", label:"Fixture", help:"" } } });
+	t.after(() => unregisterPluginSchema("fixture"));
+	change({ set: { "fixture.setting":"private fixture plugin" } }, "native", home);
+	const pluginGeneration = latestGeneration(home);
+	const pluginRead = (await rpc(adminTok, "tools/call", { name:"config_read", arguments:{ full:true } })).result;
+	assert.equal(Object.hasOwn(pluginRead.structuredContent.settings,"fixture.setting"), false);
+	assert.doesNotMatch(JSON.stringify(pluginRead), /private fixture plugin/);
+	assert.equal((await configure({ set:{"fixture.setting":"other"} })).isError,true);
+	assert.equal(latestGeneration(home),pluginGeneration);
+	change({set:{"fixture.setting":null}},"native",home);
+	const afterPlugin = latestGeneration(home);
+	assert.equal((await configure({to:pluginGeneration})).isError,true);
+	assert.equal(latestGeneration(home),afterPlugin);
+
+	// Ordinary settings remain writable after the credential boundary.
+	const ordinary = await configure({ set: { "limits.gates": 19 }, expectedGeneration:afterPlugin });
+	assert.equal(ordinary.isError,undefined);
+	assert.equal(ordinary.structuredContent.generation,afterPlugin+1);
 
 	// 6. job_control attribution + injection guard
 	const jobOk = JSON.parse((await rpc(adminTok, "tools/call", {

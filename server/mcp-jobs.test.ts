@@ -7,14 +7,16 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Todos, type TodosDoc } from "../todos/todos.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { workerTool } from "../harness/worker.ts";
+import { Todos, sharedList, type TodosDoc } from "../todos/todos.ts";
 import { AP_KEY_ITEM, kickDependents, startRun, stopRun, sweepRuns, waitRun, replyRun, resumeRun, answerRun, type RunRecord, type StartRunOptions } from "../workers/runner.ts";
 import { createSignalBroker } from "../harness/signals.ts";
 import { openStore } from "../workers/jobs-store.ts";
 import { noticeJob } from "../workers/job-notify.ts";
 import { endRunners } from "../workers/test-runners.ts";
 import { query } from "./blackboard.ts";
-import { jobKey, redact } from "./mcp-jobs.ts";
+import { jobKey, jobSubmit, redact, type JobReceipt } from "../workers/job-submit.ts";
 import { claimWaiting, listRuns, putJobRun, readRun } from "./runs.ts";
 import { listener } from "./scoped-mcp.ts";
 import { secretEnvName } from "./secrets.ts";
@@ -28,7 +30,7 @@ process.env.LOG_MIN_FREE_DISK_MIB = "0";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
-async function rig(t: { after: (fn: () => void | Promise<void>) => void }, jobs: Record<string, unknown> | null = {}, opts: { kick?: boolean } = {}) {
+async function rig(t: { after: (fn: () => void | Promise<void>) => void }, jobs: Record<string, unknown> | null = {}, opts: { kick?: boolean; registerOnly?: boolean } = {}) {
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "mcp-jobs-")));
 	const repo = join(home, "repo");
 	const bin = join(home, "bin");
@@ -86,9 +88,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"'"$(cat "$
 				conversation: async () => (turns++, assert.fail("a direct job must not open a thread")),
 			},
 			mcpJobStart: {
-				// The one difference from production: uncontained, so the fake claude runs.
-				start: (o: StartRunOptions) => (started.push(o), startRun({ ...o, uncontained: true })),
-				...(opts.kick === false && { kick: () => {} }),
+				// Registration-only tests preserve containment. Other fixtures run a fake CLI.
+				start: (o: StartRunOptions) => (started.push(o), startRun(opts.registerOnly ? o : { ...o, uncontained: true })),
+				...((opts.registerOnly || opts.kick === false) && { kick: () => {} }),
 			},
 		} as never,
 		() => ({ root: 1, rooms: [{ id: 2, title: "Room" }], artifacts: [] }),
@@ -135,6 +137,69 @@ const settle = (home: string) => {
 	return { wakes, signalled, park, sweep: () => sweepRuns(tell, home), receipts: () => query({ topic: "job" }, home) };
 };
 const starts = (home: string) => (existsSync(join(home, "starts")) ? readFileSync(join(home, "starts"), "utf8").trim().split("\n").length : 0);
+
+test("native and MCP job.submit share admission, attempt and receipt semantics but isolate nonces", async t => {
+	const r = await rig(t, {}, { registerOnly: true });
+	const root = sharedList.root;
+	t.after(() => { sharedList.root = root; });
+	sharedList.root = 1 as NonNullable<typeof root>;
+	const tool = workerTool(r.home, { live: id => id === 2, kick: () => {} });
+	assert.equal(jobSubmit.id, "job.submit");
+	assert.equal(tool.name, "job_submit");
+	const { thread, workspace, ...fields } = ask({ model: "sonnet" });
+	const native = async (patch: object = {}) => {
+		const result = await tool.execute({ ...fields, notify: "passive", ...patch } as never, {
+			conversationId: thread,
+			agent: async () => ({ callable: ["todo", "bash", tool.name].map(name => ({ name })) }),
+			snapshot: async (def: unknown) => (assert.equal(def, Todos), r.todos),
+		} as never, BACKGROUND_CONTEXT);
+		return result.structuredOutput as JobReceipt;
+	};
+	const mcp = (patch: object = {}) => r.call("job_submit", { ...fields, thread, workspace, ...patch });
+
+	await assert.rejects(native({ base: 2 }), /stale base/);
+	assert.match((await mcp({ base: 2 })).error, /stale base/);
+	await assert.rejects(native({ account: "personal" }), /worker_selection_changed/);
+	assert.match((await mcp({ account: "personal" })).error, /account_not_allowed/);
+	assert.equal(listRuns(r.home).length, 0);
+
+	const a = await native({ ifLatestJob: null });
+	assert.equal(a.by, "thread:2");
+	assert.equal((await r.call("job_receipt", { nonce: fields.nonce })).ok, false);
+	assert.equal((await r.call("job_receipt", { id: a.id })).by, a.by);
+	assert.match((await mcp({ ifLatestJob: null })).error, /latest job changed/);
+	assert.match((await mcp({ ifLatestJob: a.id })).error, /already has job/);
+
+	// Finish the fixture without launching a process. The same nonce can now name
+	// the same work in the app namespace, with the native run as its predecessor.
+	const store = openStore(r.home);
+	const end = Date.now();
+	store.write({ ...store.read(a.id), outcome: "DONE", end, closed: end });
+	const b = await mcp({ ifLatestJob: a.id });
+	assert.equal(b.ok, true, b.error);
+	assert.equal(b.by, "mcp:direct");
+	assert.notEqual(b.id, a.id);
+	const attemptsBeforeReplay = r.started.length;
+	const first = readRun(a.id, r.home)!.record;
+	const second = readRun(b.id, r.home)!.record;
+	assert.notEqual(first.requestKey, second.requestKey);
+	assert.equal(first.requestDigest, second.requestDigest);
+	assert.equal(a.attempt, 1);
+	assert.equal(a.contained, true);
+	assert.equal(a.notify, "passive");
+	for (const key of ["attempt", "state", "requested", "thread", "todo", "workspace", "contained", "notify", "credential"] as const)
+		assert.deepEqual(b[key], a[key], key);
+	await assert.rejects(native({ nonce: "next", ifLatestJob: a.id }), /latest job changed/);
+	assert.equal((await native()).id, a.id);
+	assert.equal((await mcp()).id, b.id);
+	assert.equal((await r.call("job_receipt", { nonce: fields.nonce })).id, b.id);
+	await assert.rejects(native({ task: "different" }), /different work/);
+	assert.match((await mcp({ task: "different" })).error, /different work/);
+	assert.equal(listRuns(r.home).length, 2);
+	assert.equal(r.started.length, attemptsBeforeReplay);
+	assert.equal(starts(r.home), 0);
+	assert.equal(r.turns(), 0);
+});
 
 test("a direct job runs from admission to a result with no thread turn, and reports its times", async (t) => {
 	const r = await rig(t);
