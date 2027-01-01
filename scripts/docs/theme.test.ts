@@ -192,13 +192,23 @@ describe("headline diagram", () => {
 		assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 1200 742"/);
 	});
 
-	test("each device reaches every client, with distinct Web and MCP ports", () => {
+	test("each device reaches every client, with one shared Web port and one shared MCP port", () => {
 		const links = [...svg.matchAll(/data-link="([^"]+)"/g)].map(m => m[1]);
 		assert.deepEqual(links.sort(), ["desktop", "laptop", "phone"].flatMap(d => ["browser", "chatgpt", "claude"].map(c => d + " " + c)));
-		assert.equal(svg.match(/href="#web-port"/g)?.length, 3);
-		assert.equal(svg.match(/href="#mcp-port"/g)?.length, 2);
+		assert.equal(svg.match(/href="#web-port"/g)?.length, 1);
+		assert.equal(svg.match(/href="#mcp-port"/g)?.length, 1);
+		const routes = [...svg.matchAll(/data-route="([^"]+)"/g)].map(m => m[1]);
+		assert.deepEqual(routes.sort(), ["browser web", "chatgpt mcp", "chatgpt web", "claude mcp", "claude web"]);
+		for (const [, port, x, y] of svg.matchAll(/<use href="#(web|mcp)-port" x="(\d+)" y="(\d+)"/g)) {
+			const ends = [...svg.matchAll(/data-route="\w+ (\w+)" d="[^"]*? (\d+) (\d+)"/g)].filter(m => m[1] === port);
+			assert.equal(ends.length, 2);
+			assert.deepEqual(ends.map(m => [Number(m[2]) - Number(x), Number(m[3]) - Number(y)]), [[-32, 0], [32, 0]]);
+		}
 		for (const [mark, label] of [["tailscale", "Private network"], ["pi-official", "Thread history"], ["rex", "Workers"]]) {
-			assert.ok(svg.split(`href="#mark-${mark}"`)[1]?.split("</g>")[0].includes(`>${label}</text>`));
+			const pill = svg.split(`href="#mark-${mark}"`);
+			assert.equal(pill.length, 2);
+			assert.ok(pill[0].split("<g ").at(-1)?.includes('height="34" rx="17"'));
+			assert.ok(pill[1].split("</g>")[0].includes(`>${label}</text>`));
 		}
 		for (const job of ["left", "main", "right"]) {
 			const start = new RegExp(`data-job="${job}" d="M(\\d+) (\\d+)`).exec(svg)!;
