@@ -145,6 +145,13 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	save([{ ...grants[0], usage: [3] }, { ...grants[1], usage: [3] }]);
 	assert.equal((await call(usageToken, "/mcp", summary)).status, 401);
 	assert.equal((await call(beta, "/mcp", tree)).status, 401);
+	// A private owner tier overrides stored thread lists in the listener. Never forward it.
+	for (const tier of ["principal-admin", "unknown", null]) {
+		save([{ ...grants[0], tier }, grants[1]]);
+		assert.equal((await call(alpha, "/mcp", tree)).status, 401);
+	}
+	save([{ ...grants[0], tier: "scoped" }, grants[1]]);
+	assert.equal((await call(alpha, "/mcp", tree)).status, 200);
 	save(grants);
 	const withdrawn = await call(alpha, "/mcp", rpc("tools/call", { name: "entry_read", arguments: { thread: 2, id: 4 } }));
 	assert.equal(withdrawn.status, 401);

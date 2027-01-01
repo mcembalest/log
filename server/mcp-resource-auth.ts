@@ -3,6 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { isAbsolute } from "node:path";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { z } from "zod";
+import { remoteGrant } from "./mcp-remote-grant.ts";
 
 const https = z.string().max(2048).refine(value => {
 	try {
@@ -65,18 +66,16 @@ export function loadGatewayConfig(path: string) {
 export function grantSnapshot(config: GatewayConfig, client: Binding): string | undefined {
 	try {
 		const rows: unknown = JSON.parse(readFileSync(config.grantsFile, "utf8"));
-		if (!Array.isArray(rows)) return;
 		const digest = createHash("sha256").update(client.localToken).digest("hex");
-		const found = rows.filter(row => row.app === client.app || row.sha256 === digest);
-		if (found.length !== 1) return;
-		const g = found[0];
+		const match = remoteGrant(rows, client.app, digest);
+		if (!match) return;
+		const { grant: g, threads } = match;
 		const allowWrite = client.scopes.includes(writeScope);
 		const allowWebhook = client.scopes.includes(webhookScope);
-		if (g.app !== client.app || g.sha256 !== digest || !Array.isArray(g.threads) || !g.threads.length || g.archived ||
-			(g.usage !== undefined && (!Array.isArray(g.usage) || (!client.scopes.includes(usageScope) && g.usage.length) ||
-				g.usage.some((id: unknown) => !g.threads.includes(id)))) ||
+		if ((g.usage !== undefined && (!Array.isArray(g.usage) || (!client.scopes.includes(usageScope) && g.usage.length) ||
+				g.usage.some((id: unknown) => !threads.includes(id)))) ||
 			(g.send !== undefined && (!Array.isArray(g.send) || (!allowWrite && g.send.length) ||
-				g.send.some((id: unknown) => !g.threads.includes(id)))) ||
+				g.send.some((id: unknown) => !threads.includes(id)))) ||
 			(!allowWebhook && g.webhooks)) return;
 		return JSON.stringify(g);
 	} catch { return; }

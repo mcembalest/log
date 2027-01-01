@@ -7,6 +7,7 @@ import { chmodSync, closeSync, constants, existsSync, fstatSync, openSync, readF
 import { createServer, request, type IncomingMessage } from "node:http";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { remoteGrant } from "./mcp-remote-grant.ts";
 
 export const SYNTHETIC_CANARY_ENV = "LOG_MCP_EDGE_SYNTHETIC_BEARER";
 export const SYNTHETIC_CANARY_ACK = "SYNTHETIC_ONLY_CANARY_NO_REAL_DATA";
@@ -177,15 +178,11 @@ function resolveCanaryPrincipal(cfg: EdgeConfig, inboundToken: string, nowMs: nu
 
 	let grants: unknown;
 	try { grants = JSON.parse(readFileSync(cfg.grantsFile, "utf8")); } catch { return; }
-	if (!Array.isArray(grants)) return;
-	const localDigest = sha256Hex(matched.localToken);
-	const found = grants.filter((g: any) => g?.app === matched!.app || g?.sha256 === localDigest);
-	if (found.length !== 1) return;
-	const g = found[0] as Record<string, unknown>;
-	const threads = Array.isArray(g.threads) ? g.threads : [];
+	const match = remoteGrant(grants, matched.app, sha256Hex(matched.localToken));
+	if (!match) return;
+	const { grant: g, threads } = match;
 	const send = g.send === undefined ? [] : Array.isArray(g.send) ? g.send : null;
-	if (g.app !== matched.app || g.sha256 !== localDigest || g.archived ||
-		threads.length < 1 || threads.length > 2 || send === null ||
+	if (threads.length > 2 || send === null ||
 		(!matched.allowSend && send.length > 0) ||
 		send.some(id => !threads.includes(id)) ||
 		g.usage !== undefined || g.webhooks !== undefined) return;
