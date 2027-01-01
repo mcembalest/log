@@ -15,7 +15,8 @@ function routes(body) {
 		["log.ts", "function serve(req, res, url) {" + body + "}"],
 		["unmounted.ts", 'function serve(req,res,url){ if(url.pathname === "/api/unmounted") return true; }'],
 	]);
-	return httpRoutes(files, [...files.keys()].map(path => ({ path, declarations: [], imports: [], reexports: [] })));
+	// This fixture declares no operations. Production generation uses the default registry.
+	return httpRoutes(files, [...files.keys()].map(path => ({ path, declarations: [], imports: [], reexports: [] })), new Map());
 }
 
 test("HTTP index preserves method/path pairs and ignores comments, clients, values and detached modules", () => {
@@ -47,6 +48,23 @@ test("HTTP index fails closed on unsupported routes or contradictory registratio
 		'if (url.pathname === "/api/a") return true; if (url.pathname === "/api/a") return true;',
 		String.raw`const m = url.pathname.match(/^\/api\/q\/(.*)$/); if (m) return true;`,
 	]) assert.throws(() => routes(body), /HTTP|route/);
+});
+
+test("HTTP index requires its declared operations to have reachable source", () => {
+	const file = "fixture/operations.ts";
+	const op = { id: "fixture.read", method: "GET", path: "/api/fixture", aliases: ["/api/fixture-alias"], query: ["path"] };
+	const files = new Map([["log.ts", ""], [file, `defineOperation(${JSON.stringify(op)})`]]);
+	const ref = (path, imports = []) => ({ path, declarations: [], imports, reexports: [] });
+	const refs = [ref("log.ts", [file]), ref(file)];
+	const operations = new Map([[file, [op]]]);
+	// Supplying independent fixture declarations never turns off the reachability check.
+	assert.deepEqual(httpRoutes(files, refs, operations).map(r => [r.method, r.path, r.query]), [
+		["GET", "/api/fixture", ["path"]], ["GET", "/api/fixture-alias", ["path"]],
+	]);
+	assert.throws(() => httpRoutes(files, [ref("log.ts"), ref(file)], operations), /not served from log.ts/);
+	assert.throws(() => httpRoutes(new Map([["log.ts", ""]]), refs, operations), /not served from log.ts/);
+	// Production defaults remain fail-closed when their declaration module is missing.
+	assert.throws(() => httpRoutes(files, refs), /not served from log.ts: library\/operations.ts/);
 });
 
 // Two cold snapshots each type-check public declarations twice for determinism.

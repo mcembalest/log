@@ -26,7 +26,7 @@ export type HttpIndexData = {
 
 // Declared operations (server/operations.ts), by the module that declares them: data modules, never handlers. Each
 // must be reachable from log.ts, and its rows come from the declaration, checked against the module's source text.
-const OPERATIONS: ReadonlyMap<string, readonly import("../../server/operations.ts").OperationDecl[]> = new Map([
+const OPERATIONS: ReadonlyMap<string, readonly OperationDecl[]> = new Map([
 	["library/operations.ts", LIBRARY_OPERATIONS],
 ]);
 
@@ -188,7 +188,10 @@ function handler(block: ts.Block, source: string, add: (r: Route) => void) {
 	}
 }
 
-export function httpRoutes(files: ReadonlyMap<string, string>, refs: readonly ModuleRef[]) {
+export function httpRoutes(
+	files: ReadonlyMap<string, string>, refs: readonly ModuleRef[],
+	operations: ReadonlyMap<string, readonly OperationDecl[]> = OPERATIONS,
+) {
 	const modules = new Map(refs.map(m => [m.path, m]));
 	const reachable = new Set(["log.ts"]);
 	const routes = new Map<string, Route>();
@@ -218,7 +221,7 @@ export function httpRoutes(files: ReadonlyMap<string, string>, refs: readonly Mo
 	// Any indexed legacy guard on the same exact path is ambiguous, even with a different method.
 	const legacyPaths = new Set([...routes.values()].map(r => r.path));
 	const seenOperations: OperationDecl[] = [];
-	for (const [path, declared] of OPERATIONS) {
+	for (const [path, declared] of operations) {
 		const source = files.get(path);
 		if (!source || !reachable.has(path)) throw new Error("Declared operations not served from log.ts: " + path);
 		const rows = operationRoutes(declared, source, path);
