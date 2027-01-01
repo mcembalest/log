@@ -152,7 +152,7 @@ export function boot(/** @type {any} */ win) {
 		busy = true; refreshBtn.disabled = true;
 		const { w, h } = state.scene ? { w: state.scene.width, h: state.scene.height } : size();
 		try {
-			show(applyResult(state, await bridge.request("tools/call", { name: TOOL, arguments: { since: state.revision ?? undefined, width: Math.round(Math.max(320, Math.min(2400, w))), height: Math.round(Math.max(240, Math.min(2400, h))) } })));
+			show(applyResult(state, await bridge.request("tools/call", { name: TOOL, arguments: { format: "scene", since: state.revision ?? undefined, width: Math.round(Math.max(320, Math.min(2400, w))), height: Math.round(Math.max(240, Math.min(2400, h))) } })));
 		} catch { show(unavailable(state)); }
 		finally { busy = false; refreshBtn.disabled = !canRefresh; }
 	}
