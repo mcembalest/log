@@ -155,9 +155,21 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 		where.push(`status = ?${params.length + 1}`);
 		params.push(status);
 	}
-	const sql = `SELECT * FROM runs ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY COALESCE(started, at) DESC LIMIT ?${params.length + 1}`;
-	params.push(Math.max(1, Math.min(500, limit)));
-	return db(home).prepare(sql).all(...params).map(parseRow).filter((x: ReturnType<typeof parseRow>): x is NonNullable<ReturnType<typeof parseRow>> => x !== undefined).map((x: NonNullable<ReturnType<typeof parseRow>>) => ({ ...x, attempt: x.kind === "run" ? readRunAttemptGate(x.id, home)?.attempt : undefined }));
+	// Sort narrow keys before fetching records. Join the current gate in the same snapshot
+	// so a concurrent resume cannot pair an old record with a later attempt.
+	const sql = `SELECT r.*, g.value AS gate FROM (
+		SELECT rowid AS seq, coalesce(started, at) AS recent FROM runs
+		${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+		ORDER BY recent DESC, seq LIMIT ?${params.length + 1}
+	) page JOIN runs r ON r.rowid = page.seq
+	LEFT JOIN log_state g ON r.kind = 'run' AND g.store = ?${params.length + 2} AND g.key = r.id
+	ORDER BY page.recent DESC, page.seq`;
+	params.push(Math.max(1, Math.min(500, limit)), GATE_STORE);
+	return db(home).prepare(sql).all(...params).map((raw: { gate: string | null }) => {
+		const row = parseRow(raw)!;
+		const gate = row.kind === "run" ? storedGate(parseState(raw.gate)) ?? legacyGate(row) : undefined;
+		return { ...row, attempt: gate?.attempt };
+	});
 };
 
 /** What a direct submission (workers/job-submit.ts) must hold when it registers. Checked in the registering transaction, so
@@ -404,9 +416,12 @@ const immediate = <T>(home: string, fn: (d: Db) => T): T => {
 };
 const getState = (d: Db, store: string, id: string): unknown => {
 	const row = d.prepare("SELECT value FROM log_state WHERE store = ?1 AND key = ?2").get(store, id) as { value?: string } | undefined;
-	if (!row?.value) return undefined;
+	return parseState(row?.value);
+};
+const parseState = (value?: string | null): unknown => {
+	if (!value) return undefined;
 	try {
-		return JSON.parse(row.value);
+		return JSON.parse(value);
 	} catch {
 		return undefined;
 	}
@@ -434,10 +449,13 @@ const rowOf = (d: Db, id: string): { status?: string; record?: any; stale_by?: s
 };
 // A job with no gate yet: one not started (pending its first attempt), one ended before gates existed (closed), or a
 // runner from before gates (undefined: it can't be steered safely).
-const gateOf = (d: Db, id: string): RunAttemptGate | undefined => {
-	const g = getState(d, GATE_STORE, id) as RunAttemptGate | undefined;
+const gateOf = (d: Db, id: string): RunAttemptGate | undefined =>
+	storedGate(getState(d, GATE_STORE, id)) ?? legacyGate(rowOf(d, id));
+const storedGate = (value: unknown): RunAttemptGate | undefined => {
+	const g = value as RunAttemptGate | undefined;
 	if (g && (g.state === "pending" || g.state === "active" || g.state === "closed") && Number.isInteger(g.attempt)) return g;
-	const row = rowOf(d, id);
+};
+const legacyGate = (row: ReturnType<typeof rowOf>): RunAttemptGate | undefined => {
 	const rec = row?.record;
 	if (!rec) return undefined;
 	const n = Array.isArray(rec.runs) ? rec.runs.length : 0;

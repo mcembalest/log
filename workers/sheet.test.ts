@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { putJobRun } from "../server/runs.ts";
+import { set, stateDb } from "../server/state.ts";
 import { startSheet } from "./sheet.ts";
 
 test("the sheet and active window count agree on failures, prompts and shell state", async t => {
@@ -69,4 +71,38 @@ test("the sheet and active window count agree on failures, prompts and shell sta
 	]);
 	// Needs has no label lookup, so the address-only record (and the other window) cannot raise the count.
 	assert.deepEqual(await get("/api/sheet/needs"), { needs: 2, blocked: 1, working: 2 });
+});
+
+test("GET /api/runs reads a bounded page and its attempts in one SQLite snapshot", async t => {
+	const home = mkdtempSync(join(tmpdir(), "sheet-runs-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const db = stateDb(home);
+	for (const [i, job] of [
+		{ id: "legacy", runner: "other", end: 5 },
+		{ id: "running", pid: 12 },
+		{ id: "queued", outcome: "queued" },
+		{ id: "closed", outcome: "DONE", end: 9 },
+		{ id: "resuming", outcome: "DONE", end: 9 },
+		{ id: "invalid", outcome: "waiting" },
+	].entries()) putJobRun({ runner: "structured", outcome: "running", set: Math.floor(i / 2), runs: [{}], ...job }, home);
+	set("run_attempt", "resuming", { state: "pending", attempt: 2, at: 10 }, home);
+	set("run_attempt", "invalid", { state: "invalid", attempt: 7 }, home);
+	db.exec("UPDATE log_state SET value='{' WHERE key='invalid'");
+	const sheet = startSheet({ home });
+	const prepare = db.prepare.bind(db);
+	let queries = 0;
+	db.prepare = (sql: string) => { queries++; return prepare(sql); };
+	t.after(() => { db.prepare = prepare; });
+	async function get(query: string) {
+		queries = 0;
+		let rows: { id: string; attempt?: number }[] = [];
+		await sheet.handle({ method: "GET" }, {}, new URL("http://localhost/api/runs?" + query), {
+			json: (_req: unknown, _res: unknown, data: { runs: typeof rows }) => { rows = data.runs; },
+		});
+		assert.equal(queries, 1);
+		return rows.map(r => [r.id, r.attempt]);
+	}
+	assert.deepEqual(await get("limit=500"), [["resuming", 2], ["invalid", 2], ["queued", 2], ["closed", 1], ["legacy", undefined], ["running", undefined]]);
+	assert.deepEqual(await get("kind=run&status=DONE&limit=1"), [["resuming", 2]]);
+	assert.deepEqual(await get("kind=job"), [["legacy", undefined]]);
 });
