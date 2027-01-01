@@ -7,6 +7,7 @@ import { meshHttp } from "./mesh-http.ts";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { organNamesFor, readOrgans } from "./organs.ts";
+import { getConfigInstance, sanitizeMesh, type InstanceMesh } from "./instance-config.ts";
 
 export type MeshPacketKind = "mcp" | "ask" | "report" | "fyi" | "worker";
 
@@ -159,80 +160,26 @@ export const parseThirdSender = (
 	return { from, kind };
 };
 
-// Optional private instance topology (<home>/instance/mesh.json), kept out of the public repo:
-// strictly sanitized public display metadata (accounts & devices); never reads or exposes tokens/secrets.
-const optText = (v: unknown, max = 120): string | undefined => {
-	if (typeof v !== "string") return undefined;
-	const s = v.replace(/\s+/g, " ").trim();
-	return s ? (s.length > max ? s.slice(0, max) : s) : undefined;
-};
-
+// Optional private instance topology, kept out of the public repo: strictly sanitized public display metadata (accounts
+// & devices; instance-config.ts sanitizeMesh), never tokens or secrets. log.config.ts `instance.mesh` wins per list
+// (a declared empty list shows none); an undeclared list falls back to <home>/instance/mesh.json, then to none.
 export const readInstanceMesh = (home: string): { accounts?: MeshAccountSpec[]; devices?: MeshDeviceSpec[] } => {
-	const file = join(home, "instance", "mesh.json");
-	if (!existsSync(file)) return {};
-	try {
-		const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-		if (!raw || typeof raw !== "object") return {};
-		const accounts: MeshAccountSpec[] = [];
-		if (Array.isArray(raw.accounts)) {
-			for (const item of raw.accounts) {
-				if (!item || typeof item !== "object") continue;
-				const a = item as Record<string, unknown>;
-				const id = optText(a.id, 64);
-				const label = optText(a.label, 80);
-				if (!id || !label) continue;
-				const sub = optText(a.sub, 120);
-				const clientId = optText(a.clientId, 64);
-				const target = optText(a.target, 64);
-				const role = optText(a.role, 64);
-				const kind = a.kind === "mcp" || a.kind === "host" || a.kind === "unconnected" ? a.kind : undefined;
-				accounts.push({
-					id,
-					label,
-					...(sub ? { sub } : {}),
-					...(clientId ? { clientId } : {}),
-					...(target ? { target } : {}),
-					...(kind ? { kind } : {}),
-					...(role ? { role } : {}),
-				});
-			}
+	const declared: InstanceMesh = getConfigInstance(home)?.mesh ?? {};
+	let file: InstanceMesh = {};
+	const path = join(home, "instance", "mesh.json");
+	if ((!declared.accounts || !declared.devices) && existsSync(path)) {
+		try {
+			file = sanitizeMesh(JSON.parse(readFileSync(path, "utf8")));
+		} catch {
+			file = {};
 		}
-		const devices: MeshDeviceSpec[] = [];
-		if (Array.isArray(raw.devices)) {
-			for (const item of raw.devices) {
-				if (!item || typeof item !== "object") continue;
-				const d = item as Record<string, unknown>;
-				const id = optText(d.id, 64);
-				const label = optText(d.label, 80);
-				if (!id || !label) continue;
-				const sub = optText(d.sub, 120);
-				const role = optText(d.role, 64);
-				const links: MeshDeviceLink[] = [];
-				if (Array.isArray(d.links)) {
-					for (const lk of d.links) {
-						if (!lk || typeof lk !== "object") continue;
-						const l = lk as Record<string, unknown>;
-						const to = optText(l.to, 64);
-						const kind = l.kind === "device" || l.kind === "pwa" || l.kind === "direct" ? l.kind : undefined;
-						if (to && kind) links.push({ to, kind });
-					}
-				}
-				devices.push({
-					id,
-					label,
-					...(sub ? { sub } : {}),
-					...(role ? { role } : {}),
-					links,
-				});
-			}
-		}
-		return {
-			...(accounts.length ? { accounts } : {}),
-			...(devices.length ? { devices } : {}),
-		};
-	} catch {
-		return {};
 	}
+	const accounts = declared.accounts ?? file.accounts;
+	const devices = declared.devices ?? file.devices;
+	return {
+		...(accounts?.length ? { accounts } : {}),
+		...(devices?.length ? { devices } : {}),
+	};
 };
 
 // Public-metadata-only read of mcp-grants.json: never reads or exposes tokens, hashes, or secrets.

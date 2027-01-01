@@ -4,7 +4,21 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_HOME_DIR, logHome, logInstance } from "./home.ts";
-import { instanceSchemes, isRelay, readInstallation, readUiPrefs, readVisualSchemes, readVisualSchemesFile, resolveInstanceDir } from "./installation.ts";
+import {
+	installation,
+	instanceSchemes,
+	isRelay,
+	readInstallation,
+	readUiPrefs,
+	readVisualSchemes,
+	readVisualSchemesFile,
+	resolveInstallation,
+	resolveInstanceDir,
+	resolveUiPrefs,
+	resolveVisualSchemes,
+	uiPrefs,
+} from "./installation.ts";
+import { clearConfigInstance, getConfigInstance, normalizeInstance, setConfigInstance } from "./instance-config.ts";
 import { loadOptionalModules, MAX_LOGINS, shareLine } from "./optional.ts";
 
 test("fresh installs default to ~/.log-server and ~/.log-server/instance without colliding with ~/.log", () => {
@@ -145,5 +159,118 @@ test("optional <instance>/schemes.json loads private schemes (array or { schemes
 		}
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+// log.config.ts `instance` > <instanceDir>/*.json side-file > built-in defaults, field by field, per home.
+const declare = (home: string, raw: unknown) => {
+	const errors: string[] = [];
+	setConfigInstance(home, normalizeInstance(raw, errors));
+	assert.deepEqual(errors, []);
+};
+
+test("profile precedence: log.config.ts instance.profile over profile.json over defaults", () => {
+	const root = mkdtempSync(join(tmpdir(), "profile-precedence-"));
+	const home = join(root, "home");
+	try {
+		const path = join(root, "profile.json");
+		// Neither: built-in defaults.
+		assert.deepEqual(resolveInstallation(home, readInstallation(path)), readInstallation(path));
+		assert.equal(resolveInstallation(home, readInstallation(path)).workDomain, "example.com");
+		// Side-file only.
+		writeFileSync(path, JSON.stringify({ workDomain: "file.example", legacyName: "FileName" }));
+		const file = readInstallation(path);
+		assert.equal(resolveInstallation(home, file), file, "nothing declared: the side-file profile itself");
+		// Declared fields win; the rest falls back to the file, then the defaults.
+		declare(home, { profile: { legacyName: "ConfigName", preamble: "From config." } });
+		const p = resolveInstallation(home, file);
+		assert.equal(p.legacyName, "ConfigName");
+		assert.equal(p.preamble, "From config.");
+		assert.equal(p.workDomain, "file.example");
+		assert.equal(p.launchPrefix, "local.log.");
+		assert.ok(Object.isFrozen(p));
+		// Another home is unaffected; clearing restores the side-file.
+		assert.equal(resolveInstallation(join(root, "other"), file).legacyName, "FileName");
+		clearConfigInstance(home);
+		assert.equal(resolveInstallation(home, file).legacyName, "FileName");
+		// readInstallation(path) itself never looks at the config.
+		declare(home, { profile: { workDomain: "config.example" } });
+		assert.equal(readInstallation(path).workDomain, "file.example");
+	} finally {
+		clearConfigInstance(home);
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("ui and schemes precedence: declared fields override ui.json / schemes.json, missing ones fall back", () => {
+	const root = mkdtempSync(join(tmpdir(), "ui-precedence-"));
+	const home = join(root, "home");
+	try {
+		const ui = join(root, "ui.json"), schemes = join(root, "schemes.json");
+		assert.deepEqual(resolveUiPrefs(home, readUiPrefs(ui)).focusRooms, []);
+		assert.deepEqual(resolveVisualSchemes(home, readVisualSchemesFile(schemes)), { schemes: [] });
+		writeFileSync(ui, JSON.stringify({ focusRooms: ["1", "2"] }));
+		writeFileSync(schemes, JSON.stringify({ schemes: [{ id: "file-scheme", label: "File" }], defaultPreset: "file-scheme" }));
+		const fileUi = readUiPrefs(ui), fileSchemes = readVisualSchemesFile(schemes);
+		assert.deepEqual(resolveUiPrefs(home, fileUi).focusRooms, ["1", "2"]);
+		assert.deepEqual(resolveVisualSchemes(home, fileSchemes).schemes.map((s) => s.id), ["file-scheme"]);
+
+		// Only defaultPreset declared: the file's schemes stay, the default moves.
+		declare(home, { ui: { focusRooms: ["9"] }, schemes: { defaultPreset: "studio" } });
+		assert.deepEqual(resolveUiPrefs(home, fileUi).focusRooms, ["9"]);
+		const r = resolveVisualSchemes(home, fileSchemes);
+		assert.deepEqual(r.schemes.map((s) => s.id), ["file-scheme"]);
+		assert.equal(r.defaultPreset, "studio");
+		// Declared schemes replace the file's; an empty focus list is a deliberate override.
+		declare(home, { ui: { focusRooms: [] }, schemes: [{ id: "config-scheme", base: "studio" }] });
+		assert.deepEqual(resolveUiPrefs(home, fileUi).focusRooms, []);
+		const c = resolveVisualSchemes(home, fileSchemes);
+		assert.deepEqual(c.schemes.map((s) => [s.id, s.source]), [["config-scheme", "instance"]]);
+		assert.equal(c.defaultPreset, "file-scheme", "undeclared defaultPreset falls back to schemes.json");
+		assert.ok(Object.isFrozen(c) && Object.isFrozen(c.schemes));
+		clearConfigInstance(home);
+		assert.deepEqual(resolveUiPrefs(home, fileUi), fileUi);
+		assert.equal(resolveVisualSchemes(home, fileSchemes), fileSchemes);
+	} finally {
+		clearConfigInstance(home);
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("side-file readers keep their shapes and errors after sharing sanitizers with ConfigIR", () => {
+	const root = mkdtempSync(join(tmpdir(), "side-files-"));
+	try {
+		const ui = join(root, "ui.json"), schemes = join(root, "schemes.json");
+		writeFileSync(ui, JSON.stringify({ focusRooms: null }));
+		assert.deepEqual(readUiPrefs(ui).focusRooms, [], "null focusRooms reads as none, as before");
+		writeFileSync(ui, JSON.stringify({ focusRooms: [1] }));
+		assert.throws(() => readUiPrefs(ui), /Invalid focusRooms/);
+		writeFileSync(ui, JSON.stringify([]));
+		assert.throws(() => readUiPrefs(ui), /Expected a UI preferences object/);
+		writeFileSync(schemes, JSON.stringify({ defaultPreset: "x" }));
+		assert.throws(() => readVisualSchemesFile(schemes), /Expected a schemes array/, "the file still needs its list");
+		writeFileSync(schemes, JSON.stringify({ schemes: [], defaultPreset: "Bad Id" }));
+		assert.throws(() => readVisualSchemesFile(schemes), /Invalid defaultPreset/);
+		writeFileSync(schemes, JSON.stringify([{ id: "a-one" }]));
+		assert.deepEqual(readVisualSchemes(schemes).map((s) => s.id), ["a-one"]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("live installation and uiPrefs views follow the running home's config instance", () => {
+	const home = logHome();
+	const before = getConfigInstance(home);
+	try {
+		declare(home, { profile: { legacyName: "Relay Tester" }, ui: { focusRooms: ["42"] } });
+		assert.equal(installation.legacyName, "Relay Tester");
+		assert.deepEqual([...uiPrefs.focusRooms], ["42"]);
+		assert.ok(isRelay("Not Relay Tester speaking: hello"));
+		assert.equal({ ...installation }.legacyName, "Relay Tester", "spreads like a plain profile");
+		assert.ok(Object.isFrozen(installation));
+		clearConfigInstance(home);
+		assert.notEqual(installation.legacyName, "Relay Tester");
+	} finally {
+		setConfigInstance(home, before);
 	}
 });

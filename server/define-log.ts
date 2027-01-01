@@ -5,6 +5,7 @@
 //     visual: { preset: "studio", scale: 0.9 },
 //     threads: { model: "NeonApi", compactAt: 300_000 },
 //     constraints: [{ name: "lean-threads", assert: [{ path: "threads.lean", op: "eq", value: true }] }],
+//     instance: { ui: { focusRooms: ["12"] } }, // optional; stands in for <instanceDir>/{profile,ui,schemes,mesh}.json
 //   });
 //
 // Types come straight from SCHEMA, so groups, keys and choice options autocomplete and mistype. No dependencies: the file
@@ -28,6 +29,7 @@ import {
 	type ConfigIR,
 	type PluginDeclaration,
 } from "./config-ir.ts";
+import { INSTANCE_SECTIONS, setConfigInstance, summarizeInstance, type ConfigInstanceInput, type InstanceSourceSummary } from "./instance-config.ts";
 import { adoptAuthored, adoptedAuthored, configFile, isAuthoredSource, exportConfig, type Change, type Group, type Overrides, type Path, type SCHEMA, type Value } from "./config.ts";
 
 export { compileConfigIR, composeConfigs, renderLogConfigTs };
@@ -43,12 +45,18 @@ type GroupValues<G extends Group> = { [P in Path as P extends `${G}.${infer K}` 
 export type LogConfigValues = { [G in Group]?: GroupValues<G> } & { [P in Path]?: Authored<P> | null };
 export type LogConstraint = ConfigConstraint;
 export type LogPluginDeclaration = Omit<PluginDeclaration, "defaults"> & { defaults?: LogConfigValues };
-export type LogConfigInput = LogConfigValues & { plugins?: LogPluginDeclaration[]; constraints?: LogConstraint[]; $schema?: string; $comment?: string };
+export type LogConfigInput = LogConfigValues & {
+	plugins?: LogPluginDeclaration[];
+	constraints?: LogConstraint[];
+	instance?: ConfigInstanceInput; // non-secret instance section: { profile?, ui?, schemes?, mesh? }
+	$schema?: string;
+	$comment?: string;
+};
 export type LogConfigIR = ConfigIR;
 
 // The authored config as an IR envelope (flattened, not yet validated: the loader compiles and checks it).
 export const defineLog = (input: LogConfigInput): LogConfigIR => {
-	const { plugins, constraints, ...values } = input;
+	const { plugins, constraints, instance, ...values } = input;
 	const errors: string[] = [];
 	const flat = flattenValues(values as Record<string, unknown>, errors);
 	if (errors.length) throw new Error(`defineLog: ${errors.join("; ")}`);
@@ -58,6 +66,7 @@ export const defineLog = (input: LogConfigInput): LogConfigIR => {
 		values: flat as Overrides,
 		...(plugins && { plugins: plugins.map(definePlugin) }),
 		...(constraints && { constraints }),
+		...(instance && { instance }),
 	};
 };
 
@@ -86,9 +95,14 @@ export type LoadedConfigSource = { path: string; kind: ConfigFileKind; mtime: nu
 // Evaluates the active config file and compiles it. Script sources are imported fresh whenever their bytes change
 // (?t=<mtimeMs>&h=<hash>), and may export the config as default, as `config`, or as a zero-arg (async) factory.
 // Undefined when no file exists; throws when the file can't be read, parsed or imported.
+// Keeps the per-home `instance` registry (instance-config.ts) in step: a clean compile sets it (or clears it when the
+// source declares none), a missing file clears it, and a source that fails keeps the last good one, like the live config.
 export const loadConfigSource = async (home = logHome()): Promise<LoadedConfigSource | undefined> => {
 	const { path, kind, exists } = resolveConfigFile(home);
-	if (!exists) return undefined;
+	if (!exists) {
+		setConfigInstance(home, undefined);
+		return undefined;
+	}
 	const mtime = statSync(path).mtimeMs;
 	const bytes = readFileSync(path);
 	let value: unknown;
@@ -102,7 +116,9 @@ export const loadConfigSource = async (home = logHome()): Promise<LoadedConfigSo
 		if (typeof value === "function" && value.length === 0) value = await (value as () => unknown)();
 		if (value === undefined) throw new Error(`${path}: export the config as default (export default defineLog({ … })) or as \`config\``);
 	}
-	return { path, kind, mtime, compiled: compileConfigIR(value, { sourceKind: kind === "json" ? "json" : kind }) };
+	const compiled = compileConfigIR(value, { sourceKind: kind === "json" ? "json" : kind });
+	if (compiled.ok) setConfigInstance(home, compiled.instance);
+	return { path, kind, mtime, compiled };
 };
 
 // Where defineLog lives, for the import line of a rendered log.config.ts.
@@ -127,7 +143,22 @@ export type ConfigSourceMeta = {
 	adoptedOverrides?: Overrides;
 	driftedFromAuthored: boolean;
 	drift: Change[]; // authored → live (what bake would fold into the file)
+	instance: InstanceSourceSummary; // per side-file section: declared in the config source, on disk, both or neither (names only)
 };
+
+// The side-file directory for this home: installation.ts's resolution for the running home, else <home>/instance.
+const instanceDirFor = async (home: string): Promise<string> => {
+	if (resolve(home) !== resolve(logHome())) return join(home, "instance");
+	try {
+		return (await import("./installation.ts")).instanceDir;
+	} catch {
+		return join(home, "instance");
+	}
+};
+// Which instance sections the config source declares and which side-files exist. Field names only, never values.
+// mesh.json is always read from <home>/instance (mesh-stream.ts); the others from the resolved instance dir.
+export const configInstanceStatus = (home: string, instance: CompiledConfig["instance"], dir = join(home, "instance")): InstanceSourceSummary =>
+	summarizeInstance(instance, Object.fromEntries(INSTANCE_SECTIONS.map((s) => [s, existsSync(join(s === "mesh" ? join(home, "instance") : dir, `${s}.json`))])));
 
 // The source behind the running config: what it is, what it says, whether its constraints hold for the live config,
 // and how far live edits have drifted from it. Read-only.
@@ -158,6 +189,7 @@ export const configSourceMeta = async (home = logHome()): Promise<ConfigSourceMe
 		...(adopted && { adoptedOverrides: adopted }),
 		driftedFromAuthored: drift.length > 0,
 		drift,
+		instance: configInstanceStatus(home, compiled?.instance, await instanceDirFor(home)),
 	};
 };
 
@@ -198,10 +230,12 @@ export const bakeLogConfig = async (home = logHome(), { dryRun = false, importFr
 	const constraints = compiled?.constraints ?? [];
 	const dropped = [...constraints, ...plugins.flatMap((p) => p.constraints ?? [])].filter((c) => c.check).map((c) => c.name);
 	// Plugin defaults are already part of the live values; keep the declarations (and their JSON-able constraints) only.
-	const source = renderLogConfigTs(live, { importFrom: importFrom ?? defineLogImport(home, path), plugins: plugins.map(({ defaults: _, ...p }) => p), constraints });
+	// The instance section isn't part of the live generations: it carries over from the source as written.
+	const instance = compiled?.instance;
+	const source = renderLogConfigTs(live, { importFrom: importFrom ?? defineLogImport(home, path), plugins: plugins.map(({ defaults: _, ...p }) => p), constraints, instance });
 	const changes = diffOverrides(compiled?.values ?? {}, live);
 	const kept = constraints.filter((c) => !c.check);
-	const { errors } = compileConfigIR({ values: live, version: CONFIG_IR_VERSION, sourceKind: "ts", constraints: kept, plugins: plugins.map(({ defaults: _, ...p }) => p) });
+	const { errors } = compileConfigIR({ values: live, version: CONFIG_IR_VERSION, sourceKind: "ts", constraints: kept, plugins: plugins.map(({ defaults: _, ...p }) => p), ...(instance && { instance }) });
 	if (dropped.length) errors.push("Bake would drop TypeScript checks: " + dropped.join(", ") + ". Fold edits into the authored file manually.");
 	const ok = errors.length === 0;
 	if (dryRun || !ok) return { path, source, written: false, ok, errors, active: configFile(home) === path, changes, dropped };

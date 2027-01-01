@@ -27,6 +27,8 @@ Setup installs the locked dependencies and verifies the release's exact Git comm
   instance/                 # optional private git repo (never committed to Log)
     profile.json            # service prefix, Keychain item names, short prompt prefs
     ui.json                 # { "focusRooms": [...] } served at runtime (never baked into web/dist)
+    schemes.json            # optional private color schemes, { "schemes": [...], "defaultPreset"? }
+    mesh.json               # optional Mesh display topology, { "accounts": [...], "devices": [...] }
     plugins/
       personal.ts           # exports createInstance(core) -> { personalPlugins, ... }
       backup.ts             # optional daily backup runner (invoked with LOG_CORE_DIR)
@@ -68,6 +70,26 @@ The file may also export `config`, or a zero-argument factory. It is imported fr
 cue export log.cue --out json > ~/.log-server/config.json
 nix eval --json .#logConfig > ~/.log-server/config.json
 ```
+
+### Instance settings in `log.config.ts`
+
+The non-secret side-files `profile.json`, `ui.json`, `schemes.json` and `mesh.json` can instead be declared in the config source under `instance`:
+
+```ts
+export default defineLog({
+	threads: { model: "NeonApi" },
+	instance: {
+		profile: { workDomain: "example.org", preamble: "You are the user's Log." },
+		ui: { focusRooms: ["12"] },
+		schemes: { schemes: [{ id: "night-desk", base: "studio", label: "Night desk" }], defaultPreset: "night-desk" },
+		mesh: { accounts: [{ id: "laptop-app", label: "Laptop", kind: "mcp" }], devices: [] },
+	},
+});
+```
+
+Each section uses the same rules as its file: `profile` takes only the allowlisted installation fields as non-empty strings, `ui.focusRooms` is a list of strings, `schemes` is a list or `{ schemes?, defaultPreset? }` sanitized like `schemes.json`, and `mesh` keeps display metadata only. Unknown sections or fields and wrong shapes make the config invalid. The section never enters `values` or the live generations. Bake copies it through unchanged, and a JSON `ConfigIR` envelope from CUE or Nix may carry the same `instance` object.
+
+Precedence is per field: `log.config.ts` first, then the side-file, then the built-in default. A field left out falls back to its file, and a declared empty list, such as `devices: []` above, shows none. Values apply once the config source loads at startup, or again after a reconcile. Values copied when modules load, such as `launchPrefix` for launchd labels and recovery scripts, still come from `profile.json`, so keep `launchPrefix` there. `GET /api/config` (`ir.instance`) reports, for each section, whether it comes from `log.config`, the side-file, both, or the default, with field names only. `mcp-grants.json` stays a separate file because it holds token hashes, which must never appear in a config source.
 
 ## External plugin seam (`createInstance`)
 
