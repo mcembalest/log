@@ -36,8 +36,8 @@ import { cn } from "@/lib/utils"
 import type { Message, Queued, Tool } from "@/lib/chat-types"
 
 export type ArtifactType = "react" | "html" | "markdown" | "svg" | "code"
-// home: the room it lives in, which owns it.
-type Placed = { home?: number | null }
+// home: the room it lives in, which owns it; address: canonical hierarchical path slug from /api/rooms & /api/artifacts.
+type Placed = { home?: number | null; address?: string }
 export type ArtifactItem = Placed & { id: number; title: string; type: ArtifactType; version: number; call?: string; updatedAt: number; path?: string; readOnly?: boolean }
 export type RoomItem = Placed & { id: number; title: string; call?: string; updatedAt: number }
 export type ArtifactVersion = { n: number; at: number; message?: string; by?: number | string; who?: string }

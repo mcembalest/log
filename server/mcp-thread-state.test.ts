@@ -227,3 +227,46 @@ test("state fits 200 ordinary Pi threads, pages pathological titles, reads no hi
 	assert.deepEqual(ids, [root.id, ...rooms.map(r => r.id)]);
 	assert.deepEqual(before(), baseline);
 });
+
+test("thread_tree accepts exact canonical addresses in threads filter, populates address without leaking unauthorized ancestors, and blocks unauthorized slugs", async t => {
+	const db = new DatabaseSync(":memory:");
+	db.exec(`${workers}; CREATE TABLE entries(id INTEGER PRIMARY KEY, conversation_id INTEGER, commit_seq INTEGER, record TEXT)`);
+	const harness = { snapshot: (doc: unknown) => doc === LiveDoc ? {} : { items: [] } };
+	const state = {
+		root: 1,
+		rooms: [
+			{ id: 10, title: "Log Room", home: 1 },
+			{ id: 11, title: "Secret Room", home: 1 },
+		],
+		artifacts: [
+			{ id: 20, title: "UI Spec", home: 10 },
+			{ id: 30, title: "Private", home: 11 },
+		],
+	};
+	const { call, grant } = await fixture(t, homeFor(t), db, harness, () => state);
+	grant({ threads: [10, 20], observe: true });
+
+	// Exact canonical addresses and numeric IDs work together in projection=state threads filter.
+	const res = (await call({ projection: "state", threads: ["log-room/ui-spec", 10] })).structuredContent;
+	treeOutput.parse(res);
+	assert.deepEqual(res.threads.map((x: any) => ({ id: x.id, address: x.address })), [
+		{ id: 10, address: "log-room" },
+		{ id: 20, address: "log-room/ui-spec" },
+	]);
+
+	// Unauthorized slug and missing slug fail identically without leaking existence.
+	const unauth = await call({ projection: "state", threads: ["secret-room/private"] });
+	const missing = await call({ projection: "state", threads: ["secret-room/nope"] });
+	assert.equal(unauth.isError, true);
+	assert.deepEqual(unauth, missing);
+	// Fuzzy name and organ alias are rejected.
+	assert.equal((await call({ projection: "state", threads: ["UI Spec"] })).isError, true);
+	assert.equal((await call({ projection: "state", threads: ["core"] })).isError, true);
+
+	// Rename updates address immediately; old slug fails closed, numeric ID still works.
+	state.artifacts[0].title = "UI v2";
+	assert.equal((await call({ projection: "state", threads: ["log-room/ui-spec"] })).isError, true);
+	const renamed = (await call({ projection: "state", threads: ["log-room/ui-v2"] })).structuredContent;
+	assert.equal(renamed.threads[0].id, 20);
+	assert.equal(renamed.threads[0].address, "log-room/ui-v2");
+});

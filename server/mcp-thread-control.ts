@@ -6,16 +6,17 @@ import {
 	type ConversationId, type Harness, type InboxState, type LiveState, type TaskId,
 } from "@earendil-works/pi-durable";
 import { z } from "zod";
+import { threadRef } from "./mcp-thread-state.ts";
 import { scopedRequestId } from "./nonce.ts";
 import { findQueuedItem, heldEntry } from "./steer.ts";
 
 const id = z.int().positive();
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const threadStateInput = z.strictObject({
-	thread: id, offset: z.int().nonnegative().default(0), revision: revision.optional(),
+	thread: threadRef, offset: z.int().nonnegative().default(0), revision: revision.optional(),
 });
 export const threadControlInput = z.strictObject({
-	thread: id, revision, nonce: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+	thread: threadRef, revision, nonce: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
 	command: z.discriminatedUnion("action", [
 		z.strictObject({ action: z.literal("stop"), taskId: id }),
 		z.strictObject({ action: z.literal("retry"), taskId: id }),
@@ -23,7 +24,8 @@ export const threadControlInput = z.strictObject({
 		z.strictObject({ action: z.literal("mode"), submissionId: id, mode: z.enum(["steer", "followUp"]) }),
 	]),
 });
-type Command = z.output<typeof threadControlInput>;
+type StateInput = Omit<z.output<typeof threadStateInput>, "thread"> & { thread: number };
+type Command = Omit<z.output<typeof threadControlInput>, "thread"> & { thread: number };
 type Host = { harness: Harness; ctx: Context; onThreadStopped?: (thread: number) => void };
 type Receipt = {
 	by: string; at: number; thread: number; action: Command["command"]["action"];
@@ -67,7 +69,7 @@ function view(thread: number, live: Readonly<LiveState>, inbox: Readonly<InboxSt
 		revision: digest({ thread, active, failed, latestEntryId, queue, edits }) };
 }
 
-export async function threadState({ harness, ctx }: Host, input: z.output<typeof threadStateInput>, authorize: () => void) {
+export async function threadState({ harness, ctx }: Host, input: StateInput, authorize: () => void) {
 	authorize();
 	const cid = input.thread as ConversationId;
 	const conv = await harness.conversation(cid, ctx);

@@ -297,3 +297,70 @@ test("explicit MCP followUp holds aged third-party mail even when its mode is un
 	assert.equal((await read(thread)).revision, after.revision);
 	assert.equal(calls(), 1);
 });
+
+test("thread_state and thread_control accept exact canonical addresses, keep numeric identity, and reject fuzzy/aliases/unauthorized", async t => {
+	const { home, host, root, folder, file, calls, finish } = await fixture(t);
+	const db = new DatabaseSync(":memory:");
+	const token = () => randomBytes(24).toString("hex");
+	const owner = token(), scoped = token();
+	const hash = (tok: string) => createHash("sha256").update(tok).digest("hex");
+	writeFileSync(join(home, "mcp-grants.json"), JSON.stringify([
+		{ app: "owner", sha256: hash(owner), tier: "principal-admin", threads: "*" },
+		{ app: "reader", sha256: hash(scoped), tier: "scoped", threads: "*", send: "*", control: true },
+	]), { mode: 0o600 });
+	const state = {
+		root: root.id,
+		rooms: [{ id: folder.id, title: "Log Room", home: root.id }],
+		artifacts: [{ id: file.id, title: "UI Spec", home: folder.id }],
+	};
+	const srv = listener({ ...host, home, dir: home, port: 0, token: "", thirdInput: () => ({}),
+		submitUser: async () => assert.fail(), note: async () => assert.fail() }, () => state, db);
+	t.after(() => { srv.close(); db.close(); });
+	srv.listen(0, "127.0.0.1");
+	await once(srv, "listening");
+	const url = "http://127.0.0.1:" + (srv.address() as { port: number }).port + "/mcp";
+	async function rpc(tok: string, name: string, args: object) {
+		const res = await fetch(url, {
+			method: "POST", headers: { authorization: "Bearer " + tok, "content-type": "application/json", accept: "application/json, text/event-stream" },
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+		});
+		const raw = await res.text();
+		const line = raw.split("\n").find(l => l.startsWith("data:"))?.slice(5).trim() ?? raw;
+		const message = JSON.parse(line);
+		return message.result ?? { isError: true };
+	}
+
+	// Exact canonical addresses resolve to immutable numeric thread IDs.
+	assert.equal((await rpc(owner, "thread_state", { thread: "main" })).structuredContent.thread, root.id);
+	assert.equal((await rpc(owner, "thread_state", { thread: "log-room" })).structuredContent.thread, folder.id);
+	assert.equal((await rpc(owner, "thread_state", { thread: "log-room/ui-spec" })).structuredContent.thread, file.id);
+
+	// Fuzzy names, organ aliases, and unknown addresses fail closed identically.
+	const missing = await rpc(owner, "thread_state", { thread: "log-room/missing" });
+	assert.equal(missing.isError, true);
+	for (const bad of ["UI Spec", "core", "library", "0"]) {
+		assert.deepEqual(await rpc(owner, "thread_state", { thread: bad }), missing);
+	}
+
+	// thread_control by canonical address cancels queued work and shares idempotency with numeric ID.
+	await file.submit(userInput("file busy"), ctx);
+	await until(() => calls() === 1);
+	const held = await file.submit(userInput("queued item"), ctx);
+	const readBySlug = (await rpc(owner, "thread_state", { thread: "log-room/ui-spec" })).structuredContent;
+	const ctrl = { thread: "log-room/ui-spec", nonce: "slug-cancel", revision: readBySlug.revision, command: { action: "cancel", submissionId: held.id } };
+	assert.equal((await rpc(scoped, "thread_control", ctrl)).isError, true);
+	const cancelled = (await rpc(owner, "thread_control", ctrl)).structuredContent;
+	assert.equal(cancelled.status, "cancelled");
+	assert.equal(cancelled.thread, file.id);
+	// Same nonce with numeric thread ID replays as duplicate.
+	const replay = (await rpc(owner, "thread_control", { ...ctrl, thread: file.id })).structuredContent;
+	assert.equal(replay.duplicate, true);
+	assert.equal(replay.thread, file.id);
+
+	// Rename updates canonical address; old address fails closed, numeric ID stays stable.
+	state.artifacts[0].title = "UI Final";
+	assert.equal((await rpc(owner, "thread_state", { thread: "log-room/ui-spec" })).isError, true);
+	assert.equal((await rpc(owner, "thread_state", { thread: "log-room/ui-final" })).structuredContent.thread, file.id);
+	assert.equal((await rpc(owner, "thread_state", { thread: file.id })).structuredContent.thread, file.id);
+	finish[0]();
+});

@@ -8,20 +8,22 @@ import { jobReceiptInput } from "./mcp-jobs.ts";
 import type { PluginSetupContext } from "./plugins.ts";
 
 const id = z.int().positive();
+export const threadRef = z.union([id, z.string().min(1).max(256)]);
 const count = z.int().nonnegative();
 const maxPage = 200;
 export const stateBytes = 65_536;
 export const treeInput = z.strictObject({
 	archived: z.boolean().default(false),
 	projection: z.literal("state").optional(),
-	threads: z.array(id).min(1).max(maxPage).optional(),
+	threads: z.array(threadRef).min(1).max(maxPage).optional(),
 	after: id.optional(),
 	limit: id.max(maxPage).optional(),
 	todos: z.boolean().optional(),
 });
-type Input = z.output<typeof treeInput>;
+type Input = Omit<z.output<typeof treeInput>, "threads"> & { threads?: number[] };
 const listing = z.strictObject({
 	id, title: z.string(), kind: z.enum(["room", "artifact", "archived"]), parent: id.optional(),
+	address: z.string().optional(),
 });
 const worker = z.strictObject({
 	id: z.string().regex(/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}$/),
@@ -55,7 +57,7 @@ export const treeOutput = z.strictObject({
 	}).optional(),
 });
 type Row = z.infer<typeof detail>;
-type Item = { id: number; title: string; kind: string; parent?: number };
+type Item = { id: number; title: string; kind: string; parent?: number; address?: string };
 type Runs = Pick<Row, "runs" | "moreRuns">;
 
 // The mirror has no thread index. Read only scoped metadata in one pass, never one scan

@@ -8,14 +8,14 @@ import { CostModal } from "@/components/CostExplorer"
 import type { MarkdownSetup } from "@/components/FileViewer"
 import { SecretsModal } from "@/components/SecretsModal"
 import { navOn, threadOf, todoOwners, todoThreadOn } from "@/components/nav/flag"
-import { refollow } from "@/components/ArtifactCard"
+import { refollow, useArtifactCatalog, useRootRoomId } from "@/components/ArtifactCard"
 import { PlexModal } from "@/components/PlexModal"
 import { SystemModal } from "@/components/SystemModal"
 import { ToposShell } from "@/components/ToposShell"
 import { ArtifactsNav } from "@/components/nav/ArtifactsNav"
 import { Lesson } from "@/components/teach/Host"
 import { type Todo, TodoModal, TodoPin } from "@/components/TodoModal"
-import { closeEntry, type Entry, LIBRARY, useModals } from "@/lib/modals"
+import { closeEntry, type Entry, LIBRARY, replaceEntry, resolveThreadAddress, useModals } from "@/lib/modals"
 
 const FileViewer = lazy(() => import("@/components/FileViewer"))
 const ArtifactView = lazy(() => import("@/components/ArtifactView"))
@@ -72,6 +72,37 @@ function FileModal({ path, line, md, jump, onClose }: { path: string; line?: num
   return <FileViewer target={target} md={md} jump={jump} onClose={onClose} />
 }
 
+// Resolve #thread/<slug> or #artifact/<slug> against the live catalog (or /api/rooms on cold load),
+// then replace this modal entry with { kind: "artifact", id } or fall back cleanly if unknown.
+function ThreadAddressModal({ entryKey, address, onClose }: { entryKey: number; address: string; onClose: () => void }) {
+  const catalog = useArtifactCatalog()
+  const rootId = useRootRoomId()
+  const catalogId = resolveThreadAddress(address, { rooms: catalog.rooms, artifacts: catalog.list })
+  useEffect(() => {
+    if (catalogId !== undefined) {
+      if (rootId !== undefined && catalogId === rootId) onClose()
+      else replaceEntry(entryKey, { kind: "artifact", id: catalogId })
+      return
+    }
+    let cancelled = false
+    fetch("/api/rooms")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { root?: number; rooms?: { id: number; address?: string }[]; artifacts?: { id: number; address?: string }[] } | null) => {
+        if (cancelled) return
+        const id = data ? resolveThreadAddress(address, data) : undefined
+        if (id !== undefined && id !== data?.root) replaceEntry(entryKey, { kind: "artifact", id })
+        else onClose()
+      })
+      .catch(() => {
+        if (!cancelled) onClose()
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [address, catalogId, entryKey, onClose, rootId])
+  return null
+}
+
 function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: Entry }) {
   const close = useCallback(() => closeEntry(e.key), [e.key])
   const m = e.modal
@@ -89,6 +120,8 @@ function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: E
       return <ArtifactsNav onClose={close} focus={m.focusId ? { id: m.focusId, seq: e.key } : null} />
     case "artifact":
       return <ArtifactView id={m.id} onClose={close} />
+    case "thread":
+      return <ThreadAddressModal entryKey={e.key} address={m.address} onClose={close} />
     case "todos":
       return <ToposShell todos={todos} send={send} initialFace="todos" initialTodosRoomId={m.roomId} onClose={close} />
     case "todo": {

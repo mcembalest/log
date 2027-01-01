@@ -34,7 +34,7 @@ export const OWNERS = {
   explore: { screen: "A thread's sheet", to: organ("ui") },
   q: { screen: "Records behind a number", to: organ("usage") },
   secrets: { screen: "Give log a secret", to: MAIN },
-} as const satisfies Record<Exclude<Modal["kind"], "artifact">, { screen: string; to: number }>
+} as const satisfies Record<Exclude<Modal["kind"], "artifact" | "thread">, { screen: string; to: number }>
 
 export type Where = { screen: string; to: number; item?: string }
 
@@ -43,6 +43,8 @@ export function whereOf(m: Modal | undefined): Where {
   switch (m.kind) {
     case "artifact":
       return { screen: "an artifact", to: m.id, item: `artifact ${m.id}` }
+    case "thread":
+      return { screen: "a thread", to: MAIN, item: m.address }
     case "plex": {
       const cel = m.cel?.label ?? m.cel?.worker
       return { ...OWNERS.plex, item: cel ? `cel ${cel}` : undefined }

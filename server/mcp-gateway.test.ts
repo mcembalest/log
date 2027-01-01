@@ -127,10 +127,16 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	assert.equal((await result(alpha, rpc("tools/call", { ...tree.params, _meta }),
 		{ "MCP-Protocol-Version": version, "Mcp-Method": "tools/call", "Mcp-Name": "thread_tree" })).structuredContent.threads[0].id, 2);
 	const one = await result(alpha, tree, { "x-forwarded-for": "beta", "x-log-app": "beta" });
-	assert.deepEqual(one.structuredContent.threads, [{ id: 2, title: "alpha", kind: "room" }]);
+	assert.deepEqual(one.structuredContent.threads, [{ id: 2, title: "alpha", kind: "room", address: "alpha" }]);
 	assert.equal((await result(beta, tree)).structuredContent.threads[0].id, 3);
 	assert.ok((await result(alpha, rpc("tools/call", { name: "atlas", arguments: { thread: 3 } }))).isError);
 	assert.ok((await result(alpha, rpc("tools/call", { name: "thread_activity", arguments: { thread: 3 } }))).isError);
+	// Exact canonical slug lookup works through the gateway; unauthorized slug fails with the same error as missing.
+	assert.equal((await result(alpha, rpc("tools/call", { name: "thread_activity", arguments: { thread: "alpha" } }))).structuredContent.thread, 2);
+	const unauthSlug = await result(alpha, rpc("tools/call", { name: "thread_activity", arguments: { thread: "beta" } }));
+	const missingSlug = await result(alpha, rpc("tools/call", { name: "thread_activity", arguments: { thread: "does-not-exist" } }));
+	assert.equal(unauthSlug.isError, true);
+	assert.deepEqual(unauthSlug, missingSlug);
 	for (const name of ["thread_activity", "atlas"]) {
 		const response = await result(alpha, rpc("tools/call", { name, arguments: { thread: 2 }, _meta }),
 			{ "MCP-Protocol-Version": version, "Mcp-Method": "tools/call", "Mcp-Name": name });
@@ -326,7 +332,7 @@ test("opt-in bidirectional OAuth gateway e2e: dynamic webhook prefix, pull/push 
 	assert.equal((await call(tokLoggpt, "/mcp", rpc("tools/call", { name: "thread_tree", arguments: {} }),
 		{ "MCP-Protocol-Version": version, "Mcp-Method": "tools/call", "Mcp-Name": "message_submit" })).status, 403);
 	assert.deepEqual((await ok(tokReadOnly, rpc("tools/call", { name: "thread_tree", arguments: {} }))).structuredContent.threads,
-		[{ id: synth.id, title: "synth-bidir", kind: "room" }]);
+		[{ id: synth.id, title: "synth-bidir", kind: "room", address: "synth-bidir" }]);
 	for (const [tok, body, expectedScope] of [
 		[tokReadOnly, rpc("tools/call", { name: "message_submit", arguments: { thread: synth.id, nonce: "ro1", kind: "send", text: "blocked" } }), "log.write"],
 		[tokReadOnly, rpc("tools/call", { name: "message_status", arguments: { thread: synth.id, nonce: "ro1" } }), "log.write"],
