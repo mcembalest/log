@@ -693,11 +693,15 @@ const hostVisualMetricsVars = (id: VisualIdentity): string[] => {
 };
 
 // Semantic model-provider colors shared across Usage, artifacts, live blocks, and host UI.
+export const providerEntries = (colors: Readonly<ProviderColors>, mode: "variable" | "literal") =>
+	PROVIDER_KEYS.flatMap<[string, string]>(k => {
+		const key = `--provider-${k}`;
+		const base = mode === "variable" ? `var(${key})` : colors[k];
+		return [[key, colors[k]], [`${key}-alt`, `color-mix(in oklab,${base} 62%,#ffffff)`]];
+	});
+
 const providerVars = (p: VisualPalette): string[] =>
-	PROVIDER_KEYS.flatMap((k) => [
-		`--provider-${k}:${p.providers[k]}`,
-		`--provider-${k}-alt:color-mix(in oklab,${p.providers[k]} 62%,#ffffff)`,
-	]);
+	providerEntries(p.providers, "literal").map(([name, value]) => `${name}:${value}`);
 
 const paletteVars = (p: VisualPalette): string =>
 	[

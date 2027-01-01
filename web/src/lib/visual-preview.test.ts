@@ -10,10 +10,23 @@ import {
   getVisualSnapshot,
   setVisualPreview,
 } from "@/lib/visual"
-import { DEFAULT_VISUAL_IDENTITY, renderVisualCss } from "@/lib/visual-tokens"
+import { DEFAULT_PROVIDER_COLORS, DEFAULT_VISUAL_IDENTITY, PROVIDER_KEYS, providerEntries, renderVisualCss } from "@/lib/visual-tokens"
 import { applyLiveToScheme, buildGeometrySavePatch } from "@/lib/geometry-save"
 
 describe("live visual preview & geometry calculus studio", () => {
+  test("static provider tones follow CSS overrides and retain the compiler's mix", () => {
+    for (const colors of Object.values(DEFAULT_PROVIDER_COLORS)) {
+      const fallback = Object.fromEntries(providerEntries(colors, "variable"))
+      const compiled = Object.fromEntries(providerEntries(colors, "literal"))
+      for (const key of PROVIDER_KEYS) {
+        const name = `--provider-${key}`
+        expect(fallback[name]).toBe(colors[key])
+        expect(fallback[name + "-alt"]).toContain(`var(${name})`)
+        expect(fallback[name + "-alt"].replace(`var(${name})`, colors[key])).toBe(compiled[name + "-alt"])
+      }
+    }
+  })
+
   test("applyVisualDraft clamps bounds, preserves flush 0px laneGap, and derives Auto laneGap from density", () => {
     const flush = applyVisualDraft(DEFAULT_VISUAL_IDENTITY, {
       density: "compact",

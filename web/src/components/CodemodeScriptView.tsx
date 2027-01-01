@@ -6,30 +6,11 @@ import { Check, Copy, Maximize2, Minimize2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { fmtBytes, fmtMs, inferEffect } from "@/components/CodemodeBox"
 import type { DataflowNode, JsDataflowGraph } from "@/lib/js-dataflow"
+import { splitHighlightedLines } from "../lib/highlight-lines"
+export { splitHighlightedLines }
 
 let hljsPromise: Promise<typeof import("highlight.js/lib/common").default> | undefined
 export const loadHljs = () => (hljsPromise ??= import("highlight.js/lib/common").then((m) => m.default))
-
-// Splits highlight.js HTML into self-contained per-line HTML strings by closing and reopening
-// open <span ...> tags across line breaks (so multiline strings and comments highlight cleanly per row).
-export function splitHighlightedLines(html: string): string[] {
-  const rawLines = html.split("\n")
-  const out: string[] = []
-  const stack: string[] = []
-  const tagRe = /<\/?span\b[^>]*>/g
-  for (const line of rawLines) {
-    const prefix = stack.join("")
-    let m: RegExpExecArray | null
-    tagRe.lastIndex = 0
-    while ((m = tagRe.exec(line)) !== null) {
-      if (m[0].startsWith("</")) stack.pop()
-      else stack.push(m[0])
-    }
-    const suffix = "</span>".repeat(stack.length)
-    out.push(prefix + line + suffix)
-  }
-  return out
-}
 
 export function useHighlightedLines(code: string, language = "javascript"): string[] | undefined {
   const [lines, setLines] = useState<string[]>()
