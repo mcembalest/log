@@ -46,6 +46,10 @@ An owner app can call `file_state` with a file or folder ID to read its kind, ti
 
 Use `file_update` with that revision, a unique `nonce` and one change: `rename` with a new `title`, or `move` with a new `parent` (Main or a folder, never the folder itself or one inside it). These are the same operations as Rename and Move in the Web view. The file or folder keeps its ID, thread, history and versions, and a file keeps its path on disk. A moved folder takes its contents with it. Nothing is deleted or archived, and no turn starts. The receipt includes the consumed `revision` and the resulting `nextRevision`; a no-op leaves them equal. A stale revision fails, as does a nonce reused with different arguments. Replay the identical request with the same nonce after a lost response. Scoped clients never see these tools.
 
+## Organigram app
+
+Set `LOG_MCP_APPS=1` to give an owner app a read-only Organigram as an MCP App. The `organigram_view` tool names `ui://log/organigram` in `_meta.ui.resourceUri`, and that resource is one self-contained `text/html;profile=mcp-app` document. Its CSP allows no connections, remote resources, frames or device permissions. The result uses the Web Organigram’s layout for the granted internal threads: Main chat, organs, folders and their structural links, with entry counts and a `revision`. It has no message text, devices, accounts, grants or mesh events. A host that renders apps shows it with pan, zoom, keyboard and tap selection. Refresh runs only when the person asks: the app calls `organigram_view` through the host with `since` and gets `unchanged: true` when nothing moved. It never messages the model or polls. Other clients get the same scene as text and SVG, and as PNG where the host has `sharp`. Every resource read and call rechecks the grant, so a removed or downgraded grant fails the next refresh and clears the view. Scoped clients never see the tool or the resource.
+
 ## Usage by thread
 
 Main, folder threads and file threads are direct targets. Use `thread_tree` to look up their IDs. Reading the conversation named Usage is separate from querying usage metrics.

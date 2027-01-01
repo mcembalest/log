@@ -30,6 +30,7 @@ import {
 } from "./mcp-admin.ts";
 import { jobReceiptInput, jobsGrant, jobSubmit, ownerJobsGrant, readReceipt, submitJob } from "./mcp-jobs.ts";
 import { jobLandInput, landMcpJob } from "./mcp-job-land.ts";
+import { registerOrganigramApp, sharpRasterizer } from "./mcp-organigram-app.ts";
 import { Todos } from "../todos/todos.ts";
 import { Artifact } from "../files/docs.ts";
 import { AttachmentError, MCP_MAX_FILE, readStoredAttachmentBytes } from "../files/media.ts";
@@ -98,7 +99,7 @@ function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 }
 
 function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Grant, events?: ReturnType<typeof polling>,
-	features: ReturnType<typeof featureFlags> & { legacyJobPoll?: boolean } = featureFlags()) {
+	features: ReturnType<typeof featureFlags> & { legacyJobPoll?: boolean; apps?: boolean } = featureFlags()) {
 	const principal = auth();
 	const extensions: ReturnType<typeof polling>[] = events ? [events] : [];
 	const server = new McpServer({ name: "log", version: "1.0.0" }, { extensions });
@@ -143,6 +144,11 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			const allowed = [...items.keys()].filter(cid => allowsId(g.usage, cid) && (!a.thread || cid === a.thread));
 			return usageSummary(db, tree().root, allowed, a);
 		});
+	// Read-only Organigram MCP App (server/mcp-organigram-app.ts): owner-only, opt-in, authorized on every call.
+	if (features.apps && isPrincipalAdmin(principal)) registerOrganigramApp(server, {
+		owner: principal.app, auth, permitted: g => index(tree, g as Grant, db, false), tree, db, rasterize: sharpRasterizer,
+		organs: () => (c.organigramOrgans as (() => Record<string, number>) | undefined)?.() ?? import("./organs.ts").then(m => m.readOrgans(c.home)),
+	});
 	// Older clients may still call the former name. Only advertise the current tool.
 	server.server.use("tools/call", (request, ctx, next) => {
 		if (request.params?.name !== "atlas") return next(request, ctx);
@@ -504,6 +510,7 @@ export async function mcpToolReference() {
 		{ id: "owner-attach", label: "Owner with attachments", principal: owner, features: { followUp: false, attach: true } },
 		{ id: "scoped-legacy-jobs", label: "Scoped legacy job polling", principal: scopedRead, features: { followUp: false, attach: false, legacyJobPoll: true } },
 		{ id: "owner-legacy-jobs", label: "Owner legacy job polling", principal: owner, features: { followUp: false, attach: false, legacyJobPoll: true } },
+		{ id: "owner-apps", label: "Owner with MCP Apps", principal: owner, features: { followUp: false, attach: false, apps: true } },
 	];
 	const unavailable = () => { throw new Error("Reference discovery cannot execute tools or access installation state"); };
 	const context = new Proxy({ home: "/example/log" }, { get: (obj, key) => key === "home" ? obj.home : unavailable() }) as unknown as PluginSetupContext;
@@ -592,7 +599,7 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 			const g = auth();
 			const profile = hooks && g.webhooks?.profile;
 			const events = process.env.LOG_MCP_EVENTS === "1" && profile !== "openai" ? getEvents() : undefined;
-			const server = api(c, tree, db, auth, events, { ...featureFlags(), legacyJobPoll: era === "legacy" && !!events && jobEvents });
+			const server = api(c, tree, db, auth, events, { ...featureFlags(), legacyJobPoll: era === "legacy" && !!events && jobEvents, apps: process.env.LOG_MCP_APPS === "1" });
 			if (hooks && profile && (era === "modern" || profile === "openai"))
 				registerWebhookControls(server, { app: g.app, sha256: g.sha256, profile }, hooks);
 			return server;
