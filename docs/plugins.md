@@ -17,6 +17,7 @@ export default defineServerPlugin({
 	},
 	ui: { sidebarId: "notes", label: "Notes", hash: "#notes" },
 	docThread: "notes",            // the thread (id or name) that documents and owns it
+	routes: [{ method: "GET", path: "/api/notes" }], // the routes it answers (optional)
 	setup: (ctx) => ({
 		handle: (req, res, url, { json }) => url.pathname === "/api/notes" && (json(req, res, []), true),
 		spaPaths: ["/notes"],
@@ -36,6 +37,7 @@ Only `name` and `setup` are required, so older `{ name, required?, setup }` plug
 | `configSchema` | The plugin's own live settings (see below). Never a secret: a secret is named by its Keychain item, never held. |
 | `ui` | Where the plugin appears: sidebar id, label and hash route. |
 | `docThread` | The thread that documents the plugin and owns its changes. |
+| `routes` | The routes its handler answers: `{ method?, path?, prefix? }` each, an exact `path` or a `prefix`, for one method or any. Optional: a plugin without it claims nothing. |
 
 ## Plugin settings
 
@@ -59,7 +61,7 @@ The Plugins page shows a refused declaration read-only, marked "declared, not li
 
 - `handle`: an HTTP route handler. Return `true` once it has answered.
 - `spaPaths`: paths that serve the web app's `index.html`.
-- `ownAuth`: paths the plugin authenticates itself, checked before the Kernel's auth.
+- `ownAuth`: paths the plugin authenticates itself. For these exact paths, and only these, the plugin's `handle` runs before the Kernel's page-origin check (`frontDoor` in `server/origin.ts`), and no other plugin runs there.
 - `extensions`: Pi Durable `Extension`s (tools, hooks, namespaces, prompt sections) installed in the agent runtime.
 - `stop`: cleanup on shutdown.
 
@@ -72,7 +74,14 @@ The Plugins page shows a refused declaration read-only, marked "declared, not li
 - `status()` and `failed()`: whether each plugin started, with its error and extension names. `/api/health` reports these, and `/api/config` returns `status()` as `pluginStatuses`.
 
 Each of the three is read separately on every `/api/config` request, so a registry that throws leaves out only its own part. The contact card's Plugins page (`web/src/components/settings/PluginsView.tsx`) lists them. An optional plugin named in `system.plugins`' options gets a switch. Each plugin opens to its declared settings: a live control for each registered setting, and a read-only declaration for any setting the config refused. The activity snapshot (`/api/activity`) lists the registered plugins too, and falls back to the bundled options only when none are registered.
-- `extensions()`, `names()`, `handle()`, `ownsAuth()`, `isSpaPath()` and `stop()`.
+- `handleOwnAuth()`: what `log.ts` calls before `frontDoor`. It runs only the plugin that declared the request's path in `ownAuth`, and returns false when none did.
+- `handle()`: what `log.ts` calls after `frontDoor`. It runs every started plugin in order until one answers.
+- `extensions()`, `names()`, `ownsAuth()`, `isSpaPath()` and `stop()`.
+
+`start` refuses a plugin whose claims collide with a plugin already started, and records the error on its status like a failed setup (a `required` plugin stops startup instead):
+
+- an `ownAuth` path another plugin already owns, so each such path has exactly one owner;
+- a `routes` entry with the same exact `path` (or the same `prefix`) as another plugin's, when either takes any method or both name the same method. This is checked before `setup` runs.
 
 ## Fault isolation
 
@@ -91,12 +100,16 @@ A plugin that throws in `setup` is recorded as failed and skipped, and the serve
 
 ## Bundled standard plugins
 
-Two plugins ship with public Log as `kind: "standard"` and register through the same contract:
+Four plugins ship with public Log as `kind: "standard"` and register through the same contract:
 
 - `custodian` (`server/custodian-plugin.ts`): serves `GET /api/custodian` (host vitals and recent reaper receipts) after the page-origin check, and declares four hot-apply settings on the System page: `custodian.shedLoadRatio`, `custodian.criticalLoadRatio` and `custodian.minFreeDiskGb` (read live through `liveThresholds()` in `server/custodian.ts`, which falls back to its defaults when they're unset), and `custodian.scheduledTidy`, the operator's opt-in to scheduled deletion. That last one is off by default, and while it's off the custodian only reports stale worktrees and contained folders. When it's on, the watchdog runs the audited tidy at most once a day, and only while Log is healthy and the host is nominal. The tidy keeps its dirty, live and ownership checks, and every run writes an audit receipt. Scratch is only ever reported.
 - `scoped-mcp` (`server/scoped-mcp.ts`): the scoped local MCP server for external AI clients, started only when `LOG_MCP_PORT` is set.
+- `usage` (`server/usage-plugin.ts`): the Usage and Cost views' routes, all after the page-origin check: `GET /api/usage` and `/api/usage/overview`, `/api/usage/routing-shadow`, `/api/usage/congestion` (503 when congestion can't be read) and `/api/usage/quota`; `GET /api/q/<name>`, a saved query run through `usage/view.ts` and its cache (the name, day and passed filters are validated first); `/api/cost/*` (the Cost explorer, `usage/costhistory.ts`); `POST /api/use` (how the view is used); and the OTLP receiver `POST /v1/logs`, `/v1/metrics` and `/v1/traces`. `log.ts` hands it typed callbacks over its own data, so the plugin is tested without booting the server. The cost gate keeps reading the same cost view in `log.ts`.
+- `library` (`server/library-plugin.ts`): the Library's catalog and provenance, after the page-origin check: `GET /api/mentions`, `/api/ref/provenance` and `/api/library/provenance` (`library/provenance.ts`), whose handler is built on the first request for one of them. It registers after local plugins. File transport is not part of it: `/media/*` (chat attachments), `/api/file` and `/api/dir` are the Kernel's (`library/files.ts`, served from `log.ts`), so they keep working with `library` off.
 
-Both follow `LOG_PLUGINS` and `system.plugins` like any other plugin, so a narrowed list turns them off.
+`usage` and `library` declare their `routes`; neither declares `ownAuth`.
+
+All four follow `LOG_PLUGINS` and `system.plugins` like any other plugin, so a narrowed list turns them off. Turning `usage` off turns off the Usage and Cost views' routes; turning `library` off turns off mentions and provenance, while chat attachments and file reads keep working.
 
 ## Keeping core public
 

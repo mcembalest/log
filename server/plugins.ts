@@ -52,6 +52,10 @@ export type PluginSetupResult = {
 
 export type PluginKind = "standard" | "local";
 
+// A route a plugin declares it answers: an exact `path` or a `prefix`, for one `method` or (unset) any. Metadata the
+// registry checks at start: two enabled plugins claiming the same route is a collision, and the later one is refused.
+export type PluginRoute = { method?: string; path?: string; prefix?: string };
+
 export type PluginUi = { sidebarId?: string; label?: string; hash?: string };
 
 export type LogPlugin<Ctx extends Record<string, unknown> = PluginSetupContext> = {
@@ -66,6 +70,8 @@ export type LogPlugin<Ctx extends Record<string, unknown> = PluginSetupContext> 
 	ui?: PluginUi;
 	// The thread (id or name) that documents and owns this plugin.
 	docThread?: number | string;
+	// The routes its handler answers. Optional: a plugin without it claims nothing and is never in a route collision.
+	routes?: readonly PluginRoute[];
 	setup: (ctx: Ctx) => PluginSetupResult | void;
 };
 
@@ -95,6 +101,7 @@ type StartedPlugin = {
 	handle?: PluginRouteHandler;
 	spaPaths: string[];
 	ownAuth: string[];
+	routes: PluginRoute[];
 	extensions: Extension[];
 	stop?: () => void | Promise<void>;
 };
@@ -161,6 +168,12 @@ const manifestOf = (p: LogPlugin<any>): PluginManifest => {
 	return freezeDeep(m);
 };
 
+const routeKey = (r: PluginRoute) => (r.path !== undefined ? `path ${r.path}` : r.prefix !== undefined ? `prefix ${r.prefix}` : undefined);
+const routeLabel = (r: PluginRoute) => `${r.method ? r.method.toUpperCase() + " " : ""}${r.path ?? `${r.prefix}*`}`;
+// Two claims collide on the same exact path (or the same prefix) when either takes any method or both name the same one.
+const routesCollide = (a: PluginRoute, b: PluginRoute) =>
+	routeKey(a) !== undefined && routeKey(a) === routeKey(b) && (!a.method || !b.method || a.method.toUpperCase() === b.method.toUpperCase());
+
 const statusMeta = (p: LogPlugin<any>): Pick<PluginStatus, "kind" | "description"> => ({
 	...(p.kind !== undefined && { kind: p.kind }),
 	...(p.description !== undefined && { description: p.description }),
@@ -187,6 +200,18 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 		return freezeDeep(out);
 	};
 
+	// One plugin's handler, fault-isolated: a throw answers 500 naming the plugin.
+	const run = async (p: StartedPlugin, req: IncomingMessage, res: ServerResponse, url: URL, helpers: PluginHelpers): Promise<boolean> => {
+		if (!p.handle) return false;
+		try {
+			return !!(await p.handle(req, res, url, helpers));
+		} catch (e) {
+			console.error(`plugin ${p.name}: request ${req.method ?? "GET"} ${url.pathname} failed: ${errorMessage(e)}`);
+			if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: `plugin ${p.name} failed` }));
+			return true;
+		}
+	};
+
 	const api = {
 		register,
 		registerAll: (list: readonly LogPlugin<Ctx>[]) => {
@@ -196,13 +221,32 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 		start(ctx: Ctx) {
 			for (const plugin of plugins) {
 				try {
+					// Route claims are declared up front, so a collision is refused before setup runs.
+					const routes = [...(plugin.routes ?? [])];
+					for (const r of routes) {
+						if (routeKey(r) === undefined) throw new Error(`route claim ${JSON.stringify(r)} names neither path nor prefix`);
+						const other = started.find((p) => p.routes.some((o) => routesCollide(o, r)));
+						if (other) throw new Error(`route ${routeLabel(r)} already claimed by plugin ${other.name}`);
+					}
 					const r = plugin.setup(ctx) ?? {};
+					const ownAuth = [...(r.ownAuth ?? [])];
+					// Each ownAuth path has one owner: the one plugin that runs for it before frontDoor.
+					for (const path of ownAuth) {
+						const other = started.find((p) => p.ownAuth.includes(path));
+						if (other) {
+							Promise.resolve()
+								.then(() => r.stop?.())
+								.catch((e) => console.log(`plugin ${plugin.name}: stop failed`, errorMessage(e)));
+							throw new Error(`ownAuth ${path} already claimed by plugin ${other.name}`);
+						}
+					}
 					const extensions = [...(r.extensions ?? [])];
 					started.push({
 						name: plugin.name,
 						handle: r.handle,
 						spaPaths: [...(r.spaPaths ?? [])],
-						ownAuth: [...(r.ownAuth ?? [])],
+						ownAuth,
+						routes,
 						extensions,
 						stop: r.stop,
 					});
@@ -216,18 +260,15 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 			}
 			return api;
 		},
+		// After frontDoor: every started plugin in order, until one answers.
 		async handle(req: IncomingMessage, res: ServerResponse, url: URL, helpers: PluginHelpers): Promise<boolean> {
-			for (const p of started) {
-				if (!p.handle) continue;
-				try {
-					if (await p.handle(req, res, url, helpers)) return true;
-				} catch (e) {
-					console.error(`plugin ${p.name}: request ${req.method ?? "GET"} ${url.pathname} failed: ${errorMessage(e)}`);
-					if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: `plugin ${p.name} failed` }));
-					return true;
-				}
-			}
+			for (const p of started) if (await run(p, req, res, url, helpers)) return true;
 			return false;
+		},
+		// Before frontDoor: only the one plugin that declared `url.pathname` in its ownAuth, never any other.
+		async handleOwnAuth(req: IncomingMessage, res: ServerResponse, url: URL, helpers: PluginHelpers): Promise<boolean> {
+			const owner = started.find((p) => p.ownAuth.includes(url.pathname));
+			return owner ? run(owner, req, res, url, helpers) : false;
 		},
 		ownsAuth: (pathname: string): boolean => started.some((p) => p.ownAuth.includes(pathname)),
 		isSpaPath: (pathname: string): boolean => started.some((p) => p.spaPaths.includes(pathname)),

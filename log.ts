@@ -4,7 +4,6 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, watch } from "node:fs";
 import { createServer } from "node:http";
-import { qCached } from "./usage/qcache.ts";
 import { celCwd, LABELS, loadedLabel, logHome } from "./server/places.ts";
 import { docsCheck, endRun, holding, markRun, notice, quarantinedId, quarantineDocs, quarantineNews, startRun, takeWriterLock, watchWriters } from "./server/heal.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -63,6 +62,8 @@ import { secrets } from "./server/secrets.ts";
 import { createPluginRegistry, declaredConfigSchemas } from "./server/plugins.ts";
 import { scopedMcp } from "./server/scoped-mcp.ts";
 import { custodianPlugin } from "./server/custodian-plugin.ts";
+import { libraryPlugin } from "./server/library-plugin.ts";
+import { usagePlugin } from "./server/usage-plugin.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { createGithubPrReader, createPrReconciler, gitOriginRepoSlug, type PrReconciler } from "./server/pr-reconcile.ts";
 import { jobLandHooks } from "./server/mcp-job-land.ts";
@@ -680,8 +681,6 @@ todoWatch.start(async (call) => {
 });
 harness.resume();
 
-let refTrace; // GET /api/mentions and GET /api/ref/provenance, made on first use
-
 // Artifacts' list, threads, frames and bundle (files/files.ts); a thread's input is stamped like log's, its reply
 // resolved within the thread's own messages, and its queue shaped like log's.
 export const artifacts = await startArtifacts({
@@ -891,8 +890,31 @@ const secretsView = secrets(home, {
 	},
 });
 const workspaceTree = () => ({ root: root.id, rooms: artifacts.rooms(), artifacts: artifacts.list() });
+// Files log shows in the chat, as ![](/media/name.jpg) or [notes](/media/notes.md): kept outside dist, which every
+// build wipes. files.ts serves them, and lets the view open any file under ~/.rexcel, ~/Ref.
+export const media = join(home, "media");
+mkdirSync(media, { recursive: true });
+// Usage and Library (usage-plugin.ts, library-plugin.ts): standard plugins over log.ts's data, behind frontDoor like
+// every plugin route. Library (mentions and provenance only) stays after the personal plugins; the file transport it
+// sits beside, /media/*, /api/file and /api/dir, is the kernel's (handleFiles in serve), on whatever plugins are on.
+const usage = usagePlugin({
+	home,
+	dir,
+	overview: (day) => usageOverview(day),
+	routingShadow: (threadId) => buildShadowRoutingSnapshot({ home, tree: workspaceTree(), ...(threadId !== undefined && { threadId }), quota: quotaReport({ home, prices: NEON_KEY_PRICES, since: undefined, claudeCode: undefined }) }),
+	congestion: (owner, fresh) => usageCongestion(owner, fresh),
+	quota: (since) => quotaReport({ home, prices: NEON_KEY_PRICES, since, ...(since && { claudeCode: claudeCodeCalls({ since }) }) }),
+	report: async () => ({ ...usageReport(readSnapshots(home), await lifetime()), telemetry: await tel.rollup() }),
+	cost: costView,
+	use: (req, res, url) => handleUse(req, res, url, { home, sender }), // how the user uses the view (log_state "use")
+	otel: (req, res, url) => handleOtel(req, res, url, { home }), // the laptops' Claude Code, OTLP logs (log_state "cc-otel")
+});
+const library = libraryPlugin({
+	// mentions & Library provenance (mentions.ts, provenance.ts)
+	refTrace: () => makeRefTrace({ dbPath, title: artifacts.title, artifacts: artifacts.list, readSnapshot: async (id) => (await harness.snapshot(Artifact, id as typeof root.id, ctx).catch(() => undefined))?.source, allTodos: async () => (await harness.snapshot(Todos, root.id, ctx))?.items ?? [] }),
+});
 // Plugins' declared settings become live config (config.ts registerPluginSchema) before the config file is reconciled.
-const pluginList = [custodianPlugin({ home }), ...(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, (id) => harnesses.stop(id))] : []), ...personalPlugins];
+const pluginList = [custodianPlugin({ home }), usage, ...(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, (id) => harnesses.stop(id))] : []), ...personalPlugins, library];
 for (const r of registerPluginSchema(declaredConfigSchemas(pluginList)).rejected) console.log(`log: plugin ${r.plugin} setting ${r.path} ignored: ${r.why}`);
 const configApi = configRoutes({
 	home, json, body, sender, watchers: listenerStore, tree: workspaceTree, plugins: () => plugins.manifests(), pluginSchemas: () => plugins.configSchemas(), pluginStatuses: () => plugins.status(), threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), currentModel: () => modelName(model),
@@ -1065,10 +1087,6 @@ let closedCache = {};
 
 // REXCEL_DIST: another build to serve in place of web/dist.
 export const dist = process.env.REXCEL_DIST ?? join(dir, "web", "dist");
-// Files log shows in the chat, as ![](/media/name.jpg) or [notes](/media/notes.md): kept outside dist, which every
-// build wipes. files.ts serves them, and lets the view open any file under ~/.rexcel, ~/Ref.
-export const media = join(home, "media");
-mkdirSync(media, { recursive: true });
 
 // Rebuilt UI: notify open views once per real hash change (never mid-build or on pdfjs copies).
 let build = buildId(dist), reloadTimer;
@@ -1090,8 +1108,9 @@ const serve = async (req, res) => {
 	// origin.ts frontDoor, before any route: what others wrote is served on the embed origin only (a 302 there); a
 	// state-changing request comes from the web view itself (sameOrigin) or carries the local token, or is refused
 	// (another site, a page on the embed origin, a sandboxed frame's "null", a script without the token).
-	// A plugin route that checks its own caller (voice.ts: the user's tailnet login) comes before the page-origin check.
-	if (plugins.ownsAuth(url.pathname) && (await plugins.handle(req, res, url, { json, body, send }))) return;
+	// A plugin route that checks its own caller (voice.ts: the user's tailnet login) comes before the page-origin check:
+	// only the one plugin that declared that path in ownAuth runs here, never any other.
+	if (await plugins.handleOwnAuth(req, res, url, { json, body, send })) return;
 	if (frontDoor(req, res, url, API_TOKEN)) return;
 	if (url.pathname === "/api/health") return serveHealth(res, { dir, home, build, startedAt, failure: harness.failure, plugins });
 	// A failed Session (log is about to restart, or holds): a send is answered now, not left hanging until the process
@@ -1215,32 +1234,6 @@ const serve = async (req, res) => {
 		const taskId = await c.taskId;
 		return json(req, res, { taskId, ...(c.already && { already: true }) });
 	}
-	if (url.pathname === "/api/usage/overview") return json(req, res, usageOverview(url.searchParams.get("day") ?? undefined));
-	if (url.pathname === "/api/usage/routing-shadow") {
-		const rawThread = url.searchParams.get("thread");
-		const threadId = rawThread && /^\d+$/.test(rawThread) ? Number(rawThread) : undefined;
-		return json(req, res, buildShadowRoutingSnapshot({ home, tree: workspaceTree(), ...(threadId !== undefined && { threadId }), quota: quotaReport({ home, prices: NEON_KEY_PRICES, since: undefined, claudeCode: undefined }) }));
-	}
-	if (url.pathname === "/api/usage/congestion") {
-		try {
-			return json(req, res, usageCongestion(url.searchParams.get("owner"), url.searchParams.get("fresh") === "1"));
-		} catch {
-			res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: "congestion unavailable" }));
-			return;
-		}
-	}
-	if (url.pathname === "/api/usage/quota") {
-		const since = Number(url.searchParams.get("since")) || undefined;
-		return json(req, res, quotaReport({ home, prices: NEON_KEY_PRICES, since, ...(since && { claudeCode: claudeCodeCalls({ since }) }) }));
-	}
-	if (url.pathname.startsWith("/api/q/")) {
-		const name = decodeURIComponent(url.pathname.slice("/api/q/".length)), day = url.searchParams.get("day");
-		if (!/^[\w-]+$/.test(name) || (day && !/^\d{4}-\d\d-\d\d$/.test(day))) return json(req, res, { error: "bad name or day" });
-		const pass = [["thread", /^\d+$/], ["from", /^(\d+|\d{4}-\d\d-\d\d)$/], ["to", /^(\d+|\d{4}-\d\d-\d\d)$/], ["todo", /^[\w.-]{1,80}$/], ["job", /^(run-\d{8}-\d{6}-[0-9a-f]+|\d{8}-\d{6}-[.\d]+)$/]].flatMap(([k, re]) => (re.test(url.searchParams.get(k) ?? "") ? [`--${k}`, url.searchParams.get(k)] : []));
-		const args = [join(dir, "usage/view.ts"), name, "--api", ...(day ? ["--day", day] : []), ...pass, ...(url.searchParams.get("rows") ? ["--rows"] : [])];
-		return json(req, res, await qCached(args, { day, to: url.searchParams.get("to"), home }));
-	}
-	if (url.pathname === "/api/usage") return json(req, res, { ...usageReport(readSnapshots(home), await lifetime()), telemetry: await tel.rollup() });
 	// One answer's trace, for the timeline under its steps: ?entry=<id>[,<id>...] (the turn's first and last message).
 	if (url.pathname === "/api/trace") {
 		const ids = (url.searchParams.get("entry") ?? "").split(",").map(Number).filter(Number.isInteger);
@@ -1346,7 +1339,6 @@ const serve = async (req, res) => {
 	}
 	if (url.pathname === "/api/todos/boundary" || url.pathname.startsWith("/api/todos/boundary/")) if (await todoBoundary.handle(req, res, url, { json, body })) return;
 	if (url.pathname === "/api/todos" || url.pathname.startsWith("/api/todos/")) if (await todoDetail.handle(req, res, url, { json })) return;
-	if (url.pathname.startsWith("/api/cost/")) if (await costView.handle(req, res, url, { json })) return;
 	if (jobsView(req, res, url)) return;
 	if (whyView(req, res, url)) return;
 	if (url.pathname.startsWith("/api/sheet") || url.pathname.startsWith("/api/cel/") || url.pathname === "/api/runs" || url.pathname.startsWith("/api/runs/") || url.pathname === "/api/blackboard") if (await sheetView.handle(req, res, url, { json })) return;
@@ -1366,14 +1358,12 @@ const serve = async (req, res) => {
 	if (await handleExplorer(req, res, url, { dbPath, home, rooms: artifacts.rooms, items: artifacts.list, decisions, openTodos, allTodos, root: root.id, json })) return;
 	if (await artifacts.handle(req, res, url, { json, body, send })) return;
 	if (await handleUpload(req, res, url, { media, json })) return;
-	if (await plugins.handle(req, res, url, { json, body, send })) return; // personal organs (plugins/personal.ts)
+	if (await plugins.handle(req, res, url, { json, body, send })) return; // standard plugins (usage, library, custodian…) and personal organs (plugins/personal.ts)
 	if (await signals.handle(req, res, url, { json, body }) || await failover.handle(req, res, url, { json, body })) return;
 	if (await push.handle(req, res, url, { json, body })) return;
-	if (await handleFiles(req, res, url, { media, send, pageOnEmbed: (q, r) => rendersAsPage(q) && (toEmbed(q, r), true) })) return;
+	if (await handleFiles(req, res, url, { media, send, pageOnEmbed: (q, r) => rendersAsPage(q) && (toEmbed(q, r), true) })) return; // kernel file transport: /media/*, /api/file, /api/dir
 	if (await handleMemory(req, res, url, { json, dbPath, body })) return;
-	if (await (refTrace ??= makeRefTrace({ dbPath, title: artifacts.title, artifacts: artifacts.list, readSnapshot: async (id) => (await harness.snapshot(Artifact, id as typeof root.id, ctx).catch(() => undefined))?.source, allTodos }))(req, res, url, { json })) return; // mentions & Library provenance (mentions.ts, provenance.ts)
 	if (await handleView(req, res, url, { json, body, home })) return; // every view's remembered state, to log_state "view" (view.ts)
-	if ((await handleUse(req, res, url, { home, sender })) || (await handleOtel(req, res, url, { home }))) return; // how the user uses the view (log_state "use"); the laptops' Claude Code, OTLP logs (log_state "cc-otel")
 	const file = normalize(join(dist, url.pathname === "/" || plugins.isSpaPath(url.pathname) ? "index.html" : url.pathname));
 	if (!file.startsWith(dist)) return res.writeHead(403).end();
 	try {
