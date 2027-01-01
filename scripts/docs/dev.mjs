@@ -1,7 +1,9 @@
 // Loopback preview for the same generated file checked by CI. A fresh process
 // picks up changes to imported TypeScript modules as well as plain text inputs.
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, watch } from "node:fs";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { promisify } from "node:util";
+import { existsSync, lstatSync, readFileSync, realpathSync, watch } from "node:fs";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,69 +11,121 @@ import { matchesDocsInput, WATCH_SPECS } from "./inputs.ts";
 
 export { matchesDocsInput, WATCH_SPECS };
 
-const root = resolve(import.meta.dirname, "../..");
+const root = realpathSync(resolve(import.meta.dirname, "../.."));
+const run = promisify(execFile);
 
-function startDevServer() {
+// A watch event can arrive after the generator exits, or be dropped entirely.
+// Compare the tracked inputs at both ends of a build before publishing it.
+async function fingerprint() {
+	const { stdout } = await run("git", ["ls-files", "--cached", "-z"], { cwd: root });
+	const hash = createHash("sha256");
+	for (const name of stdout.split("\0")) {
+		if (!name || !matchesDocsInput(name)) continue;
+		const path = resolve(root, name);
+		const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+		if (!stat) continue;
+		if (!stat.isFile() || realpathSync(path) !== path) throw Error("Unsafe or unwatched module: " + name);
+		const bytes = readFileSync(path);
+		// Include file identity and change time for a save immediately undone.
+		hash.update(name).update("\0").update(`${stat.ino}:${stat.ctimeNs}:${bytes.length}:`).update(bytes);
+	}
+	return hash.digest("hex");
+}
+
+export function startDevServer(watchDirectory = watch) {
 	const port = Number(process.env.DOCS_PORT ?? 4173);
 	const clients = new Set();
 	let html = "";
+	let diagram = "";
 	let error = "";
 	let version = Date.now();
 	let building = false;
-	let pendingTrigger = null;
+	let revision = 0;
+	let projection = null;
+	let active;
+	process.once("exit", () => active?.kill());
+	async function stop(code) {
+		const child = active;
+		if (child) {
+			child.kill();
+			await child.exited;
+		}
+		process.exit(code);
+	}
+	process.once("SIGINT", () => stop(130));
+	process.once("SIGTERM", () => stop(143));
 
 	function publish() {
 		const event = "data: " + JSON.stringify({ version, error }) + "\n\n";
 		for (const client of clients) client.write(event);
 	}
 
-	function rebuild(trigger = "initial") {
-		if (building) {
-			pendingTrigger = trigger;
-			return;
-		}
+	// Keep serving the complete last successful pair. Only the newest save can
+	// publish, even when an earlier child finishes inside the debounce window.
+	async function rebuild() {
+		if (building) return;
 		building = true;
+		const request = revision;
 		const start = performance.now();
 		try {
-			const result = spawnSync(process.execPath, ["scripts/build-docs.ts"], { cwd: root, encoding: "utf8" });
-			const elapsedMs = Math.round(performance.now() - start);
-			if (result.status !== 0) {
-				error = result.error?.message || result.stderr || "Docs build failed";
-				console.error(`[docs:dev] ${trigger} failed (${elapsedMs} ms):\n${error}`);
-				publish();
+			const before = await fingerprint();
+			if (request !== revision) return;
+			let nextProjection = projection;
+			const child = Bun.spawn([process.execPath, "scripts/build-docs.ts", "--dev"], {
+				cwd: root, stdout: "pipe", stderr: "pipe",
+				ipc(message) { nextProjection = message; },
+			});
+			active = child;
+			child.send(projection);
+			const [status, stdout, stderr] = await Promise.all([
+				child.exited, child.stdout.text(), child.stderr.text(),
+			]);
+			active = undefined;
+			if (request !== revision) return;
+			const after = await fingerprint();
+			if (request !== revision) return;
+			if (before !== after) {
+				revision++;
 				return;
 			}
+			if (status !== 0) throw Error(stderr || "Docs build failed");
 			const next = readFileSync(resolve(root, "docs/index.html"), "utf8");
-			if (next !== html || error) version++;
+			const svg = readFileSync(resolve(root, "docs/codemode-map.svg"), "utf8");
+			if (next !== html || svg !== diagram || error) version++;
+			projection = nextProjection;
 			html = next;
+			diagram = svg;
 			error = "";
-			console.log(result.stdout.trim(), `[${trigger}] (${elapsedMs} ms)`);
-			publish();
+			console.log(stdout.trim(), `[${lastTrigger}] (${Math.round(performance.now() - start)} ms)`);
+		} catch (err) {
+			if (request !== revision) return;
+			error = err.message;
+			console.error(`[docs:dev] ${lastTrigger} failed:\n${error}`);
 		} finally {
+			active?.kill();
+			active = undefined;
 			building = false;
-			if (pendingTrigger !== null) {
-				const nextTrigger = pendingTrigger;
-				pendingTrigger = null;
-				rebuild(nextTrigger);
-			}
+			if (request !== revision && !timer) void rebuild();
 		}
+		publish();
 	}
 
 	let timer;
-	let lastTrigger = "change";
+	let lastTrigger = "initial";
 	function observe(directory, filter, recursive = false) {
 		const abs = resolve(root, directory);
 		if (!existsSync(abs)) return;
-		watch(abs, { recursive }, (_, name) => {
+		watchDirectory(abs, { recursive }, (_, name) => {
 			if (name && !filter.test(name)) return;
 			lastTrigger = name ? `${directory === "." ? "" : `${directory}/`}${name}` : directory;
+			revision++;
 			clearTimeout(timer);
-			timer = setTimeout(() => rebuild(lastTrigger), 60);
+			timer = setTimeout(() => { timer = undefined; void rebuild(); }, 25);
 		});
 	}
 
 	for (const spec of WATCH_SPECS) observe(spec.dir, spec.filter, spec.recursive);
-	rebuild("initial");
+	void rebuild();
 
 	const server = createServer((req, res) => {
 		res.setHeader("Cache-Control", "no-store");
@@ -89,9 +143,8 @@ function startDevServer() {
 			return;
 		}
 		if (path === "/codemode-map.svg") {
-			const file = resolve(root, "docs/codemode-map.svg");
-			if (!existsSync(file)) return res.writeHead(404).end();
-			res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8" }).end(readFileSync(file));
+			if (!diagram) return res.writeHead(404).end();
+			res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8" }).end(diagram);
 			return;
 		}
 		if (path !== "/" && path !== "/index.html") return res.writeHead(404).end();

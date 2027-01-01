@@ -30,6 +30,8 @@
 //                                       graph or script with its evidence and keeps 11px words at 320px (verifyFigures);
 //                                       docs/llms.txt keeps its format, allowlist and privacy rules (llmsProblems);
 //                                       the docs data modules stay data only and type-check (docsDataProblems)
+import type { PreviewReference } from "./docs/module-reference.ts";
+import { once } from "node:events";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,6 +43,10 @@ const started = new Date();
 const preview = process.argv.includes("--preview");
 const check = process.argv.includes("--check");
 if (preview && check) throw new Error("Choose either --preview or --check");
+// Only docs:dev exchanges a single in-memory projection with its own child.
+const dev = !preview && !check && process.send && process.argv.includes("--dev");
+const previous: PreviewReference | undefined = dev ? (await once(process, "message"))[0] : undefined;
+let projection: PreviewReference | undefined;
 const ROOT = resolve(import.meta.dirname, "..");
 // No private data: the docs come from a clean checkout alone. Before any module loads, every home the code knows
 // (HOME, LOG_HOME, REXCEL_HOME, LOG_INSTANCE) points at a folder that doesn't exist, so a read of log.sqlite, an
@@ -59,7 +65,7 @@ const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, n
 const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
 const { modules: vocabulary } = await import("../web/src/lib/vocabulary.ts");
 const { configReference, fileReference, httpRoutes, meshReference, renderRouteIndex } = await import("./docs/http.ts");
-const { compileReference, typeErrors } = await import("./docs/module-reference.ts");
+const { compileReference, previewReference, typeErrors } = await import("./docs/module-reference.ts");
 const { DOCS_DATA, docsDataProblem, GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
 const { icon, iconCss } = await import("./docs/icons.ts");
@@ -102,7 +108,8 @@ function publicModules() {
 		if (realpathSync(file) !== join(realpathSync(ROOT), path) || !matchesDocsInput(path)) throw new Error("Unsafe or unwatched module: " + path);
 		files.set(path, readFileSync(file, "utf8"));
 	}
-	const refs = compileReference(files);
+	if (dev) projection = previewReference(files, previous);
+	const refs = projection?.refs ?? compileReference(files);
 	return { refs, routes: httpRoutes(files, refs) };
 }
 
@@ -1080,3 +1087,4 @@ if (!preview) for (const out of outputs) {
 		console.log(`wrote ${rel} (${(Buffer.byteLength(out.content) / 1024).toFixed(1)} KiB)`);
 	}
 }
+if (projection && projection !== previous) process.send!(projection);

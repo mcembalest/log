@@ -1,6 +1,7 @@
 // Use the web lockfile's stable compiler API. The server typecheck uses a different TS major.
 // Only compiler libraries and the supplied public source map exist in the compiler's file system.
 import ts from "../../web/node_modules/typescript/lib/typescript.js";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 
@@ -27,13 +28,8 @@ function comment(node: ts.Node) {
 	if (first.length < 12 || first.length > 175 || unsafe.test(first) || /[<>{}`"“”]|\s·\s|^(?:TODO|FIXME|User|Assistant|System)\b/i.test(first)) return;
 	return first;
 }
-function programFor(files: Map<string, string>) {
-	if (ts.version !== "5.8.3") throw new Error("Revalidate module reference against the pinned web TypeScript version");
-	const options: ts.CompilerOptions = {
-		target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX,
-		strict: true, noEmit: true, skipLibCheck: true, types: [], allowJs: true,
-		moduleResolution: ts.ModuleResolutionKind.Bundler, allowImportingTsExtensions: true,
-	};
+// The same source snapshot is used both for preview equality and compilation.
+function referenceSources(files: Map<string, string>) {
 	const sources = new Map([...files].map(([path, s]) => ["/src/" + path, s]));
 	const web = join(import.meta.dirname, "../../web/node_modules");
 	const lib = join(web, "typescript/lib");
@@ -43,6 +39,16 @@ function programFor(files: Map<string, string>) {
 	for (const file of ["index", "jsx-runtime", "global"]) {
 		sources.set("/react/" + file + ".d.ts", readFileSync(join(web, "@types/react", file + ".d.ts"), "utf8"));
 	}
+	return sources;
+}
+
+function programFor(files: Map<string, string>, sources = referenceSources(files)) {
+	if (ts.version !== "5.8.3") throw new Error("Revalidate module reference against the pinned web TypeScript version");
+	const options: ts.CompilerOptions = {
+		target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX,
+		strict: true, noEmit: true, skipLibCheck: true, types: [], allowJs: true,
+		moduleResolution: ts.ModuleResolutionKind.Bundler, allowImportingTsExtensions: true,
+	};
 	const resolve = (id: string, from: string) => {
 		if (id === "./" && from.startsWith("/react/")) return "/react/index.d.ts";
 		if (id === "react" || id === "react/jsx-runtime") return "/react/" + (id === "react" ? "index" : "jsx-runtime") + ".d.ts";
@@ -91,8 +97,26 @@ export function typeErrors(files: Map<string, string>, check: readonly string[])
 	});
 }
 
-export function compileReference(files: Map<string, string>): ModuleRef[] {
-	const { program, resolve } = programFor(files);
+export type PreviewReference = { key: string; refs: ModuleRef[] };
+
+// Preview only. Include the actual compiler, extractor and declarations, even
+// for a same-size edit or a path-only change. No timestamps or disk cache.
+export function previewReference(files: Map<string, string>, previous?: PreviewReference): PreviewReference {
+	const sources = referenceSources(files);
+	const hash = createHash("sha256");
+	const add = (data: string | Buffer) => hash.update(String(Buffer.byteLength(data)) + ":").update(data);
+	add(readFileSync(import.meta.filename));
+	add(readFileSync(join(import.meta.dirname, "../../web/node_modules/typescript/lib/typescript.js")));
+	for (const [path, text] of sources) {
+		add(path);
+		add(text);
+	}
+	const key = hash.digest("hex");
+	return previous?.key === key ? previous : { key, refs: compileReference(files, sources) };
+}
+
+export function compileReference(files: Map<string, string>, sources = referenceSources(files)): ModuleRef[] {
+	const { program, resolve } = programFor(files, sources);
 	const checker = program.getTypeChecker();
 	const inferred = (t?: ts.Type): string => {
 		if (!t || t.flags & ts.TypeFlags.Any) return "[unresolved]";
