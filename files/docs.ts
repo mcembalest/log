@@ -44,6 +44,7 @@ export type ArtifactEntry = {
 	from?: number | string;
 	at: number;
 	updatedAt: number;
+	changeSeq?: number; // durable sequence independent of wall-clock granularity
 	home?: number | null;
 	owners?: any;
 	refs?: any;
@@ -57,6 +58,7 @@ export type RoomEntry = {
 	call?: string;
 	at: number;
 	updatedAt: number;
+	changeSeq?: number; // durable sequence independent of wall-clock granularity
 	owners?: any;
 	refs?: any;
 };
@@ -66,6 +68,12 @@ export type ArtifactIndexDoc = {
 	rooms?: RoomEntry[];
 	root?: number;
 };
+
+// Every identity, contents or home change advances a durable sequence, including A → B → A in one ms.
+export function markIndexChanged(t: RoomEntry | ArtifactEntry): void {
+	t.updatedAt = Date.now();
+	t.changeSeq = (t.changeSeq ?? 0) + 1;
+}
 
 export const Artifact = defineDoc<ArtifactDoc>({
 	kind: "rexcel.artifact",

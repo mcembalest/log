@@ -9,12 +9,14 @@ import { describe, dress, told } from "./clothes.ts";
 import {
 	Artifact,
 	ArtifactIndex,
+	markIndexChanged,
 	instructions,
 	thirdInput,
 	TYPES,
 	type ArtifactDoc,
 	type ArtifactEntry,
 	type ArtifactIndexDoc,
+	type RoomEntry,
 	type ArtifactWriter,
 } from "./docs.ts";
 import { applyEdits, askingMessage, deleteIn, flagNotes, flagUp, idOf, isRoom, listText, maxAsked, mustChange, nameOf, noTodo, resolveTargetInfo, roomActIn, roomArg, roomCreateIn, roomOf, syncRooms, thingOf, version, withTodoLines } from "./folders.ts";
@@ -98,7 +100,7 @@ export interface ArtifactToolArgs {
 
 export const touch = (index: ArtifactIndexDoc, id: number | string, fields: Partial<ArtifactEntry>): void => {
 	const item = index.items.find((i) => i.id === id);
-	if (item) Object.assign(item, fields, { updatedAt: Date.now() });
+	if (item) { Object.assign(item, fields); markIndexChanged(item); }
 };
 
 // Create and update, inside a commit: the tool's, or the HTTP API's (POST /api/artifacts, POST /api/artifacts/<id>).
@@ -141,7 +143,8 @@ export const updateIn = async (tx: any, id: number | string, { source, edits, me
 		if (!name) throw new Error(`${nameOf(ix, id)} is a room: update {id, title} renames it; its members change with move`);
 		const r = roomOf(ix, id)!;
 		if (id === ix.root || name === r.title) return { id, title: r.title, room: true, same: true };
-		Object.assign(r, { title: name, updatedAt: Date.now() });
+		r.title = name;
+		markIndexChanged(r as RoomEntry);
 		await syncRooms(tx, ix);
 		return { id, title: name, room: true };
 	}
