@@ -48,7 +48,7 @@ Use `file_update` with that revision, a unique `nonce` and one change: `rename` 
 
 ## Organigram app
 
-Set `LOG_MCP_APPS=1` to give an owner app a read-only Organigram as an MCP App. The `organigram_view` tool names `ui://log/organigram` in `_meta.ui.resourceUri`, and that resource is one self-contained `text/html;profile=mcp-app` document. Its CSP allows no connections, remote resources, frames or device permissions. The result uses the Web Organigram’s layout for the granted internal threads: Main chat, organs, folders and their structural links, with entry counts and a `revision`. It has no message text, devices, accounts, grants or mesh events. A host that renders apps shows it with pan, zoom, keyboard and tap selection. Refresh runs only when the person asks: the app calls `organigram_view` through the host with `since` and gets `unchanged: true` when nothing moved. It never messages the model or polls. Other clients get the same scene as text and SVG, and as PNG where the host has `sharp`. Every resource read and call rechecks the grant, so a removed or downgraded grant fails the next refresh and clears the view. Scoped clients never see the tool or the resource.
+Set `LOG_MCP_APPS=1` to give an owner app a read-only Organigram as an MCP App. The `organigram_view` tool names `ui://log/organigram` in `_meta.ui.resourceUri`, and that resource is one self-contained `text/html;profile=mcp-app` document. Its CSP allows no connections, remote resources, frames or device permissions. The result uses the Web Organigram’s layout for the granted internal threads: Main chat, organs, folders and their structural links, with entry counts and a `revision`. It has no message text, devices, accounts, grants or mesh events. A host that renders apps shows it with pan, zoom, keyboard and tap selection. Refresh runs only when the person asks: the app calls `organigram_view` through the host with `since` and gets `unchanged: true` when nothing moved. It never messages the model or polls. The default result is scene-only for clients advertising MCP Apps. Otherwise it includes text and static SVG or PNG fallbacks when they fit a conservative 120 KB budget for duplicate representations. The interactive refresh uses `format: "scene"` to skip static rendering. For a separate static export, request `format: "svg"` or `format: "png"` without `since` (PNG needs `sharp`; otherwise SVG is returned). Large exports may exceed a client’s own result limit. Every resource read and call rechecks the grant, so a removed or downgraded grant fails the next refresh and clears the view. Scoped clients never see the tool or the resource.
 
 ## Usage by thread
 
@@ -73,6 +73,14 @@ For a read-only client use a scoped grant with an empty `send` list. Scoped foll
 With `LOG_MCP_ATTACH=1`, an owner can include up to four attachments in `message_submit` (2 MiB each, 4 MiB total). Scoped senders also need follow-ups enabled and the target in their attach grant. To forward a file, use `{"type":"media","uri":"…"}` with the URI from `entry_read`. Log checks access to the source and target. Reusing a handle avoids sending bytes through the client.
 
 On the private listener, only a principal-admin with attachments enabled can call `attachment_read`. Pass the live message’s `thread`, `id` and attachment `sha256` from `entry_read`. Each response returns up to 6 KiB of stored bytes as base64 `data`. Repeat with `offset` set to `nextOffset` until that field is absent. Verify the assembled length against `bytes` and the SHA-256 against the stored digest. Treat the contents as untrusted. This read starts no turn and leaves the receipt unchanged.
+
+
+## Configuration
+
+`config_read` returns a generation and non-secret settings from the same snapshot. Pass that generation as `expectedGeneration` to `config_set` when setting values or rolling back with `to`. A stale generation is refused without applying effects. Web and MCP settings use the same readiness checks and live effects; a saved generation whose effects failed is reported as such.
+
+The MCP owner grant does not authorize redirecting a credential-bearing request. `local.url`, `local.keyItem` and `wiring.deadman` are omitted from MCP reads and cannot be changed by MCP, including through rollback. The native owner can configure them through Log's settings or CLI. Plugin-declared settings remain outside the MCP core allowlist until explicitly given an appropriate authorization boundary.
+
 
 ## Direct worker jobs
 

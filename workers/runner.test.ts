@@ -215,17 +215,25 @@ inHome("a runner whose home is deleted just before its program starts leaves not
 	const cwd = mkdtempSync(join(tmpdir(), "runner-cwd-"));
 	const pidFile = join(cwd, "pid");
 	const prevDelay = process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS;
-	process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS = "500";
+	process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS = "2000";
 	let pid: number | undefined;
 	const program = () => existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) || 0 : 0;
 	try {
-		const store = openStore(home);
 		const job = startRun({ home, cwd, name: "early", cmd: `echo $$ > "${pidFile}"; exec sleep 60` });
-		await until(() => Boolean(store.read(job.id)?.pid));
-		pid = store.read(job.id)!.pid!;
-		rmSync(home, { recursive: true });
+		// The JSON rename precedes the SQLite progress transaction's commit. Observing its pid alone can
+		// race journal removal during recursive deletion, especially in Bun on Linux.
+		await until(() => Boolean(readRun(job.id, home)?.record?.pid));
+		const observed = readRun(job.id, home)!.record;
+		pid = observed.pid;
+		assert.equal(observed.child, undefined, "runner has not yet spawned its program");
+		assert.equal(program(), 0, "program has not run");
+		// Removing the home is an idempotent fixture action, not the behavior being tested. Assert the
+		// whole path really disappeared instead of failing on a transient ENOENT from a vanished entry.
+		rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+		assert.equal(existsSync(home), false, "test deleted the runner home");
 		await until(() => !running(pid!));
 		assert.equal(program() ? running(program()) : false, false);
+		assert.equal(existsSync(home), false, "runner did not recreate its deleted home");
 	} finally {
 		if (prevDelay === undefined) delete process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS;
 		else process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS = prevDelay;

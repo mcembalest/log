@@ -814,7 +814,7 @@ export const PARTS: Part[] = [
     name: "a thread",
     sub: "the one that ran the job",
     lines: ["A thread can work directly or delegate. With job_submit it names its open Todo, revision, task, model and account. The job returns to that thread by default."],
-    links: [{ file: "harness/worker.ts", sym: "workerTool", does: "job_submit" }, { file: "server/mcp-jobs.ts", sym: "submitJob", does: "shared job admission" }, { part: "workers/notes" }, { part: "workers/ask" }, { part: "log/bus" }],
+    links: [{ file: "harness/worker.ts", sym: "workerTool", does: "job_submit" }, { file: "workers/job-submit.ts", sym: "jobSubmit", does: "shared job admission" }, { part: "workers/notes" }, { part: "workers/ask" }, { part: "log/bus" }],
   },
   {
     id: "workers/set",

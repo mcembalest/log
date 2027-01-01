@@ -7,7 +7,7 @@ import { z } from "zod";
 import { Artifact, type ArtifactDoc } from "../files/docs.ts";
 import { liveTopics, readTopic, searchTopics } from "../memory/memtable.ts";
 import { Todos, type TodosDoc } from "../todos/todos.ts";
-import { exportConfig, latestGeneration, SCHEMA } from "./config.ts";
+import { configSnapshot, SCHEMA } from "./config.ts";
 import { DEFAULT_HOME_DIR } from "./home.ts";
 import { visibleMessage } from "./mcp-mail.ts";
 import { observe } from "./observe.ts";
@@ -29,9 +29,12 @@ export const intersects = (a: IdScope, b: IdScope): boolean =>
 const MAX_READ_BYTES = 65_536;
 const SECRET_KEY_RE = /token|secret|password|apikey|api_key|bearer|credential/i;
 
-const ALLOWED_CONFIG_KEYS = new Set(Object.keys(SCHEMA).filter((k) => !SECRET_KEY_RE.test(k)));
+// These settings direct a credential-bearing request or choose the credential used by it.
+// They are not ordinary non-secret config: changing a destination can disclose a Keychain value.
+const CREDENTIAL_ROUTING = new Set(["local.url", "local.keyItem", "wiring.deadman"]);
+export const allowsConfigKey = (key: string) => Object.hasOwn(SCHEMA, key) && !SECRET_KEY_RE.test(key) && !CREDENTIAL_ROUTING.has(key);
 
-function scrubSecrets(value: unknown): unknown {
+export function scrubSecrets(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(scrubSecrets);
 	if (value && typeof value === "object") {
 		const out: Record<string, unknown> = {};
@@ -47,7 +50,7 @@ function scrubSecrets(value: unknown): unknown {
 function projectAllowedConfig(raw: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [k, v] of Object.entries(raw)) {
-		if (!ALLOWED_CONFIG_KEYS.has(k) || SECRET_KEY_RE.test(k)) continue;
+		if (!allowsConfigKey(k)) continue;
 		out[k] = scrubSecrets(v);
 	}
 	return out;
@@ -151,10 +154,8 @@ export function readStanding(db: DatabaseSync, { thread, allowedIds }: { thread?
 }
 
 export function readConfig(home: string, full = false) {
-	return {
-		generation: latestGeneration(home),
-		settings: projectAllowedConfig(exportConfig(home, { full })),
-	};
+	const { generation, settings } = configSnapshot(home, { full });
+	return { generation, settings: projectAllowedConfig(settings) };
 }
 
 function libraryRoot(home: string): string | null {

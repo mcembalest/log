@@ -160,7 +160,7 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 	return db(home).prepare(sql).all(...params).map(parseRow).filter((x: ReturnType<typeof parseRow>): x is NonNullable<ReturnType<typeof parseRow>> => x !== undefined).map((x: NonNullable<ReturnType<typeof parseRow>>) => ({ ...x, attempt: x.kind === "run" ? readRunAttemptGate(x.id, home)?.attempt : undefined }));
 };
 
-/** What a direct submission (server/mcp-jobs.ts) must hold when it registers. Checked in the registering transaction, so
+/** What a direct submission (workers/job-submit.ts) must hold when it registers. Checked in the registering transaction, so
  * two requests at once can't both pass. */
 export interface AdmitGuard {
 	/** When set, no other job of this todo may be in flight, except the ones this job waits for. */

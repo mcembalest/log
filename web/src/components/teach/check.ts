@@ -175,7 +175,7 @@ const NOT_DRAWN = {
 	"mcp-usage.ts": "scoped MCP usage and spend summary projection over granted threads: part of scoped-mcp.ts",
 	"mcp-observe.ts": "principal-admin boundary enforcement and scope filtering for global MCP observability tools: part of scoped-mcp.ts",
 	"mcp-admin.ts": "reversible principal-admin mutations (todos, artifacts, rooms, memory) over scoped MCP: part of scoped-mcp.ts",
-	"mcp-jobs.ts": "direct worker job admission and receipts over scoped MCP (job_submit, job_receipt): part of scoped-mcp.ts",
+	"mcp-jobs.ts": "owner job grants and receipt lookup for scoped-mcp.ts",
 	"mcp-job-land.ts": "job_land over scoped MCP: check, pull request or no-remote land of a finished direct job, through landJob: part of scoped-mcp.ts",
 	"account-routing.ts": "pure account-aware routing registry, validator, dry-run planner and shadow evidence gate (docs/account-routing.md): inside the harness",
 	"observe.ts": "fixed metadata projections (congestion, orphans) for native Code Mode observation tools: read-only seam",

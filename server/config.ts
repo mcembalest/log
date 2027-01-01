@@ -12,7 +12,7 @@
 import { names } from "../web/src/lib/vocabulary.ts";
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { append, get, getDoc, set as setState, stateDb } from "./state.ts";
+import { appendIfCurrent, get, getDoc, set as setState, stateDb } from "./state.ts";
 import { logHome } from "./home.ts";
 import { adoptConfigInstance, promotePendingConfigInstance, type ConfigInstance } from "./instance-config.ts";
 import { isSafeColorList, SAFE_COLOR_RE, SAFE_FONT_RE, SAFE_SCHEME_ID_RE, visualSchemesProblem } from "../web/src/lib/visual-tokens.ts";
@@ -467,14 +467,20 @@ export const config = (home = logHome()): Record<Path, unknown> => {
 	return Object.fromEntries(settingPaths().map((p) => [p, valueIn(set, p)])) as Record<Path, unknown>;
 };
 // The minimal declarative config object (only keys that differ from defaults, sorted by schema order), or all keys with full: true.
-export const exportConfig = (home = logHome(), { full = false } = {}): Record<string, unknown> => {
-	const set = newest(home);
+const exportSet = (set: Overrides, full: boolean): Record<string, unknown> => {
 	const out: Record<string, unknown> = {};
 	for (const p of settingPaths()) {
 		const v = valueIn(set, p);
 		if (full || !same(v, field(p).default)) out[p] = v;
 	}
 	return out;
+};
+
+export const exportConfig = (home = logHome(), { full = false } = {}): Record<string, unknown> => exportSet(newest(home), full);
+// One durable row gives both the generation and its settings; no cross-process split read.
+export const configSnapshot = (home = logHome(), { full = false } = {}) => {
+	const g = rows(home, "LIMIT 1")[0];
+	return { generation: g?.n ?? 0, settings: exportSet(g?.set ?? (hasDb(home) ? {} : newest(home)), full) };
 };
 
 // Atomic mirror of the active overrides to <home>/config.json. An authored source is never rewritten.
@@ -488,6 +494,20 @@ const writeConfigFile = (home: string, set: Overrides): void => {
 	const tmp = `${path}.${process.pid}.tmp`;
 	writeFileSync(tmp, `${JSON.stringify(sorted, null, 2)}\n`, { mode: 0o644 });
 	renameSync(tmp, path);
+};
+
+// The append is authoritative. Every mirroring writer re-reads the latest row under the same SQLite
+// writer lock before replacing the file. A delayed older writer cannot overwrite a newer generation.
+const mirrorCurrentConfig = (home: string): void => {
+	const d = stateDb(home);
+	d.exec("BEGIN IMMEDIATE");
+	try {
+		writeConfigFile(home, newest(home));
+		d.exec("COMMIT");
+	} catch (error) {
+		d.exec("ROLLBACK");
+		throw error;
+	}
 };
 
 // `path` is a core Path or a registered plugin setting's path.
@@ -508,7 +528,9 @@ export const changesBetween = (home: string, fromGen: number, toGen: number): Ch
 // What `set` (patch; null resets to default), `replace` (full declarative config; omitted keys reset to defaults), or
 // `to` (rollback to generation n) would change, and the overrides after it. Changes nothing.
 export type Ask = { set?: Record<string, unknown>; replace?: Record<string, unknown>; to?: number };
-export const plan = (ask: Ask, home = logHome()): { next: Overrides; changes: Change[] } => {
+export const plan = (ask: Ask, home = logHome(), allows?: (path: string) => boolean): { next: Overrides; changes: Change[] } => {
+	if ([ask.set, ask.replace, ask.to].filter(v => v !== undefined).length !== 1) throw new Error("choose exactly one of set, replace or to");
+	if (ask.set !== undefined && (!ask.set || typeof ask.set !== "object" || Array.isArray(ask.set))) throw new Error("set must be an object");
 	const now = newest(home);
 	let next: Overrides;
 	if (ask.to !== undefined) {
@@ -536,56 +558,86 @@ export const plan = (ask: Ask, home = logHome()): { next: Overrides; changes: Ch
 			else next[p as Path] = kept;
 		}
 	}
+	if (allows) {
+		// Include explicit no-ops and both sides of a rollback. The display diff omits
+		// dormant plugin overrides and values the current schema treats as defaults.
+		const paths = new Set([...Object.keys(ask.set ?? {}), ...Object.keys(ask.replace ?? {})]);
+		for (const key of new Set([...Object.keys(now), ...Object.keys(next)]) as Set<Path>) {
+			if (!same(now[key], next[key])) paths.add(key);
+		}
+		for (const key of paths) if (!allows(key)) throw new Error("Forbidden or unknown config key");
+	}
 	return { next, changes: between(now, next) };
 };
-// Makes the change: one new generation + atomic mirror to config.json, or none when nothing would differ.
+// Never append a plan checked against an older generation, including across processes.
+const commitPlan = (home: string, before: number, { next, changes }: ReturnType<typeof plan>, by: string, why?: string, mirror = true) => {
+	if (!changes.length) return latestGeneration(home) === before;
+	if (!appendIfCurrent("generation", before, { by, ...(why && { why }), set: next }, home)) return false;
+	if (mirror) mirrorCurrentConfig(home);
+	return true;
+};
+
+// Offline CLI and bootstrap. Running hosts use applyConfig for readiness and effects.
 export const change = (ask: Ask, by: string, home = logHome(), why?: string, { mirror = true } = {}): Change[] => {
-	const { next, changes } = plan(ask, home);
-	if (changes.length) {
-		append("generation", { by, ...(why && { why }), set: next }, home);
-		if (mirror) writeConfigFile(home, next);
-	}
-	return changes;
+	const before = latestGeneration(home);
+	const planned = plan(ask, home);
+	if (!commitPlan(home, before, planned, by, why, mirror)) throw new Error("config generation changed");
+	return planned.changes;
 };
 
 export type Refuser = (set: Partial<Record<Path, unknown>>) => string | undefined;
-export type ApplyOptions = {
-	home?: string;
+export type ApplyMeta = {
 	by: string;
 	why?: string;
+	expectedGeneration?: number;
+	allows?: (path: string) => boolean;
+	authorize?: () => void; // recheck the caller after any wait, before planning/committing
+};
+export type ApplyOptions = ApplyMeta & {
+	home?: string;
 	refuse?: Refuser;
 	effects?: (paths: Path[], changes: Change[]) => void | Promise<void>;
 };
 export type ApplyOutcome =
 	| { ok: true; changes: Change[]; generation: number; paths: Path[] }
-	| { ok: false; stage: "plan" | "refuse" | "effects"; error: string; changes: Change[]; generation: number };
+	| { ok: false; stage: "plan" | "refuse" | "effects" | "conflict"; error: string; changes: Change[]; generation: number; paths?: Path[] };
 
 // One validation + commit + effects path for UI edits, declarative replace, file imports, startup and rollback.
-export const applyConfig = async (ask: Ask, { home = logHome(), by, why, refuse, effects }: ApplyOptions): Promise<ApplyOutcome> => {
+export const applyConfig = async (ask: Ask, { home = logHome(), by, why, expectedGeneration, allows, authorize, refuse, effects }: ApplyOptions): Promise<ApplyOutcome> => {
+	authorize?.();
 	const beforeGen = latestGeneration(home);
-	let planned: { next: Overrides; changes: Change[] };
+	const conflict = (): ApplyOutcome => ({ ok: false, stage: "conflict", error: "config generation changed", changes: [], generation: latestGeneration(home) });
+	if (expectedGeneration !== undefined && expectedGeneration !== beforeGen) return conflict();
+	let planned: ReturnType<typeof plan>;
 	try {
-		planned = plan(ask, home);
+		planned = plan(ask, home, allows);
 	} catch (e) {
 		return { ok: false, stage: "plan", error: e instanceof Error ? e.message : String(e), changes: [], generation: beforeGen };
 	}
-	const { next, changes } = planned;
-	if (refuse && changes.length) {
-		const refused = refuse(Object.fromEntries(changes.map((c) => [c.path, c.to])));
-		if (refused) return { ok: false, stage: "refuse", error: refused, changes, generation: beforeGen };
-	}
-	if (changes.length) {
-		append("generation", { by, ...(why && { why }), set: next }, home);
-		writeConfigFile(home, next);
-	}
-	const generation = latestGeneration(home);
+	const { changes, next } = planned;
+	// An explicit reapply also runs effects, even when the stored value is unchanged.
 	const askedPaths = (Object.keys(ask.set ?? {}) as Path[]).filter((p) => isSetting(p));
 	const paths = [...new Set([...changes.map((c) => c.path), ...askedPaths])];
+	if (refuse && paths.length) {
+		const refused = refuse(Object.fromEntries(paths.map(path => [path, valueIn(next, path)])));
+		if (refused) return { ok: false, stage: "refuse", error: refused, changes, generation: beforeGen };
+	}
+	authorize?.();
+	// An append can succeed even if its compatibility mirror fails; report that durable generation explicitly.
+	if (!commitPlan(home, beforeGen, planned, by, why, false)) return conflict();
+	const generation = beforeGen + (changes.length ? 1 : 0);
+	if (changes.length) try { mirrorCurrentConfig(home); } catch (e) {
+		return { ok: false, stage: "effects", error: e instanceof Error ? e.message : String(e), changes, generation, paths };
+	}
 	if (effects && paths.length) {
+		if (latestGeneration(home) !== generation) {
+			if (!changes.length) return conflict();
+			return { ok: false, stage: "effects", error: "Saved generation was superseded before effects; reconcile current settings", changes, generation, paths };
+		}
 		try {
 			await effects(paths, changes);
 		} catch (e) {
-			return { ok: false, stage: "effects", error: e instanceof Error ? e.message : String(e), changes, generation };
+			return { ok: false, stage: "effects", error: e instanceof Error ? e.message : String(e), changes, generation, paths };
 		}
 	}
 	return { ok: true, changes, generation, paths };
@@ -730,16 +782,16 @@ const reconcileFileOnce = async ({
 	const path = configFile(home);
 	if (!existsSync(path)) {
 		if (materializeIfMissing) {
-			writeConfigFile(home, newest(home));
+			mirrorCurrentConfig(home);
 			adoptConfigInstance(home, undefined, { startup });
-			return { ok: true, changes: [], generation, paths: [], file: inspectFile(home, refuse) };
+			return { ok: true, changes: [], generation: latestGeneration(home), paths: [], file: inspectFile(home, refuse) };
 		}
 		return { ok: false, stage: "plan", error: `${path}: file not found`, changes: [], generation, file: { path, status: "missing" } };
 	}
 	if (isAuthoredSource(path)) {
 		const a = await loadAuthored(home);
 		if (!a?.values) return { ok: false, stage: "plan", error: `${path}: ${a?.error ?? "invalid config"}`, changes: [], generation, file: inspectFile(home, refuse) };
-		const res = await applyConfig(authoredAsk(home, path, a.values, reset), { home, by, why, refuse, effects });
+		const res = await applyConfig(authoredAsk(home, path, a.values, reset), { home, by, why, refuse, effects, expectedGeneration: generation });
 		if (res.ok) {
 			adoptAuthored(home, path, a.values, a.mtime);
 			adoptConfigInstance(home, a.instance, { startup });
@@ -754,7 +806,7 @@ const reconcileFileOnce = async ({
 	} catch (e) {
 		return { ok: false, stage: "plan", error: `${path}: ${e instanceof Error ? e.message : String(e)}`, changes: [], generation, file: inspectFile(home, refuse) };
 	}
-	const res = await applyConfig({ replace: raw }, { home, by, why, refuse, effects });
+	const res = await applyConfig({ replace: raw }, { home, by, why, refuse, effects, expectedGeneration: generation });
 	if (res.ok) adoptConfigInstance(home, undefined, { startup }); // plain config.json declares no instance section
 	return { ...res, file: inspectFile(home, refuse) };
 };
@@ -836,7 +888,7 @@ export const importOld = (home: string, model: string): void => {
 		change({ set: validPatch(was) }, "Log", home, "what Log was already running on", { mirror: !hadFile });
 	}
 	importTopology(home, { mirror: !hadFile });
-	if (!existsSync(configFile(home))) writeConfigFile(home, newest(home));
+	if (!existsSync(configFile(home))) mirrorCurrentConfig(home);
 };
 
 if (import.meta.main) {

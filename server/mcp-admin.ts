@@ -9,12 +9,12 @@ import { createIn, updateIn } from "../files/tool.ts";
 import { deleteTopic, ensureMemory, memoryDb, writeTopic } from "../memory/memtable.ts";
 import { Todos, merge, type TodoInput, type TodoItem, type TodosDoc } from "../todos/todos.ts";
 import { staleIds } from "../todos/tool.ts";
-import { change, conf, latestGeneration, SCHEMA } from "./config.ts";
+import { conf, latestGeneration } from "./config.ts";
+import type { ConfigHandler } from "./config-api.ts";
+import { allowsConfigKey, scrubSecrets } from "./mcp-observe.ts";
 import type { PluginSetupContext } from "./plugins.ts";
 import { ownerJobsGrant } from "./mcp-jobs.ts";
 
-const SECRET_KEY_RE = /token|secret|password|apikey|api_key|bearer|credential/i;
-const ALLOWED_CONFIG_KEYS = new Set(Object.keys(SCHEMA).filter((k) => !SECRET_KEY_RE.test(k)));
 const JOB_ID_RE = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}$/;
 const id = z.int().positive();
 const idScope = z.union([z.literal("*"), z.array(id).max(200)]);
@@ -193,40 +193,50 @@ export function adminMemoryArchive(
 	}
 }
 
-export function adminConfigSet(
-	home: string,
-	app: string,
-	args: { set?: Record<string, unknown>; to?: number; why?: string },
-) {
-	if (args.set) {
-		for (const k of Object.keys(args.set)) {
-			if (!ALLOWED_CONFIG_KEYS.has(k) || SECRET_KEY_RE.test(k)) throw Error("Forbidden or unknown config key");
-		}
+export class ConfigEffectsFailed extends Error {
+	constructor(generation: number) {
+		super(`Generation ${generation} saved but effects failed. Check config sync before retrying.`);
 	}
-	if (!args.set && args.to === undefined) throw Error("config_set requires set or to");
-	const changes = change(
-		{ ...(args.set ? { set: args.set } : {}), ...(args.to !== undefined ? { to: args.to } : {}) },
-		`mcp:${app}`,
-		home,
-		args.why ?? `MCP app ${app}`,
-	);
-	return { generation: latestGeneration(home), changes, by: `mcp:${app}` };
 }
 
-export function adminRoomMute(
+export async function adminConfigSet(
+	apply: ConfigHandler["apply"] | undefined,
+	app: string,
+	args: { set?: Record<string, unknown>; to?: number; why?: string; expectedGeneration?: number },
+	authorize?: () => void,
+) {
+	if (!apply) throw Error("Unavailable");
+	const by = `mcp:${app}`;
+	const result = await apply({ set: args.set, to: args.to }, {
+		by, why: args.why ?? `MCP app ${app}`, expectedGeneration: args.expectedGeneration, allows: allowsConfigKey, authorize,
+	});
+	if (!result.ok) {
+		if (result.stage === "conflict") throw Error("conflict: config generation changed");
+		if (result.stage === "effects") throw new ConfigEffectsFailed(result.generation);
+		throw Error("Unavailable");
+	}
+	return { generation: result.generation, changes: scrubSecrets(result.changes), by };
+}
+
+export async function adminRoomMute(
+	apply: ConfigHandler["apply"] | undefined,
 	home: string,
 	app: string,
 	args: { room?: number; thread?: number; muted: boolean; why?: string },
+	authorize?: () => void,
 ) {
-	if (args.room === undefined && args.thread === undefined) throw Error("room_mute requires room or thread");
+	if ((args.room === undefined) === (args.thread === undefined)) throw Error("room_mute requires exactly one room or thread");
 	const path = args.room !== undefined ? "activity.mutedRooms" : "activity.mutedThreads";
 	const targetId = (args.room ?? args.thread)!;
+	const expectedGeneration = latestGeneration(home);
 	const current = [...(conf(path, home) as readonly number[])];
 	const next = args.muted
 		? [...new Set([...current, targetId])].sort((a, b) => a - b)
 		: current.filter((x) => x !== targetId);
-	const changes = change({ set: { [path]: next } }, `mcp:${app}`, home, args.why ?? `MCP app ${app} mute toggle`);
-	return { path, targetId, muted: args.muted, list: next, generation: latestGeneration(home), changes, by: `mcp:${app}` };
+	const result = await adminConfigSet(apply, app, {
+		set: { [path]: next }, expectedGeneration, why: args.why ?? `MCP app ${app} mute toggle`,
+	}, authorize);
+	return { path, targetId, muted: args.muted, list: next, ...result };
 }
 
 export function adminJobControl(

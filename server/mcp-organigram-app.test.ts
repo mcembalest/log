@@ -11,7 +11,7 @@ import { once } from "node:events";
 import { Script } from "node:vm";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { listener } from "./scoped-mcp.ts";
-import { APP_MIME, ORGANIGRAM_TOOL, ORGANIGRAM_URI, organigramAppHtml, registerOrganigramApp } from "./mcp-organigram-app.ts";
+import { APP_MIME, AUTO_FALLBACK_BUDGET, ORGANIGRAM_TOOL, ORGANIGRAM_URI, organigramAppHtml, registerOrganigramApp } from "./mcp-organigram-app.ts";
 import { organigramScene, organigramTopos } from "./mcp-organigram.ts";
 import { FIXTURE_ORGANS, fixtureDb, fixtureTree } from "./organigram-app/fixture.ts";
 // @ts-ignore: plain ESM shared with the iframe
@@ -133,10 +133,12 @@ test("in-memory server: owner-only registration, PNG fallback when a rasterizer 
 	const db = synthDb();
 	let grant = { app: "owner", tier: "principal-admin" };
 	let onOrgans = () => {};
+	let rasterCalls = 0;
+	let large = false;
 	const server = new McpServer({ name: "log", version: "1" });
 	registerOrganigramApp(server, {
 		owner: "owner", auth: () => grant, permitted: () => permittedAll([1, 2, 3, 4, 5, 9, 10, 20]), tree, db,
-		organs: () => (onOrgans(), ORGANS), rasterize: async svg => new TextEncoder().encode("PNG" + svg.length), now: () => 42,
+		organs: () => (onOrgans(), ORGANS), rasterize: async svg => { rasterCalls++; return large ? new Uint8Array(150_000) : new TextEncoder().encode("PNG" + svg.length); }, now: () => 42,
 	});
 	const [st, client] = InMemoryTransport.createLinkedPair();
 	await server.connect(st);
@@ -155,6 +157,23 @@ test("in-memory server: owner-only registration, PNG fallback when a rasterizer 
 	assert.match(res.content[2].resource.text, /^<svg /);
 	assert.doesNotMatch(res.content[2].resource.text, /var\(--/); // static paint for non-CSS renderers
 	assert.equal(res.structuredContent.asOf, 42);
+	large = true;
+	const lean = (await rpc("tools/call", { name: ORGANIGRAM_TOOL, arguments: { format: "scene" } })).result;
+	assert.equal(rasterCalls, 1);
+	assert.deepEqual(lean.structuredContent.scene, res.structuredContent.scene);
+	assert.deepEqual(lean.content.map((c: any) => c.type), ["text"]);
+	const bounded = (await rpc("tools/call", { name: ORGANIGRAM_TOOL, arguments: {} })).result;
+	assert.equal(rasterCalls, 2);
+	assert.deepEqual(bounded.content.map((c: any) => c.type), ["text", "resource"]);
+	assert.ok(Buffer.byteLength(JSON.stringify(bounded)) < AUTO_FALLBACK_BUDGET);
+	assert.deepEqual(bounded.structuredContent.scene, res.structuredContent.scene);
+	const exported = (await rpc("tools/call", { name: ORGANIGRAM_TOOL, arguments: { format: "png" } })).result;
+	assert.equal(rasterCalls, 3);
+	assert.deepEqual(exported.content.map((c: any) => c.type), ["text", "image"]);
+	assert.equal(Buffer.from(exported.content[1].data, "base64").length, 150_000);
+	const svgOnly = (await rpc("tools/call", { name: ORGANIGRAM_TOOL, arguments: { format: "svg" } })).result;
+	assert.equal(rasterCalls, 3);
+	assert.deepEqual(svgOnly.content.map((c: any) => c.type), ["text", "resource"]);
 	onOrgans = () => { grant = { app: "owner", tier: "scoped" }; };
 	assert.equal((await rpc("tools/call", { name: ORGANIGRAM_TOOL, arguments: {} })).result.isError, true);
 	assert.equal((await rpc("resources/read", { uri: ORGANIGRAM_URI })).error !== undefined, true);
@@ -232,6 +251,7 @@ test("loopback listener: metadata, both eras, data-only refresh, revocation, no 
 		assert.ok(sc.scene.nodes.some((n: any) => n.cid === 9 && n.sub === "1 thread")); // thread 10 sits in its folder
 		assert.doesNotMatch(first.raw, /SECRET-MESSAGE|iphone|sha256|log-web|model-host|dev-host/, era);
 		assert.equal(first.body.result.content[0].type, "text");
+		if (modern) assert.deepEqual(first.body.result.content.map((c: any) => c.type), ["text"], "advertised Apps need no duplicate static image");
 		const again = (await post(ownerKey, "tools/call", { name: ORGANIGRAM_TOOL, arguments: { since: sc.revision, width: 390, height: 844 } }, modern)).body.result;
 		assert.deepEqual([again.structuredContent.unchanged, again.structuredContent.scene], [true, undefined], era);
 	}
@@ -319,7 +339,7 @@ test("shipped script in a fake host: init, render, keyboard selection and view s
 	fire(docBag, "keydown", { key: "r", preventDefault() {} });
 	const call = sent.at(-1);
 	assert.equal(call.method, "tools/call");
-	assert.deepEqual(call.params, { name: ORGANIGRAM_TOOL, arguments: { since: "r1", width: 390, height: 700 } });
+	assert.deepEqual(call.params, { name: ORGANIGRAM_TOOL, arguments: { format: "scene", since: "r1", width: 390, height: 700 } });
 	const moved = { ...scene, nodes: scene.nodes.map(n => n.id === selected ? { ...n, sub: "changed" } : n) };
 	fromHost({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { revision: "r2", asOf: 2, scene: moved } } });
 	await tick();

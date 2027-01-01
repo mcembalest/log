@@ -7,6 +7,7 @@ import { InMemoryTransport, McpServer, createMcpHandler } from "@modelcontextpro
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { z } from "zod";
 import { defineServerPlugin, type LogPlugin, type PluginSetupContext } from "./plugins.ts";
+import type { ConfigHandler } from "./config-api.ts";
 import { transport } from "./mcp-callback.ts";
 import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
@@ -26,9 +27,10 @@ import {
 import {
 	adminArtifactCreate, adminArtifactUpdate, adminConfigSet, adminGrantsList, adminGrantsSet,
 	adminGrantsSetSchema, adminJobControl, adminMemoryArchive, adminMemoryWrite, adminRoomCreate,
-	adminRoomMute, adminTodoPatch, adminTodoUpdate,
+	adminRoomMute, adminTodoPatch, adminTodoUpdate, ConfigEffectsFailed,
 } from "./mcp-admin.ts";
-import { jobReceiptInput, jobsGrant, jobSubmit, ownerJobsGrant, readReceipt, submitJob } from "./mcp-jobs.ts";
+import { jobReceiptInput, ownerJobsGrant, readReceipt } from "./mcp-jobs.ts";
+import { jobsGrant, jobSubmit, type JobContext } from "../workers/job-submit.ts";
 import { jobLandInput, landMcpJob } from "./mcp-job-land.ts";
 import { registerOrganigramApp, sharpRasterizer } from "./mcp-organigram-app.ts";
 import { Todos } from "../todos/todos.ts";
@@ -37,6 +39,7 @@ import { AttachmentError, MCP_MAX_FILE, readStoredAttachmentBytes } from "../fil
 import { resolveTitles } from "../usage/congestion.ts";
 
 type Item = { id: number; title?: string; home?: number | null };
+type McpContext = PluginSetupContext & { applyConfig?: ConfigHandler["apply"] };
 type Tree = () => { root: number; rooms: Item[]; artifacts: Item[] };
 const id = z.int().positive();
 const scope = idScope(id);
@@ -98,7 +101,7 @@ function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 	return result;
 }
 
-function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Grant, events?: ReturnType<typeof polling>,
+function api(c: McpContext, tree: Tree, db: DatabaseSync, auth: () => Grant, events?: ReturnType<typeof polling>,
 	features: ReturnType<typeof featureFlags> & { legacyJobPoll?: boolean; apps?: boolean } = featureFlags()) {
 	const principal = auth();
 	const extensions: ReturnType<typeof polling>[] = events ? [events] : [];
@@ -305,7 +308,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 					console.info("mcp", g.app, "admin", name, "ok");
 					return { content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data };
 				} catch (err) {
-					const msg = err instanceof Error && /^(?:conflict|denied):/i.test(err.message) ? err.message : "Unavailable";
+					const msg = err instanceof ConfigEffectsFailed || (err instanceof Error && /^(?:conflict|denied):/i.test(err.message)) ? err.message : "Unavailable";
 					console.warn("mcp", "admin", name, msg === "Unavailable" ? "unavailable" : msg.split(":")[0]);
 					return { isError: true, content: [{ type: "text" as const, text: msg }],
 						...(err instanceof LatestJobConflict && { structuredContent: { error: "latest_job_changed", latestJob: err.latestJob } }) };
@@ -361,12 +364,16 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		adminTool("memory_archive", "Soft-archive a long-term memory topic (appends deleted version; history stays revertible).",
 			z.strictObject({ topic: z.string().min(1).max(160), cites: z.array(id).max(40).optional() }),
 			(a, g) => adminMemoryArchive(c.home, g.app, a, (c as any).mcpMemoryDb));
-		adminTool("config_set", "Generation-backed reversible Log settings change or rollback (non-secret settings only).",
-			z.strictObject({ set: z.record(z.string(), z.unknown()).optional(), to: z.int().nonnegative().optional(), why: z.string().max(240).optional() }),
-			(a, g) => adminConfigSet(c.home, g.app, a));
+		const configOwner = (app: string) => () => {
+			const g = auth();
+			if (g.app !== app || g.app !== principal.app || !isPrincipalAdmin(g)) throw Error("Unauthorized");
+		};
+		adminTool("config_set", "Set non-secret settings or roll back to a generation. Pass expectedGeneration from config_read to reject stale edits.",
+			z.strictObject({ set: z.record(z.string(), z.unknown()).optional(), to: z.int().nonnegative().optional(), expectedGeneration: z.int().nonnegative().optional(), why: z.string().max(240).optional() }),
+			(a, g) => adminConfigSet(c.applyConfig, g.app, a, configOwner(g.app)));
 		adminTool("room_mute", "Reversibly mute or unmute a room or thread via generation-backed config.",
 			z.strictObject({ room: id.optional(), thread: id.optional(), muted: z.boolean(), why: z.string().max(240).optional() }),
-			(a, g) => adminRoomMute(c.home, g.app, a));
+			(a, g) => adminRoomMute(c.applyConfig, c.home, g.app, a, configOwner(g.app)));
 		adminTool("job_control", "Attributed worker job control: stop; reply (steer only); answer a settled ASK; resume a settled completion. For reply, answer and resume supply the attempt from job_receipt; stale attempts refuse without starting work.",
 			z.strictObject({ id: z.string().min(1).max(64), action: z.enum(["stop", "reply", "answer", "resume"]), attempt: z.int().positive().optional(), text: z.string().max(2000).optional() }),
 			(a, g) => adminJobControl(g.app, a, (c as any).mcpJobRunner));
@@ -375,34 +382,29 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 				if (!g.jobs) throw Error("Unauthorized");
 				return readReceipt(c.home, g.app, a);
 			}, { readOnlyHint: true });
-		adminTool("job_submit",
+		const jobGrantNow = (app: string) => {
+			const grant = auth();
+			if (grant.app !== app || !isPrincipalAdmin(grant) || !grant.jobs) throw Error("Unauthorized");
+			return { grant, jobs: grant.jobs };
+		};
+		adminTool(jobSubmit.toolName,
 			"Start one contained worker job directly, with no thread turn. Name an allowed workspace, the task, and the model and account to use. There is no cap on jobs in flight unless the host set one: submit independent work in parallel. Optionally name the thread it belongs to, and that thread's open todo with the todos revision you read (base); a todo takes one job at a time unless parallel is true. Returns a receipt at once; follow it with job_receipt, and use job_control to reply or stop. Retry with the same nonce and arguments: it never starts twice. notify says whether its end starts a turn in the thread: passive (default) never does, even if the job fails or asks; wake does; waiter resumes a script parked on the job there, or wakes the thread if none is; fail wakes only when the job ends other than DONE or VERIFIED, and otherwise leaves a receipt.",
-			jobSubmit, (a, g) => {
-				const grantNow = () => {
-					const now = auth();
-					if (now.app !== g.app || !isPrincipalAdmin(now) || !now.jobs) throw Error("Unauthorized");
-					return now;
-				};
-				return submitJob({
-					home: c.home,
-					app: g.app,
-					root: tree().root,
+			jobSubmit.input, (a, g) => {
+				const { start, kick } = (c.mcpJobStart as Pick<JobContext, "start" | "kick"> | undefined) ?? {};
+				return jobSubmit.execute({
+					home: c.home, app: g.app, root: tree().root, start, kick,
 					authorize: () => {
-						const now = grantNow();
-						const items = index(tree, now, db, false);
-						return { jobs: now.jobs!, live: (id) => items.has(id) };
+						const { grant, jobs } = jobGrantNow(g.app);
+						const items = index(tree, grant, db, false);
+						return { jobs, live: id => items.has(id) };
 					},
 					todos: () => c.harness.snapshot(Todos, tree().root, c.ctx),
-					...((c as { mcpJobStart?: object }).mcpJobStart),
 				}, a);
 			});
 		adminTool("job_land",
 			"Inspect a finished direct job (DONE). Contained native thread jobs support check only. For direct MCP jobs, mode check (the default) reports its branch, commits, files, the repo's check and any conflict with main, and changes nothing. mode pr publishes to the repo's GitHub remote, which may be public: it pushes the branch rebased onto main and opens a pull request, returning its URL; it never merges or deploys. It refuses a repo check that did not pass unless unverified is true. mode land fast-forwards main, only in a repo with no remote. A second call returns the same pull request.",
 			jobLandInput, (a, g) => {
-				const authorize = () => {
-					const now = auth();
-					if (now.app !== g.app || !isPrincipalAdmin(now) || !now.jobs) throw Error("Unauthorized");
-				};
+				const authorize = () => jobGrantNow(g.app);
 				authorize();
 				return landMcpJob({ home: c.home, app: g.app, authorize, ...((c as { mcpJobLand?: object }).mcpJobLand) }, a);
 			});
@@ -556,7 +558,7 @@ function digestMatch(hex: string, expected: Buffer) {
 	return buf.length === expected.length && timingSafeEqual(buf, expected);
 }
 
-export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, sender?: WebhookSender) {
+export function listener(c: McpContext, tree: Tree, db: DatabaseSync, sender?: WebhookSender) {
 	const grants = () => {
 		const all = z.array(grant).parse(JSON.parse(readFileSync(c.home + "/mcp-grants.json", "utf8"))).map(normalizeGrant);
 		if (new Set(all.map(g => g.app)).size !== all.length || new Set(all.map(g => g.sha256)).size !== all.length) throw Error();
@@ -666,7 +668,7 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 	return http;
 }
 
-export const scopedMcp = (tree: Tree, onThreadStopped?: (thread: number) => void): LogPlugin => defineServerPlugin({
+export const scopedMcp = (tree: Tree, onThreadStopped?: (thread: number) => void, applyConfig?: ConfigHandler["apply"]): LogPlugin => defineServerPlugin({
 	name: "scoped-mcp",
 	kind: "standard",
 	description: "Scoped local MCP server for external AI clients",
@@ -674,7 +676,7 @@ export const scopedMcp = (tree: Tree, onThreadStopped?: (thread: number) => void
 	setup(c) {
 		const port = z.coerce.number().int().min(1024).max(65535).parse(process.env.LOG_MCP_PORT);
 		const db = new DatabaseSync(c.home + "/log.sqlite", { readOnly: true });
-		const http = listener({ ...c, onThreadStopped }, tree, db);
+		const http = listener({ ...c, onThreadStopped, applyConfig }, tree, db);
 		http.once("error", () => console.warn("scoped-mcp listener unavailable"));
 		http.listen(port, "127.0.0.1");
 		return { stop: () => { http.close(); db.close(); } };

@@ -50,6 +50,10 @@ const APPEND = `INSERT INTO log_state (store, key, value, at)
 	SELECT ?1, printf('%012d', coalesce(CAST(max(key) AS INTEGER), 0) + 1), ?2, ?3 FROM log_state WHERE store = ?1`;
 export const append = (store: string, value: unknown, home?: string, at = Date.now()): void =>
 	void stateDb(home).prepare(APPEND).run(store, JSON.stringify(value), at);
+// Compare and append in one SQLite statement, including the empty log (generation 0).
+export const appendIfCurrent = (store: string, expected: number, value: unknown, home?: string): boolean =>
+	stateDb(home).prepare(APPEND + " HAVING coalesce(CAST(max(key) AS INTEGER), 0) = ?4")
+		.run(store, JSON.stringify(value), Date.now(), expected).changes === 1;
 // Several lines in one transaction.
 export const appendAll = (store: string, values: readonly unknown[], home?: string, at = Date.now()): void => {
 	const db = stateDb(home);

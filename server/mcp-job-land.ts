@@ -23,7 +23,7 @@ import { z } from "zod";
 import { branchOf, landJob } from "../workers/jobs-worktree.ts";
 import { openStore } from "../workers/jobs-store.ts";
 import { drop, git as sgit, jobGitDir } from "../workers/safegit.ts";
-import { directJobOrigin, redact } from "./mcp-jobs.ts";
+import { directJobOrigin, redact } from "../workers/job-submit.ts";
 import { repoSlugFromRemote, type JobPrReceipt } from "./pr-reconcile.ts";
 
 const execFileAsync = promisify(execFile);
