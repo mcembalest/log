@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { makeProvenance, makeRefTrace, type ArtifactSummary, type RefProvenance } from "./provenance.ts";
+import { makeProvenance, makeRefTrace, type ArtifactSummary, type RefHandler, type RefProvenance } from "./provenance.ts";
 
 async function serve(
-	handler: ReturnType<typeof makeProvenance>,
+	handler: RefHandler,
 	check: (get: (path: string, endpoint?: string) => Promise<Response>) => Promise<void>,
 ) {
 	const server = createServer((req, res) => {
@@ -197,7 +197,7 @@ test("makeRefTrace resolves Library files under userHome even when dbPath lives 
 			artifacts: () => [],
 			readSnapshot: async () => undefined,
 			allTodos: async () => [],
-		});
+		}).provenance;
 
 		await serve(handler, async (get) => {
 			const r1 = await get("~/Ref/reading/ord-2026-swarm-scaling.md");

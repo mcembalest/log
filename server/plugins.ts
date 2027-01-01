@@ -10,6 +10,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Extension } from "@earendil-works/pi-durable";
 import { allPluginsListed, conf, type SettingDef } from "./config.ts";
+import { claimConflict, defineOperation, operationConflict, operationPaths, type OperationDecl } from "./operations.ts";
 
 export type PluginFilter = {
 	all: boolean;
@@ -46,6 +47,8 @@ export type PluginSetupResult = {
 	handle?: PluginRouteHandler;
 	spaPaths?: string[];
 	ownAuth?: string[];
+	// One handler per declared operation (LogPlugin.operations), by operation id: no more, no fewer.
+	operations?: Readonly<Record<string, PluginRouteHandler>>;
 	extensions?: readonly Extension[];
 	stop?: () => void | Promise<void>;
 };
@@ -72,6 +75,9 @@ export type LogPlugin<Ctx extends Record<string, unknown> = PluginSetupContext> 
 	docThread?: number | string;
 	// The routes its handler answers. Optional: a plugin without it claims nothing and is never in a route collision.
 	routes?: readonly PluginRoute[];
+	// Declared operations (operations.ts): exact method and paths, dispatched by handleOperation before any legacy
+	// route. Their paths are claims too: no other operation, route claim, claimed prefix or ownAuth may touch them.
+	operations?: readonly OperationDecl[];
 	setup: (ctx: Ctx) => PluginSetupResult | void;
 };
 
@@ -102,9 +108,12 @@ type StartedPlugin = {
 	spaPaths: string[];
 	ownAuth: string[];
 	routes: PluginRoute[];
+	operations: OperationDecl[];
 	extensions: Extension[];
 	stop?: () => void | Promise<void>;
 };
+
+type BoundOperation = { op: OperationDecl; plugin: string; handle: PluginRouteHandler };
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -181,10 +190,21 @@ const statusMeta = (p: LogPlugin<any>): Pick<PluginStatus, "kind" | "description
 
 export const createPluginRegistry = <Ctx extends Record<string, unknown> = PluginSetupContext>({
 	enabled = parsePluginFilter(),
-}: { enabled?: PluginFilter } = {}) => {
+	operationPlugins = [],
+}: { enabled?: PluginFilter; operationPlugins?: readonly LogPlugin<Ctx>[] } = {}) => {
+	// Early dispatch precedes the Kernel's existing routes. Admission is by the exact plugin instance
+	// selected by the Kernel, not by a name/kind another plugin could reuse. Snapshot validated data
+	// before any plugin setup, including its arrays; setup cannot change previously checked paths.
+	const admitted = new Map<LogPlugin<Ctx>, { ops: OperationDecl[] } | { error: string }>();
+	for (const plugin of operationPlugins) {
+		try { admitted.set(plugin, { ops: (plugin.operations ?? []).map(defineOperation) }); }
+		catch (e) { admitted.set(plugin, { error: errorMessage(e) }); }
+	}
 	const plugins: LogPlugin<Ctx>[] = [];
 	const started: StartedPlugin[] = [];
 	const statuses: PluginStatus[] = [];
+	// Every started operation's paths (canonical and aliases), each to its one bound handler.
+	const operations = new Map<string, BoundOperation>();
 	const on = (name: string) => enabled.all || enabled.names.has(String(name).toLowerCase());
 
 	const register = (plugin: LogPlugin<Ctx>) => {
@@ -222,24 +242,60 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 			for (const plugin of plugins) {
 				try {
 					// Route claims are declared up front, so a collision is refused before setup runs.
-					const routes = [...(plugin.routes ?? [])];
+					const routes = (plugin.routes ?? []).map(r => Object.freeze({ ...r }));
 					for (const r of routes) {
 						if (routeKey(r) === undefined) throw new Error(`route claim ${JSON.stringify(r)} names neither path nor prefix`);
 						const other = started.find((p) => p.routes.some((o) => routesCollide(o, r)));
 						if (other) throw new Error(`route ${routeLabel(r)} already claimed by plugin ${other.name}`);
+						for (const p of started) for (const op of p.operations) {
+							const why = claimConflict(op, r);
+							if (why) throw new Error(`${why} (plugin ${p.name})`);
+						}
+					}
+					// Operations, also before setup: well formed, and no path shared with another operation (here or
+					// started), a route claim (here or started), a claimed prefix, or a started plugin's ownAuth.
+					const admission = admitted.get(plugin);
+					if (!admission && plugin.operations?.length) throw new Error("declared operations are not admitted by the Kernel");
+					if (admission && "error" in admission) throw new Error(`operation refused: ${admission.error}`);
+					const ops = admission?.ops ?? [];
+					for (const [i, op] of ops.entries()) {
+						for (const prior of ops.slice(0, i)) {
+							const why = operationConflict(op, prior);
+							if (why) throw new Error(why);
+						}
+						for (const p of started) for (const o of p.operations) {
+							const why = operationConflict(op, o);
+							if (why) throw new Error(`${why} (plugin ${p.name})`);
+						}
+						for (const p of [...started, { name: plugin.name, routes }]) for (const r of p.routes) {
+							const why = claimConflict(op, r);
+							if (why) throw new Error(`${why} (plugin ${p.name})`);
+						}
+						for (const path of operationPaths(op)) {
+							const other = started.find((p) => p.ownAuth.includes(path));
+							if (other) throw new Error(`operation ${op.id}'s path ${path} is ownAuth of plugin ${other.name}`);
+						}
 					}
 					const r = plugin.setup(ctx) ?? {};
+					const refuse = (message: string): never => {
+						Promise.resolve()
+							.then(() => r.stop?.())
+							.catch((e) => console.log(`plugin ${plugin.name}: stop failed`, errorMessage(e)));
+						throw new Error(message);
+					};
 					const ownAuth = [...(r.ownAuth ?? [])];
 					// Each ownAuth path has one owner: the one plugin that runs for it before frontDoor.
 					for (const path of ownAuth) {
 						const other = started.find((p) => p.ownAuth.includes(path));
-						if (other) {
-							Promise.resolve()
-								.then(() => r.stop?.())
-								.catch((e) => console.log(`plugin ${plugin.name}: stop failed`, errorMessage(e)));
-							throw new Error(`ownAuth ${path} already claimed by plugin ${other.name}`);
-						}
+						if (other) refuse(`ownAuth ${path} already claimed by plugin ${other.name}`);
+						// ...and is never an operation's path, which is only ever served after frontDoor.
+						const op = [...started.flatMap((p) => p.operations), ...ops].find((o) => operationPaths(o).includes(path));
+						if (op) refuse(`ownAuth ${path} is a path of operation ${op.id}`);
 					}
+					// Each declared operation is bound to exactly one handler, and nothing undeclared is bound.
+					const bound = r.operations ?? {};
+					for (const id of Object.keys(bound)) if (!ops.some((o) => o.id === id)) refuse(`handler for undeclared operation ${id}`);
+					for (const op of ops) if (!Object.hasOwn(bound, op.id) || typeof bound[op.id] !== "function") refuse(`no handler for operation ${op.id}`);
 					const extensions = [...(r.extensions ?? [])];
 					started.push({
 						name: plugin.name,
@@ -247,9 +303,11 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 						spaPaths: [...(r.spaPaths ?? [])],
 						ownAuth,
 						routes,
+						operations: ops,
 						extensions,
 						stop: r.stop,
 					});
+					for (const op of ops) for (const path of operationPaths(op)) operations.set(path, { op, plugin: plugin.name, handle: bound[op.id]! });
 					statuses.push({ name: plugin.name, ok: true, extensions: extensions.map((e) => e.name), ...statusMeta(plugin) });
 				} catch (e) {
 					const message = errorMessage(e);
@@ -260,8 +318,35 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 			}
 			return api;
 		},
-		// After frontDoor: every started plugin in order, until one answers.
+		// After frontDoor and before any legacy route: the declared operation owning `url.pathname`, if any. It answers
+		// every request for its paths: the declared method runs the bound handler; any other method is 405. So nothing
+		// after it (a legacy route, a plugin's catchall `handle`, the static files) ever sees an operation path.
+		async handleOperation(req: IncomingMessage, res: ServerResponse, url: URL, helpers: PluginHelpers): Promise<boolean> {
+			const bound = operations.get(url.pathname);
+			if (!bound) return false;
+			const method = (req.method ?? "GET").toUpperCase();
+			if (method !== bound.op.method) {
+				req.resume();
+				res.writeHead(405, { allow: bound.op.method, "content-type": "application/json", "cache-control": "no-store" });
+				res.end(JSON.stringify({ error: "method not allowed" }));
+				return true;
+			}
+			try {
+				if (await bound.handle(req, res, url, helpers)) return true;
+				console.error(`plugin ${bound.plugin}: operation ${bound.op.id} did not answer ${url.pathname}`);
+				if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: `operation ${bound.op.id} did not answer` }));
+				else if (!res.writableEnded) res.destroy();
+			} catch (e) {
+				console.error(`plugin ${bound.plugin}: operation ${bound.op.id} ${url.pathname} failed: ${errorMessage(e)}`);
+				if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: `plugin ${bound.plugin} failed` }));
+				else if (!res.writableEnded) res.destroy();
+			}
+			return true;
+		},
+		// After frontDoor: every started plugin in order, until one answers. Never for an operation's path (that is
+		// handleOperation's alone), so a plugin answering everything can't take one even if handleOperation isn't run.
 		async handle(req: IncomingMessage, res: ServerResponse, url: URL, helpers: PluginHelpers): Promise<boolean> {
+			if (operations.has(url.pathname)) return false;
 			for (const p of started) if (await run(p, req, res, url, helpers)) return true;
 			return false;
 		},
@@ -271,6 +356,8 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 			return owner ? run(owner, req, res, url, helpers) : false;
 		},
 		ownsAuth: (pathname: string): boolean => started.some((p) => p.ownAuth.includes(pathname)),
+		// The started operations' declarations, in start order (frozen, as declared).
+		operations: (): readonly OperationDecl[] => Object.freeze(started.flatMap((p) => p.operations)),
 		isSpaPath: (pathname: string): boolean => started.some((p) => p.spaPaths.includes(pathname)),
 		names: (): string[] => started.map((p) => p.name),
 		// Public metadata of every enabled plugin (started or not), in registration order. Frozen copies.

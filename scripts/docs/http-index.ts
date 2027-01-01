@@ -3,7 +3,10 @@ import ts from "../../web/node_modules/typescript/lib/typescript.js";
 import { fileHttp } from "../../files/file-http.ts";
 import { configHttp } from "../../server/config-http.ts";
 import { meshHttp } from "../../server/mesh-http.ts";
+import { LIBRARY_OPERATIONS } from "../../library/operations.ts";
 import { HTTP_INDEX } from "./http-data.ts";
+import { operationRoutes } from "./http-operations.ts";
+import { operationConflict, type OperationDecl } from "../../server/operations.ts";
 import type { ModuleRef } from "./module-reference.ts";
 export { renderRouteIndex } from "./http-render.ts";
 
@@ -20,6 +23,12 @@ export type HttpIndexData = {
 	conventional: string;
 	summary: readonly string[];
 };
+
+// Declared operations (server/operations.ts), by the module that declares them: data modules, never handlers. Each
+// must be reachable from log.ts, and its rows come from the declaration, checked against the module's source text.
+const OPERATIONS: ReadonlyMap<string, readonly OperationDecl[]> = new Map([
+	["library/operations.ts", LIBRARY_OPERATIONS],
+]);
 
 // Shared constants are also the source for the detailed response references.
 const constants = new Map<string, string>();
@@ -179,10 +188,20 @@ function handler(block: ts.Block, source: string, add: (r: Route) => void) {
 	}
 }
 
-export function httpRoutes(files: ReadonlyMap<string, string>, refs: readonly ModuleRef[]) {
+export function httpRoutes(
+	files: ReadonlyMap<string, string>, refs: readonly ModuleRef[],
+	operations: ReadonlyMap<string, readonly OperationDecl[]> = OPERATIONS,
+) {
 	const modules = new Map(refs.map(m => [m.path, m]));
 	const reachable = new Set(["log.ts"]);
 	const routes = new Map<string, Route>();
+	const add = (path: string, route: Route) => {
+		if (!/^\/api(?:\/(?:[a-z0-9][a-z0-9.-]{0,39}|\{[a-z]+\}))+$/.test(route.path)
+			|| !/^(GET|HEAD|PUT|POST|PATCH|DELETE)$/.test(route.method)) throw new Error("Review route in " + path);
+		const key = route.method + " " + route.path;
+		if (routes.has(key)) throw new Error("Duplicate HTTP guard: " + key);
+		routes.set(key, route);
+	};
 	for (const path of reachable) {
 		const ref = modules.get(path);
 		if (!ref || path.startsWith("web/")) continue;
@@ -193,17 +212,30 @@ export function httpRoutes(files: ReadonlyMap<string, string>, refs: readonly Mo
 		function visit(n: ts.Node) {
 			if ((ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n)) && n.body && ts.isBlock(n.body) &&
 				n.parameters[0]?.name.getText() === "req" && n.parameters[1]?.name.getText() === "res") {
-				handler(n.body, path, route => {
-					if (!/^\/api(?:\/(?:[a-z0-9][a-z0-9.-]{0,39}|\{[a-z]+\}))+$/.test(route.path)
-						|| !/^(GET|HEAD|PUT|POST|PATCH|DELETE)$/.test(route.method)) throw new Error("Review route in " + path);
-					const key = route.method + " " + route.path;
-					if (routes.has(key)) throw new Error("Duplicate HTTP guard: " + key);
-					routes.set(key, route);
-				});
+				handler(n.body, path, route => add(path, route));
 			}
 			ts.forEachChild(n, visit);
 		}
 		visit(sf);
+	}
+	// Any indexed legacy guard on the same exact path is ambiguous, even with a different method.
+	const legacyPaths = new Set([...routes.values()].map(r => r.path));
+	const seenOperations: OperationDecl[] = [];
+	for (const [path, declared] of operations) {
+		const source = files.get(path);
+		if (!source || !reachable.has(path)) throw new Error("Declared operations not served from log.ts: " + path);
+		const rows = operationRoutes(declared, source, path);
+		for (const op of declared) {
+			for (const prior of seenOperations) {
+				const why = operationConflict(op, prior);
+				if (why) throw new Error(`Duplicate declared operation: ${why}`);
+			}
+			seenOperations.push(op);
+		}
+		for (const route of rows) {
+			if (legacyPaths.has(route.path)) throw new Error("Operation path also has a legacy HTTP guard: " + route.path);
+			add(path, route);
+		}
 	}
 	return [...routes.values()].sort((a, b) => a.path === b.path ? a.method < b.method ? -1 : 1 : a.path < b.path ? -1 : 1);
 }
