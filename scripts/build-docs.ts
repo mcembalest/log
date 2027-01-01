@@ -249,7 +249,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 	const goalProse = paragraphs(design, "Work and decisions");
 	const [access, accounts, permissions] = paragraphs(design, "Connecting accounts and devices");
 	const [historyLead, workingMemory, library] = paragraphs(design, "History and memory");
-	const [workerParallel] = paragraphs(design, "Workers and the multiplexer");
+	const [workerParallel] = paragraphs(design, "Workers");
 	required(roomsOuter, "docs/Log.md — room hierarchy");
 	required(roomsSingle, "docs/Log.md — artifact scope");
 	required(roomsMail, "docs/Log.md — thread communication");
@@ -871,7 +871,7 @@ function quoteProblems(): string[] {
 	};
 	const items = [
 		...extractAuthorProse("README.md", ["How it works", "Primitives"]),
-		...extractAuthorProse("docs/Log.md", ["Introduction", "Connecting accounts and devices", "Folders and threads", "History and memory", "Code Mode", "Work and decisions", "Workers and the multiplexer", "Configuration and extensions"]),
+		...extractAuthorProse("docs/Log.md", ["Introduction", "Connecting accounts and devices", "Folders and threads", "History and memory", "Code Mode", "Work and decisions", "Workers", "Configuration and extensions"]),
 	];
 	const aiBoilerplate =
 		/\b(?:not competing networks|gives private network access|gives authorized programmatic access|owns the experience of working across threads|interfaces and substrate)\b/i;

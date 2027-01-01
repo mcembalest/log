@@ -907,7 +907,7 @@ export const PARTS: Part[] = [
   {
     id: "ui/bar",
     name: "the sidebar",
-    lines: ["Todos and Topos share a switch in the sidebar. Folders, Multiplexer, Library, System and Usage open directly.", "Organigram shows the current arrangement. Timeweave shows messages and jobs by thread. Timewire follows the threads through days. Mesh shows access at the boundary."],
+    lines: ["Todos and Topos share a switch in the sidebar. Folders, Workers, Library, System and Usage open directly.", "Organigram shows the current arrangement. Timeweave shows messages and jobs by thread. Timewire follows the threads through days. Mesh shows access at the boundary."],
     links: [
       { file: "web/src/components/PlexModal.tsx", does: "Rex terminals and workers" },
       { file: "explorer/topos-entities.ts", does: "the shared catalogue" },

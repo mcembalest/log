@@ -9,7 +9,7 @@ export const PUBLICATION: Publication = {
 		{ id: "running-your-own", title: "Devices & accounts", parts: ["account-routing"] },
 		{ id: "architecture", title: "Chat & threads", figures: ["todos", "usage"], parts: ["history-memory-library", "codemode"] },
 		{ id: "files-folders", title: "Files & folders", figures: ["overview"] },
-		{ id: "models", title: "Multiplexer" },
+		{ id: "models", title: "Workers" },
 		{ id: "plugins", title: "Plugins", parts: ["private-plugins"] },
 		{ id: "mcp", title: "MCP", parts: ["mcp-setup", "worker-jobs", "mcp-events", "mcp-gateway", "mcp-tsnet", "mcp-reference"] },
 		{ id: "config-reference", title: "Configuration", parts: ["instances", "cfg-*"] },
@@ -52,7 +52,7 @@ export const PUBLICATION: Publication = {
 			links: [
 				{ target: "mcp-grants", label: "Permissions" },
 				{ target: "mcp-job-events", label: "Worker status polling" },
-				{ target: "models", label: "Workers and the multiplexer" },
+				{ target: "models", label: "Workers" },
 			],
 		},
 		{

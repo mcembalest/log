@@ -33,7 +33,7 @@ const SYSTEM_ENTRIES: Entry[] = [
   { id: "sys:library", group: "Systems", title: names.library, hint: "Papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
   { id: "sys:settings", group: "Systems", title: "System · Settings", hint: "Config, schedules, plugins & server", modal: { kind: "system", tab: "settings" } },
   { id: "sys:memory", group: "Systems", title: "System · Memory & Context", hint: "Pinned topics & global context", modal: { kind: "system", tab: "memory" } },
-  { id: "sys:workers", group: "Systems", title: `${names.plex} · Workers & Terminals`, hint: "Workers, jobs & Rex terminals", modal: { kind: "plex" } },
+  { id: "sys:workers", group: "Systems", title: `${names.plex} · Jobs & Terminals`, hint: "Workers, jobs & Rex terminals", modal: { kind: "plex" } },
   { id: "sys:design", group: "Systems", title: "System · Design Kit", hint: "Tokens, primitives & thread wardrobe", modal: { kind: "system", tab: "design" } },
   { id: "sys:usage", group: "Systems", title: "Usage & Plans", hint: "Cost, allocation & billing clarity", modal: { kind: "cost" } },
   { id: "sys:secrets", group: "Systems", title: "Secrets", hint: "Keychain list", modal: { kind: "secrets" } },

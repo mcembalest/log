@@ -170,7 +170,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     icon: "plex",
     target: { kind: "plex" },
     hint: "Workers, jobs and Rex terminals",
-    aliases: ["multiplexer", "plex", "workers", "worker", "rex", "rexcel", "cels", "jobs", "terminals"],
+    aliases: ["workers", "worker", "multiplexer", "plex", "rex", "rexcel", "cels", "jobs", "terminals"],
   },
   {
     id: "design",
@@ -191,12 +191,12 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
 ] as const
 
 const presetById = new Map<string, SidebarPreset>(SIDEBAR_PRESETS.map((p) => [p.id, p]))
-// Ids presets used to have: "workers" was System's Workers tab, now Plex.
+// Ids presets used to have: "workers" was System's Workers tab, now a surface of its own (id plex).
 const LEGACY_PRESET_IDS: Record<string, string> = { workers: "plex" }
 export const presetOf = (id: string): SidebarPreset | undefined => presetById.get(id) ?? presetById.get(LEGACY_PRESET_IDS[id] ?? "")
 
 // What a sidebar item says on hover and to a screen reader; the rail itself shows only the short label.
-export const PLEX_SUBTITLE = "Workers & Terminals"
+export const PLEX_SUBTITLE = "Jobs & Terminals"
 export function sidebarItemTitle(item: Pick<SidebarItem, "label" | "target">): string {
   if (item.target.kind === "plex") return item.label === names.plex ? `${names.plex} — ${PLEX_SUBTITLE}` : `${item.label} — ${names.plex}, ${PLEX_SUBTITLE}`
   return item.label

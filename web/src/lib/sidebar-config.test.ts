@@ -185,41 +185,41 @@ describe("interpretSidebarCommand deterministic instant interpreter", () => {
   })
 })
 
-describe("Multiplexer (id plex): the workers' own sidebar surface", () => {
-  test("defaults carry Multiplexer between Folders and Library, with the multiplexer icon", () => {
+describe("Workers (id plex): the workers' own sidebar surface", () => {
+  test("defaults carry Workers between Folders and Library, with the multiplexer icon", () => {
     const plex = DEFAULT_SIDEBAR_ITEMS.find((i) => i.id === "plex")
-    expect(plex).toEqual({ id: "plex", label: "Multiplexer", icon: "plex", target: { kind: "plex" } })
+    expect(plex).toEqual({ id: "plex", label: "Workers", icon: "plex", target: { kind: "plex" } })
     expect(SIDEBAR_ICON_NAMES).toContain("plex")
   })
 
-  test("hover and aria label say it is the workers' place; the rail keeps the short label", () => {
-    expect(sidebarItemTitle({ label: "Multiplexer", target: { kind: "plex" } })).toBe("Multiplexer — Workers & Terminals")
-    expect(sidebarItemTitle({ label: "Rex", target: { kind: "plex" } })).toBe("Rex — Multiplexer, Workers & Terminals")
+  test("hover and aria label say it is where jobs and terminals are; the rail keeps the short label", () => {
+    expect(sidebarItemTitle({ label: "Workers", target: { kind: "plex" } })).toBe("Workers — Jobs & Terminals")
+    expect(sidebarItemTitle({ label: "Rex", target: { kind: "plex" } })).toBe("Rex — Workers, Jobs & Terminals")
     // A button saved under the old label keeps it and gains the new name in its hover.
-    expect(sidebarItemTitle({ label: "Plex", target: { kind: "plex" } })).toBe("Plex — Multiplexer, Workers & Terminals")
+    expect(sidebarItemTitle({ label: "Plex", target: { kind: "plex" } })).toBe("Plex — Workers, Jobs & Terminals")
     expect(sidebarItemTitle({ label: "System", target: { kind: "system" } })).toBe("System")
   })
 
-  test("the Multiplexer preset, found by its aliases and by the legacy workers id", () => {
+  test("the Workers preset, found by its aliases and by the legacy workers id", () => {
     const p = SIDEBAR_PRESETS.find((x) => x.id === "plex")!
-    expect(p.label).toBe("Multiplexer")
-    expect(p.aliases[0]).toBe("multiplexer")
+    expect(p.label).toBe("Workers")
+    expect(p.aliases[0]).toBe("workers")
     expect(p.icon).toBe("plex")
     expect(p.hint).toBe("Workers, jobs and Rex terminals")
     for (const a of ["multiplexer", "plex", "workers", "rex", "rexcel", "cels", "jobs", "terminals"]) expect(p.aliases).toContain(a)
     expect(SIDEBAR_PRESETS.find((x) => x.id === "system")!.hint).toBe("Settings, memory and Design Kit")
-    expect(presetItem("workers")).toEqual({ id: "plex", label: "Multiplexer", icon: "plex", target: { kind: "plex" } })
+    expect(presetItem("workers")).toEqual({ id: "plex", label: "Workers", icon: "plex", target: { kind: "plex" } })
     const r = interpretSidebarCommand("add workers", [{ id: "main", label: "Main chat", icon: "message", target: { kind: "main" } }])
     expect(r.items.map((i) => i.target)).toContainEqual({ kind: "plex" })
   })
 
-  test("Multiplexer and Plex commands both resolve to the plex button", () => {
-    for (const word of ["Multiplexer", "Plex"]) {
+  test("Workers, Multiplexer and Plex commands all resolve to the plex button", () => {
+    for (const word of ["Workers", "Multiplexer", "Plex"]) {
       const added = interpretSidebarCommand(`add ${word}`, [{ id: "main", label: "Main chat", icon: "message", target: { kind: "main" } }])
       expect(added.confidence).toBe("exact")
       expect(added.items).toEqual([
         { id: "main", label: "Main chat", icon: "message", target: { kind: "main" } },
-        { id: "plex", label: "Multiplexer", icon: "plex", target: { kind: "plex" } },
+        { id: "plex", label: "Workers", icon: "plex", target: { kind: "plex" } },
       ])
 
       const hide = interpretSidebarCommand(`hide ${word}`, DEFAULT_SIDEBAR_ITEMS)
@@ -232,7 +232,7 @@ describe("Multiplexer (id plex): the workers' own sidebar surface", () => {
     }
   })
 
-  test("a saved System · Workers button becomes the Multiplexer target; a cel target validates", () => {
+  test("a saved System · Workers button becomes the Workers target; a cel target validates", () => {
     expect(normalizeSidebarTarget({ kind: "system", tab: "workers" })).toEqual({ target: { kind: "plex" } })
     expect(normalizeSidebarTarget({ kind: "plex", cel: "1.0" })).toEqual({ target: { kind: "plex", cel: "1.0" } })
     expect(normalizeSidebarTarget({ kind: "plex", cel: "../x y" }).error).toBeTruthy()
@@ -240,7 +240,7 @@ describe("Multiplexer (id plex): the workers' own sidebar surface", () => {
     expect(items).toEqual([{ id: "workers", label: "Workers", icon: "workers", target: { kind: "plex" } }])
   })
 
-  test("Multiplexer lights on #plex (and the legacy hashes, which parse to it); System does not", () => {
+  test("Workers lights on #plex (and the legacy hashes, which parse to it); System does not", () => {
     const items = cloneSidebarItems(DEFAULT_SIDEBAR_ITEMS)
     expect(activeSidebarId(items, { kind: "plex", hash: "#plex" })).toBe("plex")
     expect(activeSidebarId(items, { kind: "plex", hash: "#plex/1.0" })).toBe("plex")

@@ -2,7 +2,7 @@
 // that owns the screen, which answers them and passes it to the Log room when it isn't theirs or spans systems
 // (the screen's owner first). Every report but the main chat's also goes to the
 // Log room as a one-line copy, so it can watch for repeats and drift; it does not route.
-// Organ screens (Topos, Todos, Usage, Plex (workers), Library, Files, System) name their organ here, but the server
+// Organ screens (Topos, Todos, Usage, Workers, Library, Files, System) name their organ here, but the server
 // (server/dispatch.ts, threads.organFeedback) delivers those reports to the main chat and leaves the organ a passive
 // blackboard receipt instead of waking it; an open artifact's own chat still gets its report directly.
 //
@@ -21,7 +21,7 @@ export const LOG_ROOM = organ("room")
 // Each window's owner thread. An open artifact goes to its own thread (whereOf).
 export const OWNERS = {
   topos: { screen: "Topos", to: organ("ui") },
-  plex: { screen: `${names.plex} (workers)`, to: organ("workers") },
+  plex: { screen: names.plex, to: organ("workers") },
   todos: { screen: "Todos", to: organ("todos") },
   todo: { screen: "Todos", to: organ("todos") },
   file: { screen: "Library", to: organ("ref") },
