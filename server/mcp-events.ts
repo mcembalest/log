@@ -35,6 +35,9 @@ const sources = {
 		)
 	) WHERE version > 0 AND (prev_version IS NULL OR version > prev_version)`,
 };
+// Both wire profiles describe the same committed thread events. Keep the job feed poll-only.
+export const threadEventInput = z.strictObject({ thread: z.int().positive() });
+export const threadEventPayload = z.strictObject({ thread: z.int(), commitSeq: z.int(), entityId: z.int(), version: z.int() });
 export const descriptions: Record<Name, string> = {
 	"message.created": "Visible user, third-person, and textual assistant messages committed to a granted thread.",
 	"artifact.version_created": "Version revisions committed to a granted artifact thread.",
@@ -142,8 +145,8 @@ export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => 
 		events.registerEvent(name, {
 			description: descriptions[name],
 			delivery: { push: false, webhook: false },
-			inputSchema: z.strictObject({ thread: z.int().positive() }),
-			payloadSchema: z.strictObject({ thread: z.int(), commitSeq: z.int(), entityId: z.int(), version: z.int() }),
+			inputSchema: threadEventInput,
+			payloadSchema: threadEventPayload,
 			check(ctx, { thread }, cursor) {
 				return check(ctx.signal, thread, () => replay(db, name, thread, cursor, ctx.maxEvents ?? 100, { excludeApp: ctx.principal ?? undefined }));
 			},
