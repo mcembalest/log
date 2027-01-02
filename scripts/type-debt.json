@@ -1,9 +1,7 @@
 {
-	"log.ts": 154,
 	"usage/compaction.ts": 85,
 	"usage/cost-items.ts": 181,
 	"usage/costhistory.ts": 163,
 	"usage/flow.ts": 98,
-	"usage/telemetry.ts": 89,
-	"workers/safegit.ts": 340
+	"usage/telemetry.ts": 89
 }

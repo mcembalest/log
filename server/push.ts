@@ -18,7 +18,7 @@ import { getDoc, setDoc } from "./state.ts";
 
 export type VapidKeys = { d: string; publicKey: Buffer; privateKey: KeyObject };
 type PushSub = { endpoint: string; keys: { p256dh: string; auth: string }; origin?: string; at?: number };
-type GateItem = { id: string; text?: string; gate?: string; gateAt?: unknown; choices?: string[]; status?: string; parked?: boolean; pending?: boolean };
+type GateItem = { id: string; text?: string; gate?: string; gateAt?: unknown; choices?: string[]; status?: string; parked?: boolean; pending?: unknown };
 type GatePush = { id: string; title: string; body: string; tag: string; url: string };
 type GateState = { seen: Set<string> };
 type PushRouteHelpers = {
