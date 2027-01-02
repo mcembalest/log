@@ -5,7 +5,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { allPluginsListed, change, pluginConf, registerPluginSchema, SCHEMA, unregisterPluginSchema } from "./config.ts";
-import { createPluginRegistry, declaredConfigSchemas, defineServerPlugin, parsePluginFilter, type LogPlugin, type PluginHelpers } from "./plugins.ts";
+import type { SettingDef } from "./config.ts";
+import { CUSTODIAN_ROUTES } from "./custodian-plugin.ts";
+import { LIBRARY_ROUTES } from "./library-plugin.ts";
+import { createPluginRegistry, declaredConfigSchemas, defineServerPlugin, KERNEL_RESERVED_ROUTES, parsePluginFilter, routeMatches, routesCollide, type LogPlugin, type PluginHelpers, type PluginRoute } from "./plugins.ts";
+import { USAGE_ROUTES } from "./usage-plugin.ts";
 import { scopedMcp } from "./scoped-mcp.ts";
 
 test("parsePluginFilter handles default, none, and named subsets", () => {
@@ -405,7 +409,7 @@ test("a plugin claiming an ownAuth path another plugin owns is refused, stopped 
 	assert.throws(() => must.start({}), /ownAuth \/hook already claimed by plugin first/);
 });
 
-test("route claims: duplicates are refused before setup, distinct or method-split claims coexist, plugins without routes are unaffected", () => {
+test("route claims: overlaps are refused before setup, distinct or method-split claims coexist, plugins without routes are unaffected", () => {
 	const ran: string[] = [];
 	const mk = (name: string, routes?: LogPlugin<Record<string, never>>["routes"]): LogPlugin<Record<string, never>> => ({ name, ...(routes && { routes }), setup: () => void ran.push(name) });
 	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL })
@@ -422,12 +426,13 @@ test("route claims: duplicates are refused before setup, distinct or method-spli
 			mk("empty", []),
 		])
 		.start({});
-	assert.deepEqual(reg.names(), ["a", "legacy", "legacy-too", "post-a", "path-under-prefix", "empty"]);
+	assert.deepEqual(reg.names(), ["a", "legacy", "legacy-too", "post-a", "empty"]);
 	assert.deepEqual(ran, reg.names(), "a refused plugin's setup never runs");
 	assert.deepEqual(reg.failed().map((s) => [s.name, s.error]), [
-		["any-a", "route /api/a already claimed by plugin a"],
+		["any-a", "route /api/a already claimed by plugin a (GET /api/a)"],
 		["get-a", "route GET /api/a already claimed by plugin a"],
-		["prefix-dup", "route DELETE /api/p/* already claimed by plugin a"],
+		["prefix-dup", "route DELETE /api/p/* already claimed by plugin a (/api/p/*)"],
+		["path-under-prefix", "route /api/p/x already claimed by plugin a (/api/p/*)"],
 		["bad", 'route claim {"method":"GET"} names neither path nor prefix'],
 	]);
 	assert.throws(
@@ -437,4 +442,112 @@ test("route claims: duplicates are refused before setup, distinct or method-spli
 	// A plugin turned off claims nothing.
 	const off = createPluginRegistry<Record<string, never>>({ enabled: parsePluginFilter("b") }).registerAll([mk("a", [{ path: "/x" }]), mk("b", [{ path: "/x" }])]).start({});
 	assert.deepEqual([off.names(), off.failed()], [["b"], []]);
+});
+
+const NONE = {} as Record<string, never>;
+const mkRoutes = (name: string, routes?: LogPlugin<Record<string, never>>["routes"], extra: Partial<LogPlugin<Record<string, never>>> = {}): LogPlugin<Record<string, never>> =>
+	({ name, ...(routes && { routes }), setup: () => ({}), ...extra });
+const failures = (list: LogPlugin<Record<string, never>>[]) => {
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL }).registerAll(list).start(NONE);
+	return { names: reg.names(), failed: reg.failed().map((s) => [s.name, s.error]) };
+};
+
+test("routesCollide: method x exact/prefix intersection", () => {
+	const yes: [PluginRoute, PluginRoute][] = [
+		[{ path: "/api/a/b" }, { prefix: "/api/a/" }], // exact under a prefix
+		[{ prefix: "/api/a/" }, { path: "/api/a/b" }],
+		[{ prefix: "/api/a/" }, { prefix: "/api/a/b/" }], // nested prefixes, either order
+		[{ prefix: "/api/a/b/" }, { prefix: "/api/a/" }],
+		[{ path: "/x" }, { path: "/x" }],
+		[{ method: "GET", path: "/x" }, { method: "get", path: "/x" }],
+		[{ method: "*", path: "/x" }, { method: "POST", path: "/x" }], // wildcard vs specific
+		[{ method: "ANY", path: "/x" }, { method: "DELETE", path: "/x" }],
+		[{ path: "/x" }, { method: "PUT", path: "/x" }],
+	];
+	const no: [PluginRoute, PluginRoute][] = [
+		[{ method: "GET", path: "/x" }, { method: "POST", path: "/x" }], // same path, different methods
+		[{ method: "GET", prefix: "/p/" }, { method: "POST", path: "/p/x" }],
+		[{ path: "/api/a" }, { prefix: "/api/a/" }], // "/api/a" is not under "/api/a/"
+		[{ prefix: "/api/a/" }, { prefix: "/api/b/" }],
+		[{ path: "/x" }, { path: "/y" }],
+		[{ method: "GET" }, { method: "GET" }], // malformed claims match nothing
+	];
+	for (const [a, b] of yes) assert.equal(routesCollide(a, b), true, JSON.stringify([a, b]));
+	for (const [a, b] of no) assert.equal(routesCollide(a, b), false, JSON.stringify([a, b]));
+	assert.equal(routeMatches({ method: "GET", prefix: "/p/" }, "GET", "/p/q"), true);
+	assert.equal(routeMatches({ method: "GET", prefix: "/p/" }, "POST", "/p/q"), false);
+	assert.equal(routeMatches({ path: "/p" }, "PATCH", "/p"), true);
+	assert.equal(routeMatches({ path: "/p" }, "GET", "/p/"), false);
+});
+
+test("route claims across plugins: exact vs prefix, nested prefixes and wildcard methods are refused; method-split claims coexist", () => {
+	assert.deepEqual(failures([mkRoutes("a", [{ path: "/api/a/b" }]), mkRoutes("b", [{ prefix: "/api/a/" }])]).failed, [["b", "route /api/a/* already claimed by plugin a (/api/a/b)"]]);
+	assert.deepEqual(failures([mkRoutes("a", [{ prefix: "/api/a/" }]), mkRoutes("b", [{ prefix: "/api/a/b/" }])]).failed, [["b", "route /api/a/b/* already claimed by plugin a (/api/a/*)"]]);
+	assert.deepEqual(failures([mkRoutes("a", [{ method: "GET", path: "/api/x" }]), mkRoutes("b", [{ method: "*", path: "/api/x" }])]).failed, [["b", "route /api/x already claimed by plugin a (GET /api/x)"]]);
+	assert.deepEqual(failures([mkRoutes("a", [{ method: "GET", path: "/api/x" }]), mkRoutes("b", [{ method: "POST", path: "/api/x" }])]), { names: ["a", "b"], failed: [] });
+	// Within one plugin too.
+	assert.deepEqual(failures([mkRoutes("self", [{ prefix: "/api/s/" }, { method: "GET", path: "/api/s/x" }])]).failed, [["self", "route GET /api/s/x overlaps its own route /api/s/*"]]);
+});
+
+test("kernel-reserved routes: no plugin may claim one as a route, ownAuth path or operation path; plugin-owned routes stay claimable", () => {
+	const { failed } = failures([
+		mkRoutes("health", [{ method: "GET", path: "/api/health" }]),
+		mkRoutes("media", [{ prefix: "/media/x/" }]),
+		mkRoutes("wide", [{ prefix: "/api/" }]), // covers /api/health and the rest
+		mkRoutes("todos", [{ path: "/api/todos/mine" }]),
+		mkRoutes("config", [{ method: "POST", path: "/api/config/file" }]),
+		mkRoutes("hook", undefined, { setup: () => ({ ownAuth: ["/api/file"] }) }),
+	]);
+	assert.deepEqual(failed, [
+		["health", "route GET /api/health is reserved by the Kernel (/api/health)"],
+		["media", "route /media/x/* is reserved by the Kernel (/media/*)"],
+		["wide", "route /api/* is reserved by the Kernel (/api/health)"],
+		["todos", "route /api/todos/mine is reserved by the Kernel (/api/todos/*)"],
+		["config", "route POST /api/config/file is reserved by the Kernel (/api/config/*)"],
+		["hook", "ownAuth /api/file is reserved by the Kernel (/api/file)"],
+	]);
+	for (const r of KERNEL_RESERVED_ROUTES) assert.ok(Object.isFrozen(r));
+	// The standard plugins' routes are not the Kernel's.
+	for (const r of [...USAGE_ROUTES, ...LIBRARY_ROUTES, ...CUSTODIAN_ROUTES, { path: "/api/library/provenance" }, { path: "/api/ref/provenance" }])
+		assert.equal(KERNEL_RESERVED_ROUTES.some((k) => routesCollide(k, r)), false, JSON.stringify(r));
+});
+
+test("duplicate plugin ids, declared setting keys and extension tool names are refused with the first owner kept", () => {
+	const setting = { group: "system", type: "switch", default: false, label: "x" } as SettingDef;
+	const tool = (name: string) => ({ name, description: name, parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) });
+	const ext = (name: string, tools: string[]) => defineExtension({ name, tools: tools.map(tool) as any });
+	const { names, failed } = failures([
+		mkRoutes("one"),
+		mkRoutes("ONE"),
+		mkRoutes("cfg-a", undefined, { configSchema: { "plugins.shared.flag": setting } }),
+		mkRoutes("cfg-b", undefined, { configSchema: { "plugins.shared.flag": setting } }),
+		mkRoutes("tools-a", undefined, { setup: () => ({ extensions: [ext("ext-a", ["shared_tool"])] }) }),
+		mkRoutes("tools-b", undefined, { setup: () => ({ extensions: [ext("ext-b", ["other", "shared_tool"])] }) }),
+	]);
+	assert.deepEqual(names, ["one", "cfg-a", "tools-a"]);
+	assert.deepEqual(failed, [
+		["ONE", "plugin id ONE is already registered"],
+		["cfg-b", "setting plugins.shared.flag already declared by plugin cfg-a"],
+		["tools-b", "tool shared_tool already provided by plugin tools-a"],
+	]);
+});
+
+test("claim-enforced dispatch: a plugin that declared routes is never handed an undeclared request; legacy plugins still run", async () => {
+	const seen: string[] = [];
+	const answerAll = (name: string) => () => ({ handle: (req: any, _res: any, url: URL) => (seen.push(`${name} ${req.method} ${url.pathname}`), true) });
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.registerAll([
+			mkRoutes("claimed", [{ method: "GET", path: "/api/c" }, { method: "POST", prefix: "/api/cp/" }], { setup: answerAll("claimed") }),
+			mkRoutes("nothing", [], { setup: answerAll("nothing") }),
+			mkRoutes("legacy", undefined, { setup: () => ({ handle: (req: any, _res: any, url: URL) => url.pathname.startsWith("/legacy") && (seen.push(`legacy ${req.method} ${url.pathname}`), true) }) }),
+		])
+		.start(NONE);
+	const helpers: PluginHelpers = { json: () => {}, body: async () => "" };
+	const call = (method: string, path: string) => reg.handle({ method } as any, {} as any, new URL(path, "http://x"), helpers);
+	assert.equal(await call("GET", "/api/c"), true);
+	assert.equal(await call("POST", "/api/cp/deep/x"), true);
+	// The claimed plugin answers everything it is given, yet never sees these: wrong method, near-miss paths.
+	for (const [m, p] of [["POST", "/api/c"], ["GET", "/api/c/"], ["GET", "/api/cp/x"], ["POST", "/api/cp"], ["GET", "/other"]]) assert.equal(await call(m!, p!), false, `${m} ${p}`);
+	assert.equal(await call("GET", "/legacy/x"), true);
+	assert.deepEqual(seen, ["claimed GET /api/c", "claimed POST /api/cp/deep/x", "legacy GET /legacy/x"]);
 });

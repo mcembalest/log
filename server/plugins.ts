@@ -55,8 +55,9 @@ export type PluginSetupResult = {
 
 export type PluginKind = "standard" | "local";
 
-// A route a plugin declares it answers: an exact `path` or a `prefix`, for one `method` or (unset) any. Metadata the
-// registry checks at start: two enabled plugins claiming the same route is a collision, and the later one is refused.
+// A route a plugin declares it answers: an exact `path` or a `prefix`, for one `method` or (unset, "*" or "ANY") any.
+// Checked at start: two enabled plugins whose claims overlap (some method and path both match) collide, and the later
+// one is refused, as is a claim on a KERNEL_RESERVED_ROUTES route. handle() dispatches only matching requests to it.
 export type PluginRoute = { method?: string; path?: string; prefix?: string };
 
 export type PluginUi = { sidebarId?: string; label?: string; hash?: string };
@@ -73,7 +74,8 @@ export type LogPlugin<Ctx extends Record<string, unknown> = PluginSetupContext> 
 	ui?: PluginUi;
 	// The thread (id or name) that documents and owns this plugin.
 	docThread?: number | string;
-	// The routes its handler answers. Optional: a plugin without it claims nothing and is never in a route collision.
+	// The routes its handler answers, and the only requests it is given. Optional: a legacy plugin without it claims
+	// nothing, is never in a route collision, and its handler is tried for any request (after frontDoor), as before.
 	routes?: readonly PluginRoute[];
 	// Declared operations (operations.ts): exact method and paths, dispatched by handleOperation before any legacy
 	// route. Their paths are claims too: no other operation, route claim, claimed prefix or ownAuth may touch them.
@@ -107,9 +109,12 @@ type StartedPlugin = {
 	handle?: PluginRouteHandler;
 	spaPaths: string[];
 	ownAuth: string[];
-	routes: PluginRoute[];
+	// undefined: a legacy plugin that declared no routes, whose handle runs for any request, as before.
+	routes?: PluginRoute[];
 	operations: OperationDecl[];
 	extensions: Extension[];
+	settings: string[];
+	tools: string[];
 	stop?: () => void | Promise<void>;
 };
 
@@ -178,10 +183,45 @@ const manifestOf = (p: LogPlugin<any>): PluginManifest => {
 };
 
 const routeKey = (r: PluginRoute) => (r.path !== undefined ? `path ${r.path}` : r.prefix !== undefined ? `prefix ${r.prefix}` : undefined);
-const routeLabel = (r: PluginRoute) => `${r.method ? r.method.toUpperCase() + " " : ""}${r.path ?? `${r.prefix}*`}`;
-// Two claims collide on the same exact path (or the same prefix) when either takes any method or both name the same one.
-const routesCollide = (a: PluginRoute, b: PluginRoute) =>
-	routeKey(a) !== undefined && routeKey(a) === routeKey(b) && (!a.method || !b.method || a.method.toUpperCase() === b.method.toUpperCase());
+const routeLabel = (r: PluginRoute) => `${r.method && !anyMethod(r.method) ? r.method.toUpperCase() + " " : ""}${r.path ?? `${r.prefix}*`}`;
+// Unset, "*" or "ANY": every method.
+const anyMethod = (m?: string) => m === undefined || m === "*" || m.toUpperCase() === "ANY";
+const methodsOverlap = (a?: string, b?: string) => anyMethod(a) || anyMethod(b) || a!.toUpperCase() === b!.toUpperCase();
+// Two paths overlap when some request path matches both: equal exact paths, nested prefixes (one starts with the
+// other), or an exact path under a prefix.
+const pathsOverlap = (a: PluginRoute, b: PluginRoute): boolean => {
+	if (a.path !== undefined && b.path !== undefined) return a.path === b.path;
+	if (a.prefix !== undefined && b.prefix !== undefined) return a.prefix.startsWith(b.prefix) || b.prefix.startsWith(a.prefix);
+	if (a.path !== undefined && b.prefix !== undefined) return a.path.startsWith(b.prefix);
+	if (a.prefix !== undefined && b.path !== undefined) return b.path.startsWith(a.prefix);
+	return false;
+};
+// Two claims collide when some (method, path) request matches both.
+export const routesCollide = (a: PluginRoute, b: PluginRoute): boolean => routeKey(a) !== undefined && routeKey(b) !== undefined && methodsOverlap(a.method, b.method) && pathsOverlap(a, b);
+// Whether a claim answers this request.
+export const routeMatches = (r: PluginRoute, method: string, pathname: string): boolean =>
+	methodsOverlap(r.method, method) && (r.path !== undefined ? r.path === pathname : r.prefix !== undefined && pathname.startsWith(r.prefix));
+
+// The Kernel's own routes in log.ts serve (transport, auth, health, config, files, media, todos, sessions): no plugin
+// may claim one (a route, an ownAuth path or an operation path). Every method. Plugin-owned routes (usage's
+// /api/usage*, /api/q/, /api/cost/, /api/use, /v1/*; library's /api/mentions and provenance; /api/custodian) and the
+// personal plugins' own paths are deliberately absent.
+export const KERNEL_RESERVED_ROUTES: readonly PluginRoute[] = Object.freeze([
+	{ path: "/api/health" },
+	{ path: "/api/config" }, { prefix: "/api/config/" },
+	{ prefix: "/api/auth/" },
+	{ path: "/api/events" }, { path: "/api/raw" }, { path: "/api/context" }, { path: "/api/messages" },
+	{ path: "/api/send" }, { path: "/api/steer" }, { path: "/api/retry" }, { path: "/api/stop" }, { path: "/api/restart" },
+	{ path: "/api/dispatch" }, { path: "/api/compact" }, { path: "/api/trace" }, { path: "/api/needs" },
+	{ path: "/api/queue/cancel" }, { path: "/api/queue/mode" }, { path: "/api/mail/deliver" },
+	{ path: "/api/mcp" }, { path: "/api/agy/mcp" },
+	{ prefix: "/api/tool/" }, { prefix: "/api/tool-image/" },
+	{ path: "/api/todos" }, { prefix: "/api/todos/" },
+	{ path: "/api/file" }, { path: "/api/dir" }, { path: "/api/files" }, { prefix: "/api/files/" }, { path: "/api/upload" },
+	{ prefix: "/media/" },
+].map((r) => Object.freeze(r)));
+const reservedBy = (r: PluginRoute) => KERNEL_RESERVED_ROUTES.find((k) => routesCollide(k, r));
+const reservedPath = (path: string) => reservedBy({ path });
 
 const statusMeta = (p: LogPlugin<any>): Pick<PluginStatus, "kind" | "description"> => ({
 	...(p.kind !== undefined && { kind: p.kind }),
@@ -241,12 +281,33 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 		start(ctx: Ctx) {
 			for (const plugin of plugins) {
 				try {
-					// Route claims are declared up front, so a collision is refused before setup runs.
-					const routes = (plugin.routes ?? []).map(r => Object.freeze({ ...r }));
-					for (const r of routes) {
+					// Operations are admitted by the Kernel's exact plugin instance (checked below, before setup).
+					const admission = admitted.get(plugin);
+					if (!admission && plugin.operations?.length) throw new Error("declared operations are not admitted by the Kernel");
+					if (admission && "error" in admission) throw new Error(`operation refused: ${admission.error}`);
+					// One id per plugin: a name (any case) a started plugin already holds is refused. (A refused plugin
+					// holds none, so a same-name imposter refused above never displaces the real one.)
+					const id = String(plugin.name).toLowerCase();
+					if (started.some((p) => p.name.toLowerCase() === id)) throw new Error(`plugin id ${plugin.name} is already registered`);
+					// Each declared setting has one owner.
+					const settings = Object.keys(plugin.configSchema ?? {});
+					for (const key of settings) {
+						const other = started.find((p) => p.settings.includes(key));
+						if (other) throw new Error(`setting ${key} already declared by plugin ${other.name}`);
+					}
+					// Route claims are declared up front, so a collision is refused before setup runs: any (method, path)
+					// both would answer, whether exact paths, nested prefixes or an exact path under a prefix.
+					const routes = plugin.routes === undefined ? undefined : plugin.routes.map((r) => Object.freeze({ ...r }));
+					for (const [i, r] of (routes ?? []).entries()) {
 						if (routeKey(r) === undefined) throw new Error(`route claim ${JSON.stringify(r)} names neither path nor prefix`);
-						const other = started.find((p) => p.routes.some((o) => routesCollide(o, r)));
-						if (other) throw new Error(`route ${routeLabel(r)} already claimed by plugin ${other.name}`);
+						const kernel = reservedBy(r);
+						if (kernel) throw new Error(`route ${routeLabel(r)} is reserved by the Kernel (${routeLabel(kernel)})`);
+						const own = routes!.slice(0, i).find((o) => routesCollide(o, r));
+						if (own) throw new Error(`route ${routeLabel(r)} overlaps its own route ${routeLabel(own)}`);
+						for (const p of started) {
+							const o = p.routes?.find((o) => routesCollide(o, r));
+							if (o) throw new Error(`route ${routeLabel(r)} already claimed by plugin ${p.name}${routeLabel(o) === routeLabel(r) ? "" : ` (${routeLabel(o)})`}`);
+						}
 						for (const p of started) for (const op of p.operations) {
 							const why = claimConflict(op, r);
 							if (why) throw new Error(`${why} (plugin ${p.name})`);
@@ -254,9 +315,6 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 					}
 					// Operations, also before setup: well formed, and no path shared with another operation (here or
 					// started), a route claim (here or started), a claimed prefix, or a started plugin's ownAuth.
-					const admission = admitted.get(plugin);
-					if (!admission && plugin.operations?.length) throw new Error("declared operations are not admitted by the Kernel");
-					if (admission && "error" in admission) throw new Error(`operation refused: ${admission.error}`);
 					const ops = admission?.ops ?? [];
 					for (const [i, op] of ops.entries()) {
 						for (const prior of ops.slice(0, i)) {
@@ -267,11 +325,13 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 							const why = operationConflict(op, o);
 							if (why) throw new Error(`${why} (plugin ${p.name})`);
 						}
-						for (const p of [...started, { name: plugin.name, routes }]) for (const r of p.routes) {
+						for (const p of [...started, { name: plugin.name, routes }]) for (const r of p.routes ?? []) {
 							const why = claimConflict(op, r);
 							if (why) throw new Error(`${why} (plugin ${p.name})`);
 						}
 						for (const path of operationPaths(op)) {
+							const kernel = reservedPath(path);
+							if (kernel) throw new Error(`operation ${op.id}'s path ${path} is reserved by the Kernel (${routeLabel(kernel)})`);
 							const other = started.find((p) => p.ownAuth.includes(path));
 							if (other) throw new Error(`operation ${op.id}'s path ${path} is ownAuth of plugin ${other.name}`);
 						}
@@ -286,6 +346,8 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 					const ownAuth = [...(r.ownAuth ?? [])];
 					// Each ownAuth path has one owner: the one plugin that runs for it before frontDoor.
 					for (const path of ownAuth) {
+						const kernel = reservedPath(path);
+						if (kernel) refuse(`ownAuth ${path} is reserved by the Kernel (${routeLabel(kernel)})`);
 						const other = started.find((p) => p.ownAuth.includes(path));
 						if (other) refuse(`ownAuth ${path} already claimed by plugin ${other.name}`);
 						// ...and is never an operation's path, which is only ever served after frontDoor.
@@ -297,6 +359,12 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 					for (const id of Object.keys(bound)) if (!ops.some((o) => o.id === id)) refuse(`handler for undeclared operation ${id}`);
 					for (const op of ops) if (!Object.hasOwn(bound, op.id) || typeof bound[op.id] !== "function") refuse(`no handler for operation ${op.id}`);
 					const extensions = [...(r.extensions ?? [])];
+					// A tool name belongs to one plugin's extensions.
+					const tools = extensions.flatMap((e) => (Array.isArray(e.tools) ? e.tools.map((t: { name?: unknown }) => t?.name).filter((n): n is string => typeof n === "string") : []));
+					for (const tool of tools) {
+						const other = started.find((p) => p.tools.includes(tool));
+						if (other) refuse(`tool ${tool} already provided by plugin ${other.name}`);
+					}
 					started.push({
 						name: plugin.name,
 						handle: r.handle,
@@ -305,6 +373,8 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 						routes,
 						operations: ops,
 						extensions,
+						settings,
+						tools,
 						stop: r.stop,
 					});
 					for (const op of ops) for (const path of operationPaths(op)) operations.set(path, { op, plugin: plugin.name, handle: bound[op.id]! });
@@ -343,11 +413,17 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 			}
 			return true;
 		},
-		// After frontDoor: every started plugin in order, until one answers. Never for an operation's path (that is
-		// handleOperation's alone), so a plugin answering everything can't take one even if handleOperation isn't run.
+		// After frontDoor: started plugins in order, until one answers. A plugin that declared routes runs only for a
+		// request one of them matches (method and path), never for anything else; a legacy plugin without routes runs
+		// for any request, as before. Never for an operation's path (that is handleOperation's alone), so a plugin
+		// answering everything can't take one even if handleOperation isn't run.
 		async handle(req: IncomingMessage, res: ServerResponse, url: URL, helpers: PluginHelpers): Promise<boolean> {
 			if (operations.has(url.pathname)) return false;
-			for (const p of started) if (await run(p, req, res, url, helpers)) return true;
+			const method = (req.method ?? "GET").toUpperCase();
+			for (const p of started) {
+				if (p.routes && !p.routes.some((r) => routeMatches(r, method, url.pathname))) continue;
+				if (await run(p, req, res, url, helpers)) return true;
+			}
 			return false;
 		},
 		// Before frontDoor: only the one plugin that declared `url.pathname` in its ownAuth, never any other.
