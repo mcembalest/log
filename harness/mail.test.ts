@@ -9,7 +9,7 @@ import { createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { DatabaseSync } from "node:sqlite";
 import { markRead, query as queryBlackboard } from "../server/blackboard.ts";
-import { flushMailbox, mailbox, mailer, onMailChange, pendingMail, post, sweepMail } from "./mail.ts";
+import { __mailTestHooks, flushMailbox, mailbox, mailer, onMailChange, pendingMail, post, sweepMail } from "./mail.ts";
 import { set as setState, stateDb } from "../server/state.ts";
 
 const openHarness = async (dbPath: string) =>
@@ -756,6 +756,111 @@ test("empty flush answers from a read without waiting on a competing write lock;
 		} finally {
 			other.close();
 		}
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+// ---- W1: a duplicate that lands between post()'s early check and its tx leaves no orphaned blackboard row ----
+
+const bbRows = (home: string, cid: number) =>
+	stateDb(home).prepare("SELECT id, status FROM blackboard WHERE to_thread = ? ORDER BY id").all(cid) as { id: number; status: string }[];
+
+test("post race: a concurrent same-id post after the early check yields 1 letter, 1 blackboard row, and 0 open rows after delivery", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-post-race-"));
+	try {
+		const cid = 801;
+		const letter = { id: "tell:1:call-race", text: "hello", data: { from: 2, kind: "report", text: "hello" } };
+		let raced = 0;
+		__mailTestHooks.afterEarlyCheck = () => {
+			if (raced++) return;
+			// The concurrent post (e.g. a retried tell on another path) lands after our early check, before our tx.
+			assert.deepEqual(post(cid, letter, home), { posted: true, id: letter.id });
+		};
+		let result;
+		try {
+			result = post(cid, letter, home);
+		} finally {
+			__mailTestHooks.afterEarlyCheck = undefined;
+		}
+		assert.equal(raced, 2, "the hook ran for both posts");
+		assert.deepEqual(result, { posted: false, id: letter.id, reason: "same_id" });
+		assert.equal(mailbox(cid, home).length, 1);
+		const rows = bbRows(home, cid);
+		assert.equal(rows.length, 1, "the suppressed post published no blackboard row");
+		assert.equal(mailbox(cid, home)[0].bbId, rows[0].id);
+
+		await flushMailbox({ cid, home, deliver: async () => {} });
+		assert.equal(mailbox(cid, home).length, 0);
+		assert.deepEqual(bbRows(home, cid).filter((r) => r.status === "open"), [], "no open row outlives delivery");
+	} finally {
+		__mailTestHooks.afterEarlyCheck = undefined;
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("post race: a same-dedupKey letter committed by another connection after the early check suppresses ours without a blackboard row", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-post-race-conn-"));
+	try {
+		const cid = 802;
+		// Seed the blackboard table and the other process's letter + row on a second connection.
+		post(999, { text: "seed", data: { kind: "fyi" } }, home);
+		const other = new DatabaseSync(join(home, "log.sqlite"));
+		try {
+			__mailTestHooks.afterEarlyCheck = () => {
+				other.exec("BEGIN IMMEDIATE");
+				const row = other
+					.prepare("INSERT INTO blackboard (topic, from_thread, to_thread, kind, text, status, created_at) VALUES ('mail', 3, ?, 'report', 'daily round', 'open', ?) RETURNING id")
+					.get(cid, Date.now()) as { id: number };
+				other
+					.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES ('mail', ?, ?, ?)")
+					.run(String(cid), JSON.stringify([{ id: "other", at: Date.now(), dedupKey: "daily", bbId: row.id, text: "daily round", data: { kind: "report" } }]), Date.now());
+				other.exec("COMMIT");
+			};
+			const r = post(cid, { text: "daily round", dedupKey: "daily", data: { from: 3, kind: "report", text: "daily round" } }, home);
+			assert.deepEqual(r, { posted: false, id: "other", reason: "dedup_pending" });
+		} finally {
+			__mailTestHooks.afterEarlyCheck = undefined;
+			other.close();
+		}
+		assert.equal(mailbox(cid, home).length, 1);
+		assert.equal(bbRows(home, cid).length, 1);
+		await flushMailbox({ cid, home, deliver: async () => {} });
+		assert.deepEqual(bbRows(home, cid).filter((r) => r.status === "open"), []);
+	} finally {
+		__mailTestHooks.afterEarlyCheck = undefined;
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+// ---- W1: a malformed entry with no timestamp never makes a fresh ask due ----
+
+test("sweep: an old malformed {} entry beside a fresh ask does not make the ask due; a timestamp-less-only mailbox still is", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-sweep-malformed-"));
+	try {
+		const now = Date.now();
+		setState("mail", "803", [{}, { id: "fresh", at: now - 5_000, text: "fresh ask", data: { kind: "ask", text: "fresh ask" } }], home);
+		const delivered: string[] = [];
+		const deliver = async (cid: number | string, text: string) => void delivered.push(`${cid}:${text}`);
+		await sweepMail({ home, deliver, now });
+		assert.deepEqual(delivered, [], "the fresh ask is not due: {} has no send time to age it");
+		assert.equal(mailbox(803, home).length, 2);
+		assert.equal(mailbox(803, home)[1].plugged, undefined);
+
+		// Also with data.at junk and a non-finite at on the malformed entry.
+		setState("mail", "804", [{ at: "yesterday", data: { at: Number.NaN } }, { id: "f2", at: now - 1_000, text: "ask 2", data: { kind: "ask" } }], home);
+		await sweepMail({ home, deliver, now });
+		assert.deepEqual(delivered, []);
+
+		// When the fresh ask itself ages past maxAge, the mailbox is due (the malformed entry rides along, not stranded).
+		await sweepMail({ home, deliver, now: now + 6 * HOUR });
+		assert.equal(delivered.length, 2);
+		assert.ok(delivered.some((d) => d.startsWith("803:") && /fresh ask/.test(d)));
+
+		// A mailbox whose letters all lack a finite time is still delivered on the bounded schedule.
+		setState("mail", "805", [{ text: "legacy ask", data: { kind: "ask" } }], home);
+		await sweepMail({ home, deliver, now: Date.now() });
+		assert.ok(delivered.some((d) => d.startsWith("805:")));
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

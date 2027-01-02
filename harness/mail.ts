@@ -186,6 +186,37 @@ const duplicateOf = (
 	return undefined;
 };
 
+// Test seam: runs between post()'s early read-only duplicate check and its write transaction, where a concurrent post
+// (another connection or process) can land. Never set outside tests.
+export const __mailTestHooks: { afterEarlyCheck?: (key: string) => void } = {};
+
+// The letter's blackboard row, written inside post()'s write tx. A failed insert is rolled back to its savepoint and
+// the letter still posts (without a bbId), as before.
+const publishInTx = (db: any, cid: number | string, letter: any, at: number, home?: string): number | undefined => {
+	db.exec("SAVEPOINT mail_publish");
+	try {
+		const row = publish(
+			{
+				topic: String(letter?.data?.topic ?? "mail"),
+				fromThread: Number(letter?.data?.from ?? 0) || 0,
+				toThread: Number(cid) || null,
+				kind: (["ask", "report", "fyi", "fact"].includes(letter?.data?.kind) ? letter.data.kind : "fyi") as any,
+				text: String(letter?.text ?? ""),
+				refs: Array.isArray(letter?.data?.refs) ? letter.data.refs : [],
+			},
+			{ home, status: "open", now: at },
+		);
+		db.exec("RELEASE mail_publish");
+		return row.id;
+	} catch {
+		try {
+			db.exec("ROLLBACK TO mail_publish");
+			db.exec("RELEASE mail_publish");
+		} catch {}
+		return undefined;
+	}
+};
+
 export const post = (cid: number | string, letter: any, home?: string): PostResult => {
 	const key = String(cid);
 	const existingId = typeof letter?.id === "string" && letter.id ? letter.id : undefined;
@@ -194,32 +225,20 @@ export const post = (cid: number | string, letter: any, home?: string): PostResu
 	const now = Date.now();
 	// A finite send time: a NaN/absent `at` would otherwise make the sweep's age check misfire.
 	const at = finiteAt(letter?.at) ?? now;
+	// A cheap read-only early answer for the common retry; the authoritative check is the one inside the tx below.
 	const early = duplicateOf(stateDb(home), key, mailbox(cid, home), existingId, dedupKey, cooldownMs, now);
 	if (early) return { posted: false, ...early };
-	let bbId = letter?.bbId;
-	if (!bbId) {
-		try {
-			const row = publish(
-				{
-					topic: String(letter?.data?.topic ?? "mail"),
-					fromThread: Number(letter?.data?.from ?? 0) || 0,
-					toThread: Number(cid) || null,
-					kind: (["ask", "report", "fyi", "fact"].includes(letter?.data?.kind) ? letter.data.kind : "fyi") as any,
-					text: String(letter?.text ?? ""),
-					refs: Array.isArray(letter?.data?.refs) ? letter.data.refs : [],
-				},
-				{ home, status: "open", now: at },
-			);
-			bbId = row.id;
-		} catch {}
-	}
-	const { dedupCooldownMs: _cooldown, ...rest } = letter ?? {};
-	const entry = { ...rest, at, id: existingId ?? randomUUID(), ...(dedupKey ? { dedupKey } : {}), ...(bbId ? { bbId } : {}) };
+	__mailTestHooks.afterEarlyCheck?.(key);
+	const { dedupCooldownMs: _cooldown, bbId: givenBbId, ...rest } = letter ?? {};
+	// Dedup, the blackboard row and the mailbox letter commit together (both tables live in log.sqlite on this one
+	// connection): a post suppressed under the write lock publishes nothing, so no orphaned "open" row can outlive it.
 	const result = runTx(home, (db): PostResult => {
 		const cur = readBox(db, key);
 		// Re-checked under the write lock: a concurrent post of the same id/key may have landed since the early check.
 		const dup = duplicateOf(db, key, cur, existingId, dedupKey, cooldownMs, now);
 		if (dup) return { posted: false, ...dup };
+		const bbId = givenBbId || publishInTx(db, cid, letter, at, home);
+		const entry = { ...rest, at, id: existingId ?? randomUUID(), ...(dedupKey ? { dedupKey } : {}), ...(bbId ? { bbId } : {}) };
 		db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(STORE, key, JSON.stringify([...cur, entry]), now);
 		if (dedupKey && cooldownMs > 0) {
 			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
@@ -523,8 +542,11 @@ export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), cl
 	for (const [cid, raw] of entries(STORE, home)) {
 		const box = letterBox(raw);
 		if (exclude.has(cid) || !box.length) continue;
-		// A letter without a finite send time counts as old: delivered on the bounded schedule, never stranded.
-		const oldest = Math.min(...box.map((l) => finiteAt(l.at) ?? finiteAt(l.data?.at) ?? 0));
+		// Age comes from letters with a finite send time only: a malformed/legacy entry with no timestamp must not make
+		// a fresh letter beside it look hours old. It waits with them and is delivered when they come due. A mailbox
+		// whose letters all lack a finite time counts as old (bounded schedule, never stranded).
+		const times = box.map((l) => finiteAt(l.at) ?? finiteAt(l.data?.at)).filter((t): t is number => t !== undefined);
+		const oldest = times.length ? Math.min(...times) : 0;
 		const waitMs = now - oldest;
 		if (waitMs < maxAge) continue;
 		// Already plugged for this exact mailbox snapshot — wait for a new letter or natural wake.
