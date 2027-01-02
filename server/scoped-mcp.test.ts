@@ -80,7 +80,7 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	const documented = (await mcpToolReference()).find(p => p.id === "scoped-read")!.tools;
 	assert.deepEqual(baselineTools.sort((a: any,b: any) => a.name.localeCompare(b.name, "en")), documented);
 	const call = (name: string, args: object) => rpc("tools/call", { name, arguments: args });
-	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [{ id: 2, title: "", kind: "room" }, { id: 8, title: "", kind: "artifact" }]);
+	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [{ id: 2, title: "", kind: "room", address: "untitled" }, { id: 8, title: "", kind: "artifact", address: "untitled-8" }]);
 	assert.equal((await call("thread_tree", { archived: true })).structuredContent.threads.at(-1).id, 7);
 	const names = (await rpc("tools/list", {})).tools.map((tool: any) => tool.name);
 	assert.ok(names.includes("thread_activity") && !names.includes("atlas"));
@@ -463,4 +463,153 @@ test("reference discovery records the actual conditional owner and scoped contra
 	assert.ok((tool("owner-attach","message_submit")!.inputSchema.properties as any).attachments);
 	assert.equal((tool("scoped-send","message_submit")!.inputSchema.properties as any).steer, undefined);
 	assert.ok((tool("owner","message_submit")!.inputSchema.properties as any).steer);
+});
+
+test("exact canonical address lookup on scoped MCP read tools: numeric fallback, rename/move, no fuzzy/aliases, and no unauthorized leakage", async t => {
+	const home = mkdtempSync(tmpdir() + "/log-mcp-addr-");
+	const db = new DatabaseSync(":memory:");
+	db.exec(`
+		CREATE TABLE entries(id,conversation_id,commit_seq,record);
+		INSERT INTO entries VALUES(4,20,1,'{"kind":"log.user"}'),(5,30,1,'{"kind":"log.user"}');
+		CREATE TABLE standing(id,cid,key,state,history);
+		CREATE TABLE tasks(id,status,conversation_id);
+		CREATE TABLE runs(id,kind,status,started,thread TEXT);
+	`);
+	const key = randomBytes(32).toString("hex");
+	writeFileSync(home + "/mcp-grants.json", JSON.stringify([{
+		app: "addr", sha256: createHash("sha256").update(key).digest("hex"), threads: [10, 20], usage: [10, 20],
+	}]));
+	const state = {
+		root: 1,
+		rooms: [
+			{ id: 10, title: "Log Room", home: 1 },
+			{ id: 11, title: "Secret Room", home: 1 },
+		],
+		artifacts: [
+			{ id: 20, title: "Paper Draft", home: 10 },
+			{ id: 30, title: "Private Note", home: 11 },
+		],
+	};
+	const entries = async () => ({ items: [{ id: 4, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "hello" }] }] }] });
+	const http = listener({ home, harness: { conversation: () => ({ entries }), snapshot: () => ({ versions: [{ n: 1, at: 10 }] }) } } as any, () => state, db);
+	t.after(() => { http.close(); db.close(); rmSync(home, { recursive: true, force: true }); });
+	http.listen(0, "127.0.0.1");
+	await once(http, "listening");
+	const url = "http://127.0.0.1:" + (http.address() as { port: number }).port + "/mcp";
+	const call = async (name: string, args: object) => {
+		const res = await fetch(url, {
+			method: "POST",
+			headers: { authorization: "Bearer " + key, accept: "application/json, text/event-stream", "content-type": "application/json" },
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+		});
+		const raw = await res.text();
+		return JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw).result;
+	};
+
+	// thread_tree includes canonical addresses only for granted threads (never unauthorized siblings).
+	const tree = (await call("thread_tree", {})).structuredContent.threads;
+	assert.deepEqual(tree, [
+		{ id: 10, title: "Log Room", kind: "room", address: "log-room" },
+		{ id: 20, title: "Paper Draft", kind: "artifact", parent: 10, address: "log-room/paper-draft" },
+	]);
+
+	// Exact canonical address lookup works on read tools and matches numeric ID lookup.
+	assert.deepEqual((await call("thread_activity", { thread: "log-room/paper-draft" })).structuredContent,
+		(await call("thread_activity", { thread: 20 })).structuredContent);
+	assert.equal((await call("artifact_versions", { thread: "/Log Room/Paper Draft" })).structuredContent.thread, 20);
+	assert.equal((await call("entry_read", { thread: "log-room/paper-draft", id: 4 })).structuredContent.thread, 20);
+	assert.equal((await call("history_search", { thread: "log-room/paper-draft", query: "hello" })).structuredContent.thread, 20);
+	assert.deepEqual((await call("usage_summary", { thread: "log-room/paper-draft" })).structuredContent,
+		(await call("usage_summary", { thread: 20 })).structuredContent);
+
+	// Fuzzy names and unscoped organ aliases are rejected (exact canonical path only).
+	for (const bad of ["Paper", "paper-draft", "core", "library", "0"]) {
+		assert.equal((await call("thread_activity", { thread: bad })).isError, true, bad);
+	}
+
+	// Unauthorized slug target returns the exact same safe error as nonexistent target (no existence leak).
+	const unauth = await call("thread_activity", { thread: "secret-room/private-note" });
+	const missing = await call("thread_activity", { thread: "secret-room/does-not-exist" });
+	assert.equal(unauth.isError, true);
+	assert.deepEqual(unauth, missing);
+
+	// Rename/move updates address immediately; old address fails closed, numeric ID stays stable.
+	state.artifacts[0].title = "Final Paper";
+	assert.equal((await call("thread_activity", { thread: "log-room/paper-draft" })).isError, true);
+	assert.equal((await call("thread_activity", { thread: "log-room/final-paper" })).structuredContent.thread, 20);
+	assert.equal((await call("thread_activity", { thread: 20 })).structuredContent.thread, 20);
+});
+
+test("scoped address lookup is no oracle for a hidden ancestor: granted thread under an ungranted room is numeric-only", async t => {
+	const home = mkdtempSync(tmpdir() + "/log-mcp-hidden-");
+	const db = new DatabaseSync(":memory:");
+	db.exec(`
+		CREATE TABLE entries(id,conversation_id,commit_seq,record);
+		INSERT INTO entries VALUES(4,20,1,'{"kind":"log.user"}');
+		CREATE TABLE standing(id,cid,key,state,history);
+		CREATE TABLE tasks(id,status,conversation_id);
+		CREATE TABLE runs(id,kind,status,started,thread TEXT);
+	`);
+	const key = randomBytes(32).toString("hex");
+	writeFileSync(home + "/mcp-grants.json", JSON.stringify([{
+		app: "hidden", sha256: createHash("sha256").update(key).digest("hex"), threads: [10, 20], observe: true,
+	}]));
+	const state = {
+		root: 1,
+		rooms: [{ id: 10, title: "Log Room", home: 1 }, { id: 11, title: "Secret Room", home: 1 }],
+		artifacts: [{ id: 20, title: "Final Paper", home: 10 }],
+	};
+	const harness = { conversation: () => ({ entries: async () => ({ items: [] }) }), snapshot: () => ({ versions: [], items: [] }) };
+	const http = listener({ home, harness, ctx: BACKGROUND_CONTEXT } as any, () => state, db);
+	t.after(() => { http.close(); db.close(); rmSync(home, { recursive: true, force: true }); });
+	http.listen(0, "127.0.0.1");
+	await once(http, "listening");
+	const url = "http://127.0.0.1:" + (http.address() as { port: number }).port + "/mcp";
+	const call = async (name: string, args: object) => {
+		const res = await fetch(url, {
+			method: "POST",
+			headers: { authorization: "Bearer " + key, accept: "application/json, text/event-stream", "content-type": "application/json" },
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+		});
+		const raw = await res.text();
+		return JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw).result;
+	};
+
+	// Move granted 20 under ungranted 11: no address, no parent.
+	state.artifacts[0].home = 11;
+	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [
+		{ id: 10, title: "Log Room", kind: "room", address: "log-room" },
+		{ id: 20, title: "Final Paper", kind: "artifact" },
+	]);
+
+	// The true hidden path fails exactly like a wrong or nonexistent one.
+	const hidden = await call("thread_activity", { thread: "secret-room/final-paper" });
+	assert.equal(hidden.isError, true);
+	assert.deepEqual(hidden, await call("thread_activity", { thread: "wrong-room/final-paper" }));
+	assert.deepEqual(hidden, await call("thread_activity", { thread: "does-not-exist" }));
+	assert.deepEqual(hidden, await call("thread_activity", { thread: "Secret Room/Final Paper" }));
+	const hiddenState = await call("thread_tree", { projection: "state", threads: ["secret-room/final-paper"] });
+	assert.equal(hiddenState.isError, true);
+	assert.deepEqual(hiddenState, await call("thread_tree", { projection: "state", threads: ["wrong-room/final-paper"] }));
+	// Ungranted ids fail the same way, numeric or string.
+	assert.deepEqual(hiddenState, await call("thread_tree", { projection: "state", threads: [11] }));
+	assert.deepEqual(hiddenState, await call("thread_tree", { projection: "state", threads: ["11"] }));
+	assert.deepEqual(hidden, await call("thread_activity", { thread: 11 }));
+	assert.deepEqual(hidden, await call("thread_activity", { thread: "11" }));
+
+	// Numeric ids (and numeric strings) still reach the granted thread.
+	assert.equal((await call("thread_activity", { thread: 20 })).structuredContent.thread, 20);
+	assert.equal((await call("thread_activity", { thread: "20" })).structuredContent.thread, 20);
+	for (const ref of [20, "20"]) {
+		const res = (await call("thread_tree", { projection: "state", threads: [ref] })).structuredContent;
+		assert.deepEqual(res.threads.map((x: any) => ({ id: x.id, address: x.address, parent: x.parent })), [{ id: 20, address: undefined, parent: undefined }]);
+	}
+
+	// Back under granted 10: the address returns.
+	state.artifacts[0].home = 10;
+	assert.equal((await call("thread_activity", { thread: "log-room/final-paper" })).structuredContent.thread, 20);
+	assert.equal((await call("thread_activity", { thread: "secret-room/final-paper" })).isError, true);
+	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads[1],
+		{ id: 20, title: "Final Paper", kind: "artifact", parent: 10, address: "log-room/final-paper" });
+	assert.equal((await call("thread_tree", { projection: "state", threads: ["log-room/final-paper"] })).structuredContent.threads[0].id, 20);
 });

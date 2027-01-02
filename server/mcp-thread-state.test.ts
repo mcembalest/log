@@ -227,3 +227,82 @@ test("state fits 200 ordinary Pi threads, pages pathological titles, reads no hi
 	assert.deepEqual(ids, [root.id, ...rooms.map(r => r.id)]);
 	assert.deepEqual(before(), baseline);
 });
+
+test("thread_tree accepts exact canonical addresses in threads filter, populates address without leaking unauthorized ancestors, and blocks unauthorized slugs", async t => {
+	const db = new DatabaseSync(":memory:");
+	db.exec(`${workers}; CREATE TABLE entries(id INTEGER PRIMARY KEY, conversation_id INTEGER, commit_seq INTEGER, record TEXT)`);
+	const harness = { snapshot: (doc: unknown) => doc === LiveDoc ? {} : { items: [] } };
+	const state = {
+		root: 1,
+		rooms: [
+			{ id: 10, title: "Log Room", home: 1 },
+			{ id: 11, title: "Secret Room", home: 1 },
+		],
+		artifacts: [
+			{ id: 20, title: "UI Spec", home: 10 },
+			{ id: 30, title: "Private", home: 11 },
+		],
+	};
+	const { call, grant } = await fixture(t, homeFor(t), db, harness, () => state);
+	grant({ threads: [10, 20], observe: true });
+
+	// Exact canonical addresses and numeric IDs work together in projection=state threads filter.
+	const res = (await call({ projection: "state", threads: ["log-room/ui-spec", 10] })).structuredContent;
+	treeOutput.parse(res);
+	assert.deepEqual(res.threads.map((x: any) => ({ id: x.id, address: x.address })), [
+		{ id: 10, address: "log-room" },
+		{ id: 20, address: "log-room/ui-spec" },
+	]);
+
+	// Unauthorized slug and missing slug fail identically without leaking existence.
+	const unauth = await call({ projection: "state", threads: ["secret-room/private"] });
+	const missing = await call({ projection: "state", threads: ["secret-room/nope"] });
+	assert.equal(unauth.isError, true);
+	assert.deepEqual(unauth, missing);
+	// Fuzzy name and organ alias are rejected.
+	assert.equal((await call({ projection: "state", threads: ["UI Spec"] })).isError, true);
+	assert.equal((await call({ projection: "state", threads: ["core"] })).isError, true);
+
+	// Rename updates address immediately; old slug fails closed, numeric ID still works.
+	state.artifacts[0].title = "UI v2";
+	assert.equal((await call({ projection: "state", threads: ["log-room/ui-spec"] })).isError, true);
+	const renamed = (await call({ projection: "state", threads: ["log-room/ui-v2"] })).structuredContent;
+	assert.equal(renamed.threads[0].id, 20);
+	assert.equal(renamed.threads[0].address, "log-room/ui-v2");
+});
+
+test("thread_tree state filter never resolves a path through an ungranted ancestor, while numeric ids keep working", async t => {
+	const db = new DatabaseSync(":memory:");
+	db.exec(`${workers}; CREATE TABLE entries(id INTEGER PRIMARY KEY, conversation_id INTEGER, commit_seq INTEGER, record TEXT)`);
+	const harness = { snapshot: (doc: unknown) => doc === LiveDoc ? {} : { items: [] } };
+	const state = {
+		root: 1,
+		rooms: [{ id: 10, title: "Log Room", home: 1 }, { id: 11, title: "Secret Room", home: 1 }],
+		artifacts: [{ id: 20, title: "Final Paper", home: 11 }],
+	};
+	const { call, grant } = await fixture(t, homeFor(t), db, harness, () => state);
+	grant({ threads: [10, 20], observe: true });
+
+	const plain = (await call({})).structuredContent.threads;
+	assert.deepEqual(plain.find((x: any) => x.id === 20), { id: 20, title: "Final Paper", kind: "artifact" });
+
+	const hidden = await call({ projection: "state", threads: ["secret-room/final-paper"] });
+	assert.equal(hidden.isError, true);
+	assert.deepEqual(hidden, await call({ projection: "state", threads: ["wrong-room/final-paper"] }));
+	assert.deepEqual(hidden, await call({ projection: "state", threads: ["does-not-exist"] }));
+	assert.deepEqual(hidden, await call({ projection: "state", threads: ["/Main/Secret Room/Final Paper", 10] }));
+	assert.deepEqual(hidden, await call({ projection: "state", threads: [11] }));
+
+	for (const ref of [20, "20", " 20 "]) {
+		const res = (await call({ projection: "state", threads: [ref] })).structuredContent;
+		treeOutput.parse(res);
+		assert.deepEqual(res.threads.map((x: any) => ({ id: x.id, parent: x.parent, address: x.address })), [{ id: 20, parent: undefined, address: undefined }]);
+	}
+
+	state.artifacts[0].home = 10;
+	const back = (await call({ projection: "state", threads: ["log-room/final-paper"] })).structuredContent;
+	assert.deepEqual(back.threads.map((x: any) => ({ id: x.id, parent: x.parent, address: x.address })), [{ id: 20, parent: 10, address: "log-room/final-paper" }]);
+	assert.equal((await call({ projection: "state", threads: ["secret-room/final-paper"] })).isError, true);
+	assert.deepEqual((await call({})).structuredContent.threads.find((x: any) => x.id === 20),
+		{ id: 20, title: "Final Paper", kind: "artifact", parent: 10, address: "log-room/final-paper" });
+});

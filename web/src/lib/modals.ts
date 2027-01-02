@@ -10,6 +10,9 @@ import { useSyncExternalStore } from "react"
 import type { CelTarget } from "@/lib/cels"
 import { FOLDED, LESSONS, type Topic } from "@/lib/teach"
 import { REF } from "@/lib/instance"
+import { normalizeThreadAddress, parseThreadHash, parseThreadTarget, resolveThreadAddress, threadHashOf } from "./thread-hash.ts"
+
+export { normalizeThreadAddress, parseThreadHash, parseThreadTarget, resolveThreadAddress, threadHashOf }
 
 export type ToposTab = "organigram" | "timeweave" | "timewire" | "files"
 export type ToposFocus = "membrane" | "obligations" | "threads"
@@ -21,6 +24,7 @@ export type Modal =
   | { kind: "file"; path: string; line?: number; owner?: number } // ~/Ref is the Library; owner: beside that thread (#doc)
   | { kind: "artifacts"; focusId?: number }
   | { kind: "artifact"; id: number }
+  | { kind: "thread"; address: string }
   | { kind: "todos"; roomId?: number }
   | { kind: "todo"; id: string }
   | { kind: "system"; tab?: SystemTab }
@@ -52,7 +56,8 @@ export function hashOf(m: Modal): string {
     case "artifacts":
       return m.focusId ? `#files/${m.focusId}` : "#files"
     case "artifact":
-      return `#artifact/${m.id}`
+    case "thread":
+      return threadHashOf(m)
     case "todos":
       return m.roomId != null && Number.isInteger(m.roomId) && m.roomId > 0 ? `#todos/room/${m.roomId}` : "#todos"
     case "todo":
@@ -150,7 +155,8 @@ export function parse(hash: string): Modal | undefined {
     case "secrets":
       return arg ? undefined : { kind: m[1] }
     case "artifact":
-      return arg && /^\d+$/.test(arg) ? { kind: "artifact", id: Number(arg) } : undefined
+    case "thread":
+      return parseThreadTarget(arg)
     case "todo":
       return arg ? { kind: "todo", id: arg } : undefined
     case "explore":
@@ -305,6 +311,14 @@ export const closeAll = () => closeModal(stack.length)
 export function closeTo(k: number) {
   const i = stack.findIndex((e) => e.key === k)
   if (i >= 0) closeModal(stack.length - 1 - i)
+}
+
+// Replace one entry in place (e.g. resolving a slug-addressed #thread/<slug> to its canonical numeric id).
+export function replaceEntry(k: number, m: Modal) {
+  const i = stack.findIndex((e) => e.key === k)
+  if (i < 0) return
+  const hashes = stack.map((e, j) => (j === i ? hashOf(m) : e.hash))
+  write(hashes, base, false)
 }
 
 // Close one entry wherever it is (normally the top: only the top one gets Esc, a click outside or close).

@@ -311,7 +311,7 @@ test("isolated synthetic canary harness enforces fail-closed denial, scoped synt
 
 	// 2. Valid synthetic reads: thread_tree, history_search, entry_read return ONLY synthetic thread; ungranted/real thread IDs denied.
 	const tree = parseResult((await rpc(dotTok, "tools/call", { name: "thread_tree", arguments: {} })).raw).structuredContent;
-	assert.deepEqual(tree.threads, [{ id: canary.syntheticThreadId, title: "Synthetic MCP Canary", kind: "room" }]);
+	assert.deepEqual(tree.threads, [{ id: canary.syntheticThreadId, title: "Synthetic MCP Canary", kind: "room", address: "synthetic-mcp-canary" }]);
 
 	const search = parseResult((await rpc(museTok, "tools/call", {
 		name: "history_search", arguments: { thread: canary.syntheticThreadId, query: "Synthetic MCP canary" },

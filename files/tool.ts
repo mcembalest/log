@@ -24,6 +24,11 @@ import { BINARY, canonicalPath, fileInfo, ingestSoon, OUTSIDE, writable, writeTh
 import { droppedNotes, notesGuard, type DroppedNotes } from "./notes.ts";
 import { post } from "../harness/mail.ts";
 import { checkRefs, refsLine } from "../harness/refs.ts";
+import { ORGANS } from "../server/organs.ts";
+import { organAliases, resolveAddress } from "./address.ts";
+
+// Organ names threads can address (core, ui, todos, library, log-room, ...), from this instance's organs config.
+export const ORGAN_ALIASES: Record<string, number> = organAliases(ORGANS);
 
 type FileInfoResult = Awaited<ReturnType<typeof fileInfo>>;
 
@@ -311,8 +316,8 @@ export const artifactTool = defineTool({
 		required: ["action"],
 		properties: {
 			action: { anyOf: ACTIONS.map((s) => ({ type: "string", const: s })) },
-			id: { type: "string", description: "the artifact's or room's id" },
-			room: { type: "string", description: "create/room: the home of the new thing; move: the new home; list: which room (default: your own)" },
+			id: { type: "string", description: "the artifact's or room's id, or its address (e.g. 'log-room/ui')" },
+			room: { type: "string", description: "create/room: the home of the new thing; move: the new home; list: which room (default: your own); an id, address or name" },
 			title: { type: "string", description: "create: a short name; update: a new name" },
 			path: { type: "string", description: "create: open this file as the artifact (absolute or ~/...); update: move the artifact's file there, or give a file-less artifact its file there (written with the newest version)" },
 			base: { type: "number", description: "update: the version this change was made from (checked before any mutation on both in-memory and file-backed artifacts)" },
@@ -347,10 +352,17 @@ export const artifactTool = defineTool({
 		const args = rawArgs as ArtifactToolArgs;
 		const as = api.conversationId;
 		const index = async (): Promise<ArtifactIndexDoc> => (await api.snapshot(ArtifactIndex, context)) ?? { items: [], rooms: [] };
+		// A room argument given as an address, alias or name becomes its numeric id here; empty and numeric ones pass
+		// through unchanged, so their defaults and errors ("no room <id>") stay exactly as they were.
+		const roomIn = async (raw: unknown): Promise<number | string | undefined> => {
+			if (raw === undefined || raw === null || raw === "" || typeof raw === "number" || /^\d+$/.test(String(raw).trim())) return raw as any;
+			return roomArg(await index(), String(raw), as, ORGAN_ALIASES);
+		};
+		const room = ["create", "room", "move", "list"].includes(String(args.action)) ? await roomIn(args.room) : args.room;
 		if (args.action === "create") {
 			const { model } = await api.agent(context);
 			const file = args.path ? await fileInfo(args.path) : undefined;
-			const a = await api.commit(async (tx) => createIn(tx, { ...args, file, message: await askingMessage(tx, as), from: as, writer: { kind: "thread", id: as }, as, call: api.callId, model }), context);
+			const a = await api.commit(async (tx) => createIn(tx, { ...args, room, file, message: await askingMessage(tx, as), from: as, writer: { kind: "thread", id: as }, as, call: api.callId, model }), context);
 			await api.details({ artifact: a as any }, context);
 			if (args.panel === true && !a.existed) told(as, await api.commit((tx) => dress(tx, as, { put: { where: "top", artifact: a.id, ...(args.height && { height: args.height }) } }), context));
 			const where = a.path ? ` (the file ${a.path}${a.readOnly ? ", read-only" : ""})` : "";
@@ -360,7 +372,7 @@ export const artifactTool = defineTool({
 		}
 		if (args.action === "room") {
 			const { model } = await api.agent(context);
-			const r = await api.commit(async (tx) => roomCreateIn(tx, { ...args, as, model, call: api.callId }), context);
+			const r = await api.commit(async (tx) => roomCreateIn(tx, { ...args, room, as, model, call: api.callId }), context);
 			await api.details({ artifact: { id: r.id, title: r.title, room: true } }, context);
 			return { output: [{ type: "text", text: `Created room ${r.id} "${r.title}" in ${nameOf(await index(), r.home)}. It has its own thread; put things in it with create {room: ${r.id}} or move.` }] };
 		}
@@ -379,7 +391,7 @@ export const artifactTool = defineTool({
 		}
 		if (args.action === "list") {
 			const ix = await index();
-			return { output: [{ type: "text", text: listText(ix, roomArg(ix, args.room, as)) }] };
+			return { output: [{ type: "text", text: listText(ix, roomArg(ix, room, as)) }] };
 		}
 		if (args.action === "flag") {
 			// Straight to the main chat, which makes it a gated todo (a todo another thread owns: to its owner).
@@ -392,9 +404,11 @@ export const artifactTool = defineTool({
 		if (args.action === "tell") {
 			return await executeTell({ to: args.id, text: args.text, kind: args.kind, refs: args.refs, now: args.now, steer: args.steer }, api, context);
 		}
-		const id = idOf(args.id)!;
+		// An id given as an address ("log-room/ui") or organ alias ("core") becomes its numeric id; numeric ids, and
+		// anything that is neither, pass through as before (so "no artifact <x>" and the like read the same).
+		const id = typeof args.id === "string" && !/^\d+$/.test(args.id.trim()) ? (resolveAddress(await index(), args.id, ORGAN_ALIASES) ?? idOf(args.id)!) : idOf(args.id)!;
 		if (args.action === "move") {
-			const said = await api.commit(async (tx) => roomActIn(tx, args.action, { id, room: args.room, as }), context);
+			const said = await api.commit(async (tx) => roomActIn(tx, args.action, { id, room, as }), context);
 			return { output: [{ type: "text", text: said }] };
 		}
 		if (args.action === "read") {
@@ -443,7 +457,7 @@ export const executeTell = async (
 	args: { to?: string | number; text?: string; kind?: string; refs?: string[]; now?: boolean; steer?: boolean },
 	api: any,
 	context: any,
-	opts: { home?: string } = {},
+	opts: { home?: string; aliases?: Record<string, number> } = {},
 ) => {
 	const as = api.conversationId as number;
 	const home = opts.home ?? logHome();
@@ -460,7 +474,7 @@ export const executeTell = async (
 		title = thingOf(ix, id)?.title ?? existingPin.title ?? (id === ix.root ? "Main chat" : `thread ${id}`);
 		requestId = typeof existingPin.requestId === "string" && existingPin.requestId ? existingPin.requestId : undefined;
 	} else {
-		const resolved = resolveTargetInfo(ix, args.to);
+		const resolved = resolveTargetInfo(ix, args.to, opts.aliases ?? ORGAN_ALIASES);
 		id = resolved.id;
 		title = resolved.title;
 		requestId = typeof api.callId === "string" && api.callId ? `tell:${as}:${api.callId}` : undefined;
@@ -536,7 +550,8 @@ export const tellTool = defineTool({
 	name: "tell",
 	subject: (args: any) => ({ to: String(args?.to ?? ""), ...(args?.kind ? { kind: String(args.kind) } : {}), ...(args?.steer ? { steer: true } : {}) }),
 	description:
-		"Send a message to another thread by name or id (e.g. to: 'codemode', 'ui', 'core', 'library', or '267519'). " +
+		"Send a message to another thread by address, name or id (e.g. to: 'log-room/ui', 'codemode/figures', 'core', 'library', or '267519'). " +
+		"An address is the thread's room path in kebab-case ('main' is the main chat; artifact list shows each one's); organ names (core, ui, todos, workers, memory, library, usage, artifacts, mesh, log-room) work too. " +
 		"Routine tells queue as follow-up if the target is busy (no mid-turn context shift) or mail for next wake if idle. " +
 		"Pass now: true to wake an idle thread immediately; pass steer: true only for explicit urgent corrections that must steer a busy target mid-turn. " +
 		"Defaults to kind: 'fyi'; use 'ask' (wants answer/action) or 'report' (says what was done), plus optional refs.",
@@ -544,7 +559,7 @@ export const tellTool = defineTool({
 		type: "object",
 		required: ["to", "text"],
 		properties: {
-			to: { type: "string", description: "Target thread name (e.g. 'codemode', 'ui', 'core', 'library') or numeric thread id" },
+			to: { type: "string", description: "Target thread: an address ('log-room/ui', 'codemode/figures', 'main'), an organ name ('core', 'ui', 'library'), a name ('codemode'), or numeric thread id" },
 			text: { type: "string", description: "Message for the target thread" },
 			kind: { type: "string", enum: ["ask", "report", "fyi"], description: "ask | report | fyi (default: fyi)" },
 			refs: { type: "array", items: { type: "string" }, description: "Verifiable refs: commit:<hash>[@<repo>], entry:<id>, todo:<id>, path:<file>, artifact:<id>" },

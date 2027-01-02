@@ -34,6 +34,7 @@ import { Clothes, dress, onClothes, prune, told } from "./clothes.ts";
 import { del as stateDel, entries as stateEntries } from "../server/state.ts";
 import { makeRenderer } from "./render.ts";
 import { deleteIn, flagEnv, flagNotes, flagUp, httpWriter, idOf, migrateRooms, nameOf, roomActIn, roomCreateIn, version, writerText } from "./folders.ts";
+import { addressMap } from "./address.ts";
 import { Artifact, ArtifactIndex, thirdInput, type ArtifactDoc, type ArtifactEntry, type ArtifactVersion, type ArtifactWriter, type RoomEntry } from "./docs.ts";
 import { inRepo, outsideWriter, RECHECK } from "./writers.ts";
 import { droppedNotes, notesGuard, restoreNotes } from "./notes.ts";
@@ -271,7 +272,14 @@ export const startArtifacts = async ({
 	// the list always (with what this stream has open), and the open artifact's thread and versions.
 	const clients = new Set<Client>(); // { res, view, open }
 	const write = (res: ServerResponse, event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`);
-	const listEvent = (open?: number) => ({ type: "artifact:list", artifacts: index, rooms, open: open ?? null });
+	const withAddresses = () => {
+		const at = addressMap({ root: root.id, rooms, items: index }).byId;
+		return {
+			rooms: rooms.map((r) => ({ ...r, address: at.get(r.id) ?? String(r.id) })),
+			artifacts: index.map((i) => ({ ...i, address: at.get(i.id) ?? String(i.id) })),
+		};
+	};
+	const listEvent = (open?: number) => ({ type: "artifact:list", ...withAddresses(), open: open ?? null });
 	const indexWatch = await harness.watchDoc(ArtifactIndex, ctx);
 	let seen: Map<number, { version: number; path?: string }> | undefined;
 	indexWatch.start(async (call: any) => {
@@ -513,7 +521,7 @@ export const startArtifacts = async ({
 				return res.writeHead(400, { "content-type": "text/plain" }).end(errMsg(e)), true;
 			}
 		}
-		if (p === "/api/artifacts") return json(req, res, index), true;
+		if (p === "/api/artifacts") return json(req, res, withAddresses().artifacts), true;
 		// A thread's clothes (clothes.ts): GET ?thread=ID; POST {thread, put | take} to update or take a garment off.
 		if (p === "/api/clothes" && req.method === "GET") return json(req, res, prune((await harness.snapshot(Clothes, Number(url.searchParams.get("thread")) || root.id, ctx).catch(() => undefined)) ?? { garments: [] })), true;
 		if (p === "/api/clothes" && req.method === "POST") {
@@ -526,7 +534,7 @@ export const startArtifacts = async ({
 				return res.writeHead(400, { "content-type": "text/plain" }).end(errMsg(e)), true;
 			}
 		}
-		if (p === "/api/rooms" && req.method === "GET") return json(req, res, { root: root.id, rooms, artifacts: index }), true;
+		if (p === "/api/rooms" && req.method === "GET") return json(req, res, { root: root.id, ...withAddresses() }), true;
 		if (p === "/api/rooms" && req.method === "POST") {
 			// Rooms without a model call, as the user: {action: room|rename|move|delete, id, room, title}, and
 			// flag {from, text} (as if the thread `from` flagged it).
