@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { harnessText, memoryText, preambleText, rexcelText, threadShellEnv } from "./prompt.ts";
+import { harnessText, latentText, memoryText, preambleText, PROMPT_BUDGET, repeatedGuidance, rexcelText, sectionSizes, threadShellEnv } from "./prompt.ts";
 import { fkitPathEntries, fkitRoot, placePath } from "../server/places.ts";
 import { bashCap } from "./codemode.ts";
 import { compactionText, threadTodos } from "./compaction.ts";
@@ -97,6 +97,38 @@ test("automatic context removes proven duplicate boilerplate while preserving ev
 	}
 	assert.match(pre, /Apply corrections and stops only to the intended work/);
 });
+
+test("static prompt sections stay within their character budget and never repeat guidance", withHome((home) => {
+	const dbPath = join(home, "log.sqlite");
+	// Dynamic parts (model line, live Config, cwd) are measured out, so the ceiling tracks the rules themselves.
+	const harness = harnessText({
+		agent: { model: "synthetic-model" },
+		harnesses: { describe: () => "Model: synthetic." },
+		dbPath,
+		PORT: 4747,
+		LAUNCHD: true,
+		SERVER_LABEL: "test.log.server",
+		home,
+		fkit: true,
+	}).replace(`Started in ${process.cwd()}. `, "").replace(/Config: .*?(?=People see)/, "");
+	const sections = { preamble: preambleText(), rexcel: rexcelText(), harness, memory: memoryText("/log/log.sqlite"), latent: latentText() };
+	const { sizes, total, over } = sectionSizes(sections);
+	assert.deepEqual(over, [], `over budget: ${JSON.stringify({ ...sizes, total })} vs ${JSON.stringify(PROMPT_BUDGET)}`);
+	assert.ok(total <= 5_550, `static prompt grew to ${total} chars`);
+	assert.deepEqual(repeatedGuidance(sections, 6), []);
+	// The check itself catches a rule pasted into a second section.
+	assert.notDeepEqual(repeatedGuidance({ ...sections, latent: `${sections.latent} ${sections.preamble}` }, 6), []);
+	assert.deepEqual(sectionSizes({ harness: "x".repeat(PROMPT_BUDGET.harness + 1) }).over, ["harness"]);
+
+	// Load-bearing contracts survive the diet.
+	for (const re of [/Be brief\./, /Answer status questions without restarting work/, /Ask only for decisions/]) assert.match(sections.preamble, re);
+	for (const re of [/job_submit/, /--key STAGE-VERSION/, /--heavy/, /--after JOB/, /--uncontained/, /rexcel land JOB/, /rexcel status JOB/, /rexcel log JOB/, /rexcel stop JOB/, /reply\|answer\|resume/, /Rex session `rexcel`/, /owner verifies/])
+		assert.match(sections.rexcel, re);
+	for (const re of [/not tool output: report/, /\\\(\.\.\.\\\)/, /single \$ is plain/, /touch-action: none/, /window\.log/, /mobile-first/, /never print/, /launchd \(test\.log\.server\)/, /Restarting Rex/, /passive views/, /never bounce routine work/, /`organ`/, /`deployGate`/, /Never guess external PR ownership/, /codemode/, /call the tool directly/, /fk why/])
+		assert.match(sections.harness, re);
+	for (const re of [/log\.user/, /pi\.compaction/, /\[memory\] correct the context: /, /node memory\/pins\.ts add/, /tools\.incident/]) assert.match(sections.memory, re);
+	for (const re of [/exactly `·`/, /Never answer the user's own message with `·`/]) assert.match(sections.latent, re);
+}));
 
 test(
 	"long interrupted replay with simultaneous research, writing, and engineering intentions preserves narrow corrections without overwriting sibling tracks",
