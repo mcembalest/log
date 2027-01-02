@@ -7540,7 +7540,7 @@ At most 4 classify/generateImages calls run at once; more wait.</p><p class="met
     &quot;action&quot;
   ],
   &quot;additionalProperties&quot;: false
-}</code></pre></div></details></article><article><h2 id="native-observe"><a href="#native-observe">observe</a></h2><p>Live Log snapshot (prefer over shell polling): omit all for default snapshot, or select threads/workers (true for active/blocked/recent, or up to 8 IDs), release (git/live SHA), congestion (counts + blockedIds/askIds), orphans. Check partial.</p><p class="meta">tools</p><details><summary>Input schema</summary><div class="snippet"><div>JSON Schema<button type="button" data-copy>Copy</button></div><pre><code>{
+}</code></pre></div></details></article><article><h2 id="native-observe"><a href="#native-observe">observe</a></h2><p>Live Log snapshot (prefer over shell polling): omit all for default snapshot, or select threads/workers (true for active/blocked/recent, or up to 8 IDs), release (git/live SHA), congestion (counts + blockedIds/askIds), orphans, mail (bounded read-only mailbox summary, no bodies). Check partial.</p><p class="meta">tools</p><details><summary>Input schema</summary><div class="snippet"><div>JSON Schema<button type="button" data-copy>Copy</button></div><pre><code>{
   &quot;type&quot;: &quot;object&quot;,
   &quot;additionalProperties&quot;: false,
   &quot;properties&quot;: {
@@ -7579,6 +7579,9 @@ At most 4 classify/generateImages calls run at once; more wait.</p><p class="met
       &quot;type&quot;: &quot;boolean&quot;
     },
     &quot;orphans&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;mail&quot;: {
       &quot;type&quot;: &quot;boolean&quot;
     }
   }
