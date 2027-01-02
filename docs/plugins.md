@@ -8,7 +8,7 @@ Log is a small Kernel with swappable Plugins. The Kernel (`log.ts` and `server/`
 import { defineServerPlugin } from "./server/plugins.ts";
 
 export default defineServerPlugin({
-	name: "notes",                 // the id LOG_PLUGINS and system.plugins match, case-insensitively
+	name: "notes",                 // the id (pluginId: trimmed, lower-cased) LOG_PLUGINS and system.plugins match
 	kind: "local",                 // "standard": ships with public Log; "local": an instance's own plugin
 	description: "Quick notes panel",
 	version: "1.0.0",
@@ -72,7 +72,10 @@ The Plugins page shows a refused declaration read-only, marked "declared, not li
 
 - `manifests()`: frozen public metadata for each enabled plugin (name, required, kind, description, version, ui, docThread and setting paths). It never includes handlers, context or secrets. `/api/config` returns it as `plugins`.
 - `configSchemas()`: each enabled plugin's declared settings, by plugin name, as frozen JSON copies with validators removed. `/api/config` returns it as `pluginSchemas`.
-- `status()` and `failed()`: whether each plugin started, with its error and extension names. `/api/health` reports these, and `/api/config` returns `status()` as `pluginStatuses`.
+- `status()` and `failed()`: whether each plugin started, with its error and extension names. `failed()` also lists rejected registrations (below). `/api/health` reports these, and `/api/config` returns `status()` as `pluginStatuses`.
+- `discovery()`: every plugin id once, with its `state`. The states are `active`, `failed`, `pending` (not started yet), `disabled`, `restart-required` (the live selection differs from the one this run started with, and the running set stays until a restart), `removed` (named by the selection but no longer registered) and `rejected`. Each entry also says whether the plugin is `running` and `selected`, and lists the setting paths config registered for it. `manifests()`, `configSchemas()` and `status()` describe exactly the plugins enabled at start; `names()` and dispatch describe exactly the running ones.
+
+**One id, one plugin.** A plugin's id is `pluginId(name)`: the name trimmed and lower-cased, so `"Foo"`, `"foo"` and `" foo "` are one id. `register` admits only the first registration of an id. It rejects a later one at registration, before any `setup` runs, whether the first is enabled, disabled or fails. It also rejects an empty id, and a plugin that declares operations the Kernel did not admit. An id held by a Kernel-admitted operation instance is reserved for that instance, whatever the registration order. A rejected plugin is never set up and never appears in `manifests()` or `configSchemas()`. It appears only in `failed()` and `discovery()`. If it is `required`, `start` throws before any setup. `declaredConfigSchemas(list, operationPlugins)` applies the same rule, so config never registers one plugin's settings for an id while the registry runs another.
 
 Each of the three is read separately on every `/api/config` request, so a registry that throws leaves out only its own part. The contact card's Plugins page (`web/src/components/settings/PluginsView.tsx`) lists them. An optional plugin named in `system.plugins`' options gets a switch. Each plugin opens to its declared settings: a live control for each registered setting, and a read-only declaration for any setting the config refused. The activity snapshot (`/api/activity`) lists the registered plugins too, and falls back to the bundled options only when none are registered.
 - `handleOwnAuth()`: what `log.ts` calls before `frontDoor`. It runs only the plugin that declared the request's path in `ownAuth`, and returns false when none did.
@@ -85,7 +88,7 @@ Each of the three is read separately on every `/api/config` request, so a regist
 - an `ownAuth` path another plugin already owns, so each such path has exactly one owner;
 - a `routes` entry that overlaps another plugin's (or another of its own): some request matches both. Methods overlap when either takes any method or both name the same one; paths when two exact paths are equal, one prefix starts with the other, or an exact path lies under a prefix. This is checked before `setup` runs.
 - a route, `ownAuth` path or operation path on a Kernel route (`KERNEL_RESERVED_ROUTES`: health, config, auth, events and session routes, todos, tools, `/api/file`, `/api/dir`, `/api/upload`, `/media/*` and the like);
-- a name (any case) a started plugin already has, a `configSchema` key another plugin declared, or an extension tool name another plugin's extensions provide;
+- a `configSchema` key an earlier admitted plugin declared (on or off, started or not, as config decides), or an extension tool name another plugin's extensions provide;
 - any ambiguity with a declared operation, described below.
 
 ## Declared operations (pilot)

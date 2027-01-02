@@ -1,7 +1,8 @@
 // Plugin seam for log.ts: the Kernel. Standard and local plugins (e.g. plugins/personal.ts) register here through one
 // contract (defineServerPlugin); core stays plugin-free and names none of them. A plugin may declare public manifest
 // metadata (kind, description, version, configSchema, ui, docThread), exposed via `manifests()` / `configSchemas()`
-// without handlers or secrets. See docs/plugins.md.
+// without handlers or secrets. One plugin per id (pluginId: trimmed, lower-cased), decided at registration before any
+// setup; discovery() reports every id's state (active, failed, disabled, restart-required, removed, rejected). See docs/plugins.md.
 // Each plugin is fault-isolated on startup and request handling unless `required: true`; failed plugins are surfaced
 // via `status()` / `failed()` (and `/api/health`) rather than taking down the server. Plugins may also contribute
 // Pi Durable `Extension`s (tools, hooks, namespaces, prompt sections) via `extensions`.
@@ -118,9 +119,53 @@ type StartedPlugin = {
 	stop?: () => void | Promise<void>;
 };
 
+// A plugin's lifecycle state as discovery() reports it, one per plugin id:
+//   active: enabled at start and running. failed: enabled at start, refused or its setup threw (see error).
+//   pending: enabled, start() not yet run. disabled: not selected (LOG_PLUGINS / system.plugins), then or now.
+//   restart-required: the current selection differs from the one this run started with; the running set stays
+//     until restart (`running` says whether it runs now, `selected` whether it will after a restart).
+//   removed: named by the selection but no plugin with that id is registered any more.
+//   rejected: a registration that can't hold its id (see idRejection: empty, a later duplicate, unadmitted operations,
+//     or an id reserved by the Kernel's admitted instance): never set up, never in manifests/configSchemas/
+//     declaredConfigSchemas, surfaced only here and in failed().
+export type PluginState = "active" | "failed" | "pending" | "disabled" | "restart-required" | "removed" | "rejected";
+
+export type PluginDiscovery = {
+	id: string;
+	name: string;
+	state: PluginState;
+	running: boolean;
+	selected: boolean;
+	// The setting paths this id owns in config (what declaredConfigSchemas registers for it): none for rejected/removed.
+	settings: string[];
+	error?: string;
+	duplicateOf?: string;
+	required?: boolean;
+	kind?: PluginKind;
+	description?: string;
+};
+
 type BoundOperation = { op: OperationDecl; plugin: string; handle: PluginRouteHandler };
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+// A plugin's canonical id, the one rule used everywhere a plugin is named: selection (LOG_PLUGINS, system.plugins),
+// uniqueness, settings ownership and discovery. Trimmed and lower-cased, so "Foo", "foo" and " foo " are one plugin.
+export const pluginId = (name: unknown): string => String(name ?? "").trim().toLowerCase();
+
+// Why a registration can't hold its id, or undefined when it can (the one rule the registry and declaredConfigSchemas
+// share, so they always pick the same winner): an empty id; operations the Kernel did not admit (`operationPlugins`
+// is the Kernel's exact instances) - such a plugin holds no id, so a same-name imposter never displaces the real one;
+// an id a Kernel-admitted instance holds, whatever the order; or an id an earlier registration (`holder`) holds.
+const idRejection = (plugin: LogPlugin<any>, holder: LogPlugin<any> | undefined, operationPlugins: readonly LogPlugin<any>[]): { error: string; duplicateOf?: string } | undefined => {
+	const id = pluginId(plugin?.name);
+	if (!id) return { error: `plugin id ${JSON.stringify(String(plugin?.name ?? ""))} is empty` };
+	if (plugin.operations?.length && !operationPlugins.includes(plugin)) return { error: "declared operations are not admitted by the Kernel" };
+	const kernel = operationPlugins.find((k) => k !== plugin && pluginId(k.name) === id);
+	if (kernel) return { error: `plugin id ${id} is reserved by the Kernel's admitted plugin ${kernel.name}`, duplicateOf: kernel.name };
+	if (holder) return { error: `plugin id ${id} (${JSON.stringify(plugin.name)}) is already registered by plugin ${holder.name}`, duplicateOf: holder.name };
+	return undefined;
+};
 
 // One typed contract for standard and local plugins: returns the spec as given, so `kind`, `configSchema` and the
 // setup context type-check where the plugin is written.
@@ -129,9 +174,17 @@ export const defineServerPlugin = <Ctx extends Record<string, unknown> = PluginS
 // Each listed plugin's settings as declared (validators kept), by plugin name: what log.ts registers with config.ts
 // (registerPluginSchema) so they are live, validated settings. Every installed plugin, on or off, so turning one off
 // never makes its kept overrides unreadable.
-export const declaredConfigSchemas = (list: readonly LogPlugin<any>[]): Record<string, Record<string, SettingDef>> => {
+// Each id's winner is exactly the one createPluginRegistry admits (give it the same `operationPlugins`): a rejected
+// registration contributes nothing here even when the winner declares no settings, so config and the registry
+// never pick different winners.
+export const declaredConfigSchemas = (list: readonly LogPlugin<any>[], operationPlugins: readonly LogPlugin<any>[] = []): Record<string, Record<string, SettingDef>> => {
 	const out: Record<string, Record<string, SettingDef>> = {};
-	for (const p of list) if (p.configSchema && Object.keys(p.configSchema).length && !Object.hasOwn(out, p.name)) out[p.name] = { ...p.configSchema };
+	const held = new Map<string, LogPlugin<any>>();
+	for (const p of list) {
+		if (idRejection(p, held.get(pluginId(p.name)), operationPlugins)) continue;
+		held.set(pluginId(p.name), p);
+		if (p.configSchema && Object.keys(p.configSchema).length) out[p.name] = { ...p.configSchema };
+	}
 	return out;
 };
 
@@ -228,10 +281,16 @@ const statusMeta = (p: LogPlugin<any>): Pick<PluginStatus, "kind" | "description
 	...(p.description !== undefined && { description: p.description }),
 });
 
+// `enabled`: the selection this run starts with (fixed for its life). `selected`: the selection now, read by
+// discovery() to tell restart-required plugins apart; by default the live LOG_PLUGINS / system.plugins when
+// `enabled` is defaulted too, otherwise `enabled` itself.
 export const createPluginRegistry = <Ctx extends Record<string, unknown> = PluginSetupContext>({
-	enabled = parsePluginFilter(),
+	enabled: enabledArg,
+	selected: selectedArg,
 	operationPlugins = [],
-}: { enabled?: PluginFilter; operationPlugins?: readonly LogPlugin<Ctx>[] } = {}) => {
+}: { enabled?: PluginFilter; selected?: () => PluginFilter; operationPlugins?: readonly LogPlugin<Ctx>[] } = {}) => {
+	const enabled = enabledArg ?? parsePluginFilter();
+	const selected = selectedArg ?? (enabledArg === undefined ? () => parsePluginFilter() : () => enabled);
 	// Early dispatch precedes the Kernel's existing routes. Admission is by the exact plugin instance
 	// selected by the Kernel, not by a name/kind another plugin could reuse. Snapshot validated data
 	// before any plugin setup, including its arrays; setup cannot change previously checked paths.
@@ -240,17 +299,38 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 		try { admitted.set(plugin, { ops: (plugin.operations ?? []).map(defineOperation) }); }
 		catch (e) { admitted.set(plugin, { error: errorMessage(e) }); }
 	}
+	// Every registration in order, each with its canonical id. Only the first of an id is admitted; a later one is
+	// rejected here, at registration, so before any setup() runs and never as a second candidate for the same id.
+	type Registration = { plugin: LogPlugin<Ctx>; id: string; on: boolean; rejected?: { error: string; duplicateOf?: string } };
+	const registrations: Registration[] = [];
+	const admittedIds = new Map<string, Registration>();
+	// The enabled, admitted plugins: the running selection, in registration order.
 	const plugins: LogPlugin<Ctx>[] = [];
 	const started: StartedPlugin[] = [];
 	const statuses: PluginStatus[] = [];
+	const statusById = new Map<string, PluginStatus>();
+	const startedIds = new Set<string>();
 	// Every started operation's paths (canonical and aliases), each to its one bound handler.
 	const operations = new Map<string, BoundOperation>();
-	const on = (name: string) => enabled.all || enabled.names.has(String(name).toLowerCase());
+	const selects = (f: PluginFilter, id: string) => f.all || f.names.has(id);
 
 	const register = (plugin: LogPlugin<Ctx>) => {
-		if (on(plugin.name)) plugins.push(plugin);
+		const id = pluginId(plugin?.name);
+		const on = !!id && selects(enabled, id);
+		const rejected = idRejection(plugin, admittedIds.get(id)?.plugin, operationPlugins);
+		if (rejected) {
+			registrations.push({ plugin, id, on, rejected });
+			console.error(`plugin ${String(plugin?.name ?? "")}: rejected: ${rejected.error}`);
+		} else {
+			const reg: Registration = { plugin, id, on };
+			registrations.push(reg);
+			admittedIds.set(id, reg);
+			if (on) plugins.push(plugin);
+		}
 		return api;
 	};
+	const rejections = (): PluginStatus[] =>
+		registrations.filter((r) => r.rejected).map((r) => ({ name: String(r.plugin?.name ?? ""), ok: false, error: r.rejected!.error, extensions: [], ...statusMeta(r.plugin) }));
 	const schemas = (): Record<string, Record<string, SettingDef>> => {
 		const out: Record<string, Record<string, SettingDef>> = {};
 		for (const p of plugins) {
@@ -279,21 +359,24 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 			return api;
 		},
 		start(ctx: Ctx) {
+			// Fail fast, before any setup: a required plugin that lost its id to another can't be the one that runs.
+			const lost = registrations.find((r) => r.rejected && r.plugin?.required);
+			if (lost) throw new Error(`plugin ${lost.plugin.name}: ${lost.rejected!.error}`);
 			for (const plugin of plugins) {
+				const id = pluginId(plugin.name);
 				try {
 					// Operations are admitted by the Kernel's exact plugin instance (checked below, before setup).
+					// (A plugin declaring operations without admission was already rejected at registration.)
 					const admission = admitted.get(plugin);
-					if (!admission && plugin.operations?.length) throw new Error("declared operations are not admitted by the Kernel");
 					if (admission && "error" in admission) throw new Error(`operation refused: ${admission.error}`);
-					// One id per plugin: a name (any case) a started plugin already holds is refused. (A refused plugin
-					// holds none, so a same-name imposter refused above never displaces the real one.)
-					const id = String(plugin.name).toLowerCase();
-					if (started.some((p) => p.name.toLowerCase() === id)) throw new Error(`plugin id ${plugin.name} is already registered`);
-					// Each declared setting has one owner.
+					// One plugin per id is guaranteed by register(). Each declared setting has one owner: the first
+					// admitted plugin (on or off, started or not) declaring it, as config's registerPluginSchema decides
+					// from declaredConfigSchemas, so the registry never runs a plugin whose setting config gave another.
 					const settings = Object.keys(plugin.configSchema ?? {});
+					const earlier = registrations.slice(0, registrations.indexOf(admittedIds.get(id)!)).filter((r) => !r.rejected);
 					for (const key of settings) {
-						const other = started.find((p) => p.settings.includes(key));
-						if (other) throw new Error(`setting ${key} already declared by plugin ${other.name}`);
+						const other = earlier.find((r) => Object.hasOwn(r.plugin.configSchema ?? {}, key));
+						if (other) throw new Error(`setting ${key} already declared by plugin ${other.plugin.name}`);
 					}
 					// Route claims are declared up front, so a collision is refused before setup runs: any (method, path)
 					// both would answer, whether exact paths, nested prefixes or an exact path under a prefix.
@@ -378,10 +461,15 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 						stop: r.stop,
 					});
 					for (const op of ops) for (const path of operationPaths(op)) operations.set(path, { op, plugin: plugin.name, handle: bound[op.id]! });
-					statuses.push({ name: plugin.name, ok: true, extensions: extensions.map((e) => e.name), ...statusMeta(plugin) });
+					startedIds.add(id);
+					const s: PluginStatus = { name: plugin.name, ok: true, extensions: extensions.map((e) => e.name), ...statusMeta(plugin) };
+					statuses.push(s);
+					statusById.set(id, s);
 				} catch (e) {
 					const message = errorMessage(e);
-					statuses.push({ name: plugin.name, ok: false, error: message, extensions: [], ...statusMeta(plugin) });
+					const s: PluginStatus = { name: plugin.name, ok: false, error: message, extensions: [], ...statusMeta(plugin) };
+					statuses.push(s);
+					statusById.set(id, s);
 					console.error(`plugin ${plugin.name}: setup failed: ${message}`);
 					if (plugin.required) throw e;
 				}
@@ -442,7 +530,41 @@ export const createPluginRegistry = <Ctx extends Record<string, unknown> = Plugi
 		configSchemas: schemas,
 		extensions: (): Extension[] => started.flatMap((p) => p.extensions),
 		status: (): PluginStatus[] => statuses.map((s) => ({ ...s, extensions: [...s.extensions] })),
-		failed: (): PluginStatus[] => statuses.filter((s) => !s.ok).map((s) => ({ ...s, extensions: [] })),
+		// Plugins that are not running though selected: rejected registrations (duplicate or empty id) first, then
+		// those refused or failing at start. Exactly discovery()'s rejected entries plus its enabled-at-start failures.
+		failed: (): PluginStatus[] => [...rejections(), ...statuses.filter((s) => !s.ok).map((s) => ({ ...s, extensions: [] }))],
+		// Every plugin id this registry knows, once each, with its state (see PluginState): admitted registrations in
+		// order, then rejected ones, then ids the selection names that no plugin registers. manifests(), configSchemas()
+		// and status() cover exactly the entries that were enabled at start (active, failed, pending, and
+		// restart-required with running or an error); names() exactly the running ones.
+		discovery: (): PluginDiscovery[] => {
+			const now = selected();
+			const out: PluginDiscovery[] = [];
+			const meta = (p: LogPlugin<any>) => ({ ...(p.required && { required: true }), ...statusMeta(p) });
+			for (const r of registrations) {
+				if (r.rejected) continue;
+				const sel = selects(now, r.id);
+				const status = statusById.get(r.id);
+				const state: PluginState = r.on !== sel ? "restart-required" : !r.on ? "disabled" : !status ? "pending" : status.ok ? "active" : "failed";
+				out.push({
+					id: r.id, name: r.plugin.name, state, running: startedIds.has(r.id), selected: sel,
+					settings: Object.keys(r.plugin.configSchema ?? {}),
+					...(status?.error !== undefined && { error: status.error }),
+					...meta(r.plugin),
+				});
+			}
+			for (const r of registrations) {
+				if (!r.rejected) continue;
+				out.push({
+					id: r.id, name: String(r.plugin.name ?? ""), state: "rejected", running: false, selected: !!r.id && selects(now, r.id), settings: [],
+					error: r.rejected.error, ...(r.rejected.duplicateOf !== undefined && { duplicateOf: r.rejected.duplicateOf }), ...meta(r.plugin),
+				});
+			}
+			const gone = new Set<string>();
+			for (const f of [enabled, now]) for (const id of f.names) if (!admittedIds.has(id)) gone.add(id);
+			for (const id of gone) out.push({ id, name: id, state: "removed", running: false, selected: selects(now, id), settings: [] });
+			return out;
+		},
 		async stop(): Promise<void> {
 			for (const p of started) {
 				try {

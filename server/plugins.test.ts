@@ -8,7 +8,7 @@ import { allPluginsListed, change, pluginConf, registerPluginSchema, SCHEMA, unr
 import type { SettingDef } from "./config.ts";
 import { CUSTODIAN_ROUTES } from "./custodian-plugin.ts";
 import { LIBRARY_ROUTES } from "./library-plugin.ts";
-import { createPluginRegistry, declaredConfigSchemas, defineServerPlugin, KERNEL_RESERVED_ROUTES, parsePluginFilter, routeMatches, routesCollide, type LogPlugin, type PluginHelpers, type PluginRoute } from "./plugins.ts";
+import { createPluginRegistry, declaredConfigSchemas, defineServerPlugin, KERNEL_RESERVED_ROUTES, parsePluginFilter, pluginId, routeMatches, routesCollide, type LogPlugin, type PluginFilter, type PluginHelpers, type PluginRoute } from "./plugins.ts";
 import { USAGE_ROUTES } from "./usage-plugin.ts";
 import { scopedMcp } from "./scoped-mcp.ts";
 
@@ -526,7 +526,7 @@ test("duplicate plugin ids, declared setting keys and extension tool names are r
 	]);
 	assert.deepEqual(names, ["one", "cfg-a", "tools-a"]);
 	assert.deepEqual(failed, [
-		["ONE", "plugin id ONE is already registered"],
+		["ONE", 'plugin id one ("ONE") is already registered by plugin one'],
 		["cfg-b", "setting plugins.shared.flag already declared by plugin cfg-a"],
 		["tools-b", "tool shared_tool already provided by plugin tools-a"],
 	]);
@@ -550,4 +550,206 @@ test("claim-enforced dispatch: a plugin that declared routes is never handed an 
 	for (const [m, p] of [["POST", "/api/c"], ["GET", "/api/c/"], ["GET", "/api/cp/x"], ["POST", "/api/cp"], ["GET", "/other"]]) assert.equal(await call(m!, p!), false, `${m} ${p}`);
 	assert.equal(await call("GET", "/legacy/x"), true);
 	assert.deepEqual(seen, ["claimed GET /api/c", "claimed POST /api/cp/deep/x", "legacy GET /legacy/x"]);
+});
+
+// ---- plugin ids: one canonical id, one winner, before any setup; config/discovery parity across states ----
+
+const flag = (label: string) => ({ group: "system", type: "switch", default: false, label, help: "" }) as SettingDef;
+const only = (...names: string[]): PluginFilter => ({ all: false, names: new Set(names) });
+
+test("pluginId trims and lower-cases, matching parsePluginFilter's selection rule", () => {
+	for (const n of ["Foo", "foo", " foo ", "\tFOO\n"]) assert.equal(pluginId(n), "foo", JSON.stringify(n));
+	assert.equal(pluginId("  "), "");
+	assert.deepEqual([...parsePluginFilter(" Foo ,BAR").names], [pluginId(" Foo "), pluginId("BAR")]);
+	// A padded or cased plugin name is selected by its canonical id.
+	const ran: string[] = [];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: parsePluginFilter("foo") })
+		.register({ name: " Foo ", setup: () => void ran.push("Foo") })
+		.start(NONE);
+	assert.deepEqual([ran, reg.names()], [["Foo"], [" Foo "]]);
+});
+
+test("duplicate exact-name and normalized-id plugins: rejected at registration, before any setup, first wins everywhere", () => {
+	for (const dupName of ["foo", "Foo", " foo ", "FOO "]) {
+		const ran: string[] = [];
+		const first: LogPlugin<Record<string, never>> = {
+			name: "foo",
+			description: "the real one",
+			configSchema: { "foo.a": flag("A") },
+			routes: [{ path: "/api/foo" }],
+			setup: () => (ran.push("first"), { handle: () => true }),
+		};
+		const dup: LogPlugin<Record<string, never>> = {
+			name: dupName,
+			description: "imposter",
+			configSchema: { "foo.b": flag("B") },
+			routes: [{ path: "/api/foo-imposter" }],
+			setup: () => (ran.push("dup"), {}),
+		};
+		const list = [first, dup];
+		const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL }).registerAll(list);
+		// Before start: only the first is visible as a plugin; its schema is the one config registers.
+		assert.deepEqual(reg.manifests().map((m) => [m.name, m.description]), [["foo", "the real one"]], dupName);
+		assert.deepEqual(Object.keys(reg.configSchemas()), ["foo"]);
+		assert.deepEqual(Object.keys(reg.configSchemas().foo!), ["foo.a"]);
+		assert.deepEqual(Object.keys(declaredConfigSchemas(list)), ["foo"]);
+		assert.deepEqual(Object.keys(declaredConfigSchemas(list).foo!), ["foo.a"]);
+		reg.start(NONE);
+		assert.deepEqual(ran, ["first"], "the duplicate's setup never runs");
+		assert.deepEqual(reg.names(), ["foo"]);
+		assert.deepEqual(reg.status().map((s) => [s.name, s.ok, s.description]), [["foo", true, "the real one"]], "one status per id: no split-brain");
+		assert.deepEqual(reg.failed().map((s) => [s.name, s.error]), [[dupName, `plugin id foo (${JSON.stringify(dupName)}) is already registered by plugin foo`]]);
+		const d = reg.discovery();
+		assert.deepEqual(d.map((e) => [e.id, e.name, e.state, e.running, e.settings]), [["foo", "foo", "active", true, ["foo.a"]], ["foo", dupName, "rejected", false, []]]);
+		assert.equal(d[1]!.duplicateOf, "foo");
+		// The winner in every view is the same instance: its settings, its description, its routes.
+		assert.deepEqual(d.find((e) => e.state === "active")!.settings, Object.keys(declaredConfigSchemas(list).foo!));
+	}
+});
+
+test("a duplicate is rejected even when the first of its id is disabled or fails setup, and config agrees", () => {
+	const ran: string[] = [];
+	const mk = (name: string, schema: Record<string, SettingDef> | undefined, setup: () => void): LogPlugin<Record<string, never>> => ({ name, ...(schema && { configSchema: schema }), setup: () => (ran.push(name), setup()) });
+	// First "bar" fails; "BAR" must not take the id over (no failed+ok pair for one id, no second schema).
+	const list = [
+		mk("bar", undefined, () => { throw new Error("bar broke"); }),
+		mk("BAR", { "bar.x": flag("X") }, () => {}),
+		// First "baz" is switched off; " Baz" (enabled by id) still never runs in its place.
+		mk("baz", { "baz.x": flag("X") }, () => {}),
+		mk(" Baz", { "baz.y": flag("Y") }, () => {}),
+	];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: only("bar") }).registerAll(list).start(NONE);
+	assert.deepEqual(ran, ["bar"]);
+	assert.deepEqual(reg.names(), []);
+	assert.deepEqual(reg.status().map((s) => [s.name, s.ok]), [["bar", false]]);
+	assert.deepEqual(reg.configSchemas(), {}, "the first bar declares nothing; BAR's schema is not substituted");
+	assert.deepEqual(declaredConfigSchemas(list), { baz: { "baz.x": list[2]!.configSchema!["baz.x"] } }, "config: first of each id only");
+	assert.deepEqual(reg.discovery().map((e) => [e.name, e.state]), [["bar", "failed"], ["baz", "disabled"], ["BAR", "rejected"], [" Baz", "rejected"]]);
+	assert.deepEqual(reg.failed().map((s) => s.name), ["BAR", " Baz", "bar"]);
+});
+
+test("a required duplicate fails start before any plugin's setup runs; an empty id is rejected", () => {
+	const ran: string[] = [];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.register({ name: "core", setup: () => void ran.push("core") })
+		.register({ name: "Core", required: true, setup: () => void ran.push("Core") });
+	assert.throws(() => reg.start(NONE), /plugin Core: plugin id core \("Core"\) is already registered by plugin core/);
+	assert.deepEqual(ran, [], "fail-fast: not even the first plugin was set up");
+
+	const empty = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.register({ name: "  ", setup: () => assert.fail("never set up") })
+		.start(NONE);
+	assert.deepEqual(empty.manifests(), []);
+	assert.deepEqual(empty.failed().map((s) => s.error), ['plugin id "  " is empty']);
+	assert.deepEqual(empty.discovery().map((e) => e.state), ["rejected"]);
+});
+
+test("a setting declared by an earlier disabled or failed plugin stays its: the registry refuses a later claimant as config does", () => {
+	const list: LogPlugin<Record<string, never>>[] = [
+		{ name: "owner", configSchema: { "shared.k": flag("K") }, setup: () => ({}) },
+		{ name: "taker", configSchema: { "shared.k": flag("K") }, setup: () => assert.fail("refused before setup") },
+	];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: only("taker") }).registerAll(list).start(NONE);
+	assert.deepEqual(reg.failed().map((s) => [s.name, s.error]), [["taker", "setting shared.k already declared by plugin owner"]]);
+	unregisterPluginSchema();
+	try {
+		const report = registerPluginSchema(declaredConfigSchemas(list));
+		assert.deepEqual(report.registered, ["shared.k"]);
+		assert.deepEqual(report.rejected.map((r) => [r.plugin, r.path]), [["taker", "shared.k"]]);
+	} finally {
+		unregisterPluginSchema();
+	}
+});
+
+test("config and discovery parity across active, failed, disabled, restart-required and removed", () => {
+	const ran: string[] = [];
+	const mk = (name: string, fail?: string): LogPlugin<Record<string, never>> => ({
+		name,
+		kind: "local",
+		configSchema: { [`${name}.on`]: flag(name) },
+		routes: [{ path: `/api/${name}` }],
+		setup: () => {
+			ran.push(name);
+			if (fail) throw new Error(fail);
+			return { handle: () => true };
+		},
+	});
+	const list = [mk("live"), mk("broken", "setup threw"), mk("off"), mk("leaving"), mk("joining"), mk("claim")];
+	list[5]!.routes = [{ path: "/api/health" }]; // invalid claim: refused before setup
+	// Started with live, broken, leaving, claim (and the long gone "ghost"); now selected: live, broken, joining, claim, "newghost".
+	let now = only("live", "broken", "leaving", "claim", "ghost");
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: only("live", "broken", "leaving", "claim", "ghost"), selected: () => now }).registerAll(list);
+	assert.deepEqual(reg.discovery().filter((e) => e.state !== "removed").map((e) => [e.name, e.state]), [["live", "pending"], ["broken", "pending"], ["off", "disabled"], ["leaving", "pending"], ["joining", "disabled"], ["claim", "pending"]]);
+	reg.start(NONE);
+	assert.deepEqual(ran, ["live", "broken", "leaving"]);
+	now = only("live", "broken", "joining", "claim", "newghost");
+
+	const d = reg.discovery();
+	const byName = Object.fromEntries(d.map((e) => [e.name, e]));
+	assert.deepEqual(d.map((e) => [e.name, e.state, e.running, e.selected]), [
+		["live", "active", true, true],
+		["broken", "failed", false, true],
+		["off", "disabled", false, false],
+		["leaving", "restart-required", true, false],
+		["joining", "restart-required", false, true],
+		["claim", "failed", false, true],
+		["ghost", "removed", false, false],
+		["newghost", "removed", false, true],
+	]);
+	assert.equal(byName.broken!.error, "setup threw");
+	assert.equal(byName.claim!.error, "route /api/health is reserved by the Kernel (/api/health)");
+
+	// Config: every admitted plugin's settings are registered, on or off, and discovery names the same owner for each.
+	const declared = declaredConfigSchemas(list);
+	for (const e of d) assert.deepEqual(e.settings, Object.keys(declared[e.name] ?? {}), e.name);
+	// The running selection (enabled at start) is exactly what manifests, configSchemas and status describe.
+	const atStart = d.filter((e) => e.state === "active" || e.state === "failed" || (e.state === "restart-required" && !e.selected)).map((e) => e.name);
+	assert.deepEqual(reg.manifests().map((m) => m.name), atStart);
+	assert.deepEqual(Object.keys(reg.configSchemas()), atStart);
+	assert.deepEqual(reg.status().map((s) => s.name), atStart);
+	// failed() is discovery's failures among those; names() and dispatch are exactly the running ones.
+	assert.deepEqual(reg.failed().map((s) => [s.name, s.error]), d.filter((e) => !e.running && e.error).map((e) => [e.name, e.error]));
+	const running = d.filter((e) => e.running).map((e) => e.name);
+	assert.deepEqual(reg.names(), running);
+	assert.deepEqual(running, ["live", "leaving"]);
+});
+
+test("restart-required dispatch: the running set is kept until restart, whatever the selection says now", async () => {
+	let now = only("a");
+	const mk = (name: string): LogPlugin<Record<string, never>> => ({ name, routes: [{ path: `/${name}` }], setup: () => ({ handle: () => true }) });
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: only("a"), selected: () => now }).registerAll([mk("a"), mk("b")]).start(NONE);
+	now = only("b");
+	assert.deepEqual(reg.discovery().map((e) => [e.name, e.state, e.running]), [["a", "restart-required", true], ["b", "restart-required", false]]);
+	const call = (p: string) => reg.handle({ method: "GET" } as any, {} as any, at(p), noHelpers);
+	assert.equal(await call("/a"), true, "a still answers until restart");
+	assert.equal(await call("/b"), false, "b does not answer before restart");
+	// Selection back to what started: no restart needed.
+	now = only("a");
+	assert.deepEqual(reg.discovery().map((e) => e.state), ["active", "disabled"]);
+	// With no `selected`, an explicit `enabled` is also the live selection: nothing is ever restart-required.
+	const fixed = createPluginRegistry<Record<string, never>>({ enabled: only("a") }).registerAll([mk("a"), mk("b")]).start(NONE);
+	assert.deepEqual(fixed.discovery().map((e) => e.state), ["active", "disabled"]);
+});
+
+test("a same-name imposter never takes the Kernel's admitted instance's id, in the registry or in config, whatever the order", () => {
+	const ran: string[] = [];
+	const real: LogPlugin<Record<string, never>> = {
+		name: "lib",
+		configSchema: { "lib.real": flag("Real") },
+		operations: [{ id: "lib.read", method: "GET", path: "/api/lib/read", aliases: [], query: [] }],
+		setup: () => (ran.push("real"), { operations: { "lib.read": () => true } }),
+	};
+	const legacy: LogPlugin<Record<string, never>> = { name: "LIB", configSchema: { "lib.fake": flag("Fake") }, setup: () => void ran.push("legacy") };
+	const withOps: LogPlugin<Record<string, never>> = { ...real, configSchema: { "lib.fake2": flag("Fake") }, setup: () => (ran.push("withOps"), {}) };
+	const list = [legacy, withOps, real];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL, operationPlugins: [real] }).registerAll(list).start(NONE);
+	assert.deepEqual(ran, ["real"]);
+	assert.deepEqual(reg.names(), ["lib"]);
+	assert.deepEqual(reg.failed().map((s) => [s.name, s.error]), [
+		["LIB", "plugin id lib is reserved by the Kernel's admitted plugin lib"],
+		["lib", "declared operations are not admitted by the Kernel"],
+	]);
+	assert.deepEqual(Object.keys(reg.configSchemas().lib!), ["lib.real"]);
+	assert.deepEqual(Object.keys(declaredConfigSchemas(list, [real]).lib!), ["lib.real"], "config picks the same winner");
+	assert.deepEqual(reg.discovery().map((e) => [e.name, e.state, e.settings]), [["lib", "active", ["lib.real"]], ["LIB", "rejected", []], ["lib", "rejected", []]]);
 });
