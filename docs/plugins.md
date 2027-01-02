@@ -37,7 +37,7 @@ Only `name` and `setup` are required, so older `{ name, required?, setup }` plug
 | `configSchema` | The plugin's own live settings (see below). Never a secret: a secret is named by its Keychain item, never held. |
 | `ui` | Where the plugin appears: sidebar id, label and hash route. |
 | `docThread` | The thread that documents the plugin and owns its changes. |
-| `routes` | The routes its handler answers: `{ method?, path?, prefix? }` each, an exact `path` or a `prefix`, for one method or any. Optional: a plugin without it claims nothing. |
+| `routes` | The routes its handler answers: `{ method?, path?, prefix? }` each, an exact `path` or a `prefix`, for one method or any (unset, `*` or `ANY`). `handle()` gives the plugin only requests one of them matches. Optional: a legacy plugin without it claims nothing and its handler is tried for every request, as before. |
 | `operations` | Declared operations (pilot, see below): each binds one method to a canonical path and its aliases. `setup` returns one handler per declared id in `operations`. Optional. |
 
 ## Plugin settings
@@ -77,13 +77,15 @@ The Plugins page shows a refused declaration read-only, marked "declared, not li
 Each of the three is read separately on every `/api/config` request, so a registry that throws leaves out only its own part. The contact card's Plugins page (`web/src/components/settings/PluginsView.tsx`) lists them. An optional plugin named in `system.plugins`' options gets a switch. Each plugin opens to its declared settings: a live control for each registered setting, and a read-only declaration for any setting the config refused. The activity snapshot (`/api/activity`) lists the registered plugins too, and falls back to the bundled options only when none are registered.
 - `handleOwnAuth()`: what `log.ts` calls before `frontDoor`. It runs only the plugin that declared the request's path in `ownAuth`, and returns false when none did.
 - `handleOperation()`: what `log.ts` calls right after `frontDoor`, before any other route. It answers every request for a declared operation's path (see below) and returns false for any other path.
-- `handle()`: what `log.ts` calls after the Kernel's own routes. It runs every started plugin in order until one answers, and never for a declared operation's path.
+- `handle()`: what `log.ts` calls after the Kernel's own routes. It runs the started plugins in order until one answers: a plugin that declared `routes` only when one matches the request's method and path, a legacy plugin without `routes` for any request. Never for a declared operation's path.
 - `operations()`, `extensions()`, `names()`, `ownsAuth()`, `isSpaPath()` and `stop()`.
 
 `start` refuses a plugin whose claims collide with a plugin already started, and records the error on its status like a failed setup (a `required` plugin stops startup instead):
 
 - an `ownAuth` path another plugin already owns, so each such path has exactly one owner;
-- a `routes` entry with the same exact `path` (or the same `prefix`) as another plugin's, when either takes any method or both name the same method. This is checked before `setup` runs.
+- a `routes` entry that overlaps another plugin's (or another of its own): some request matches both. Methods overlap when either takes any method or both name the same one; paths when two exact paths are equal, one prefix starts with the other, or an exact path lies under a prefix. This is checked before `setup` runs.
+- a route, `ownAuth` path or operation path on a Kernel route (`KERNEL_RESERVED_ROUTES`: health, config, auth, events and session routes, todos, tools, `/api/file`, `/api/dir`, `/api/upload`, `/media/*` and the like);
+- a name (any case) a started plugin already has, a `configSchema` key another plugin declared, or an extension tool name another plugin's extensions provide;
 - any ambiguity with a declared operation, described below.
 
 ## Declared operations (pilot)

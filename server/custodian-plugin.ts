@@ -12,7 +12,9 @@ import {
 	readCustodianReceipts,
 	sampleHostVitals,
 } from "./custodian.ts";
-import { defineServerPlugin, type LogPlugin } from "./plugins.ts";
+import { defineServerPlugin, type LogPlugin, type PluginRoute } from "./plugins.ts";
+
+export const CUSTODIAN_ROUTES: readonly PluginRoute[] = Object.freeze([{ method: "GET", path: "/api/custodian" }]);
 
 export const CUSTODIAN_CONFIG_SCHEMA: Record<string, SettingDef> = {
 	[CUSTODIAN_SETTINGS.shedLoadRatio]: {
@@ -43,6 +45,7 @@ export const custodianPlugin = (opts: { home?: string } = {}): LogPlugin => defi
 	description: "Device custodian: host vitals, pressure zones and reaper receipts",
 	version: "1.0.0",
 	configSchema: CUSTODIAN_CONFIG_SCHEMA,
+	routes: CUSTODIAN_ROUTES,
 	setup(c) {
 		const home = opts.home ?? c.home;
 		return {
