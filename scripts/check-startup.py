@@ -118,8 +118,11 @@ def check():
             mcp = port()
         token = secrets.token_hex(32)
         env["LOG_MCP_PORT"] = str(mcp)
+        env["LOG_MCP_EVENTS"] = "1"
+        owner_token = secrets.token_hex(32)
         (state / "mcp-grants.json").write_text(json.dumps([dict(
-            app="smoke", threads=[1], sha256=hashlib.sha256(token.encode()).hexdigest())]))
+            app="smoke", threads=[1], sha256=hashlib.sha256(token.encode()).hexdigest()), dict(
+            app="smoke-owner", tier="principal-admin", sha256=hashlib.sha256(owner_token.encode()).hexdigest())]))
         web = "https://log.example.ts.net"
         preview = web + ":8443"
         (state / "origins.json").write_text(json.dumps(dict(web=[web], embed=preview)))
@@ -228,6 +231,34 @@ def check():
                 assert [thread["id"] for thread in threads] == [1]
             finally:
                 conn.close()
+            # Discover and seed the real owner-wide feed before creating a file.
+            protocol = "2026-07-28"
+            def event_rpc(method, caller, **params):
+                conn = http.client.HTTPConnection("127.0.0.1", mcp, timeout=3)
+                meta = {"io.modelcontextprotocol/protocolVersion": protocol,
+                        "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/events": {}}}}
+                headers = {"Authorization": "Bearer " + caller, "Content-Type": "application/json",
+                           "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": protocol,
+                           "Mcp-Method": method}
+                if "name" in params:
+                    headers["Mcp-Name"] = params["name"]
+                try:
+                    conn.request("POST", "/mcp", json.dumps(dict(jsonrpc="2.0", id=1, method=method,
+                                 params=dict(_meta=meta, **params))), headers)
+                    response = conn.getresponse()
+                    raw = response.read()
+                    assert response.status == 200, response.status
+                    payload = next((line[6:] for line in raw.splitlines() if line.startswith(b"data: ")), raw)
+                    return json.loads(payload)["result"]
+                finally:
+                    conn.close()
+
+            event_name = "thread.changed"
+            assert event_name in [e["name"] for e in event_rpc("events/list", owner_token)["events"]]
+            assert event_name not in [e["name"] for e in event_rpc("events/list", token)["events"]]
+            seed = event_rpc("events/poll", owner_token, name=event_name, arguments={}, maxEvents=100)
+            assert seed["events"] == [] and seed["cursor"]
+            feed_cursor = seed["cursor"]
             # Store two local versions with no turn, then read them through the public web routes.
             def save(endpoint, **body):
                 conn = http.client.HTTPConnection("127.0.0.1", main, timeout=5)
@@ -262,6 +293,22 @@ def check():
             indexed(1)
             assert save(route, source="second", message="edit")["version"] == 2
             indexed(2)
+            changes = []
+            for _ in range(20):
+                page = event_rpc("events/poll", owner_token, name=event_name, arguments={},
+                                 cursor=feed_cursor, maxEvents=100)
+                feed_cursor = page["cursor"]
+                changes.extend(page["events"])
+                if not page.get("hasMore"):
+                    break
+            else:
+                raise AssertionError("owner feed backlog did not drain")
+            versions_seen = [e["data"]["version"] for e in changes
+                             if e["data"]["thread"] == opened["id"] and e["data"]["change"] == "artifact.version_created"]
+            assert versions_seen == [1, 2], versions_seen
+            assert len({e["eventId"] for e in changes}) == len(changes)
+            assert event_rpc("events/poll", owner_token, name=event_name, arguments={},
+                             cursor=feed_cursor, maxEvents=100)["events"] == []
             status, headers, raw = get(route + "/versions")
             assert status == 200 and headers.get_content_type() == "application/json"
             versions = json.loads(raw)
@@ -295,7 +342,7 @@ def check():
                 status, headers, data = get("/api/file?path=/media/" + fixture.name,
                                             {"Range": "bytes=-4", "Sec-Fetch-Dest": "empty"})
                 assert status == 206 and data == b"tail" and headers["Content-Length"] == "4", (status, ext)
-            print("Fresh host, UI, config export and evidence, Mesh JSON/SSE, read-only MCP, file reads, rooms, history and media ranges passed")
+            print("Fresh host, UI, config export and evidence, Mesh JSON/SSE, read-only MCP, owner event replay, file reads, rooms, history and media ranges passed")
         finally:
             if process.poll() is None:
                 process.terminate()
