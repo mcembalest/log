@@ -13,7 +13,7 @@ const cutoff = Date.now() - 60_000;
 const inSpan = entries.filter((r) => r.at >= since && r.at <= until + 60_000 && r.at < cutoff);
 // Entries by non-empty response id, as arrays: several turns of one agy conversation share its UUID as responseId, and
 // tool-call responses before the conversation is set (and one-shot Neon compaction summaries) have none at all.
-const byRid = new Map<string, WithUsage[]>();
+const byRid = new Map<string | undefined, WithUsage[]>(); // a span with no response.id finds nothing
 for (const r of inSpan)
 	if (r.rid) {
 		let list = byRid.get(r.rid);

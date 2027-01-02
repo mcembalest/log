@@ -42,7 +42,9 @@ export const PLANS = ["pro", "key"];
 export const DEFAULT_PLAN = "pro";
 export const neonPlan = (home: string): string => conf("threads.neonPlan", home);
 // The usage records mark when the plan changed (quota.ts); the change itself is the config's.
-export const planChanged = (home: string, from: string, to: string): void => appendQuota(home, { at: Date.now(), provider: AGY, plan: to, kind: "plan", from, to });
+export const planChanged = (home: string, from: string, to: string): void => {
+	appendQuota(home, { at: Date.now(), provider: AGY, plan: to, kind: "plan", from, to });
+};
 export const neonEffort = (home: string): string => conf("threads.neonEffort", home);
 
 // The plan's wrapper (agy-pro or agy-key) on PATH (the test's stub), else in ~/.local/bin (launchd's PATH may lack it).

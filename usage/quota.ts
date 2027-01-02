@@ -13,8 +13,9 @@ const WEEK = 7 * 86_400_000;
 
 // A quota.* attribute as quotaAttrs records it: a number when the header is numeric, else its text.
 export type QuotaAttrs = Record<string, string | number>;
-// The latest quota.* attributes read back from a span (JSON, as telemetry stored them) and the span's start.
-export type QuotaState = Record<string, any>;
+// The latest quota.* attributes read back from a span (as quotaAttrs recorded them: text or finite numbers) and the
+// span's start.
+export type QuotaState = { at?: number; [key: string]: string | number | undefined };
 // A row of log_state "quota" (agy.ts): a plan switch or an exhaustion.
 export type QuotaRow = { at: number; provider?: string; plan?: string; kind?: string; from?: string; to?: string; resetsAt?: number; raw?: string; backfill?: unknown };
 // The pi.ai.request span attributes a quota tally reads.
@@ -81,8 +82,8 @@ export const recordQuota = <M extends QuotaModels>(models: M, { onAttrs }: { onA
 	return models;
 };
 
-// Returns the row as given. Typed any: agy.ts's planChanged returns it through a `(): void =>` arrow.
-export const appendQuota = (home: string, row: QuotaRow): any => {
+// Returns the row as given.
+export const appendQuota = (home: string, row: QuotaRow): QuotaRow => {
 	append("quota", row, home, Number.isFinite(row.at) ? row.at : Date.now());
 	return row;
 };
@@ -100,7 +101,11 @@ const sum = (acc: Tally, a: QuotaSpanAttrs) => {
 // The unified headers per window: utilization (0..1), status, reset (epoch s) for 5h, 7d and overage, the claim that
 // decides the status, and whether overage is being used.
 export const unifiedWindows = (q: QuotaState) => {
-	const w = (k: string) => ({ utilization: q[`quota.unified.${k}.utilization`], status: q[`quota.unified.${k}.status`], resetsAt: q[`quota.unified.${k}.reset`] !== undefined ? q[`quota.unified.${k}.reset`] * 1000 : undefined });
+	const w = (k: string) => {
+		const reset = q[`quota.unified.${k}.reset`];
+		// Number(): what `reset * 1000` did to a text value anyway.
+		return { utilization: q[`quota.unified.${k}.utilization`], status: q[`quota.unified.${k}.status`], resetsAt: reset !== undefined ? Number(reset) * 1000 : undefined };
+	};
 	return { windows: { "5h": w("5h"), "7d": w("7d"), overage: w("overage") }, representativeClaim: q["quota.unified.representative.claim"], overageInUse: String(q["quota.unified.overage.in.use"]) === "true" };
 };
 
@@ -109,8 +114,9 @@ const NY = (ms: number, withTime?: boolean) => {
 	const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(ms).map((x) => [x.type, x.value]));
 	return withTime ? `${p.weekday} ${p.hour}:${p.minute}` : p.weekday;
 };
-// What planStates reads of a quotaReport (or a test's stand-in).
-export type QuotaWindow = { utilization?: number; status?: string; resetsAt?: number };
+// What planStates reads of a quotaReport (or a test's stand-in). utilization and status are the recorded header values:
+// numbers when the header was numeric, else its text.
+export type QuotaWindow = { utilization?: number | string; status?: string | number; resetsAt?: number };
 export type PlanReport = {
 	anthropic?: { windows?: Record<string, QuotaWindow>; overageInUse?: boolean } | null;
 	agy?: { lastExhaustion?: { resetsAt?: number } | null } | null;
@@ -121,13 +127,14 @@ export const planStates = (report: PlanReport | null | undefined, now = Date.now
 	let claude: string | undefined;
 	if (windows) {
 		const named = ["5h", "7d"].map((k) => ({ k, ...windows[k] })).filter((x) => x.utilization !== undefined || x.status);
-		const pct = (x: QuotaWindow & { k: string }) => `${x.k} ${Math.round((x.utilization ?? (x.status === "rejected" ? 1 : 0)) * 100)}%`;
+		// Number(): what `* 100` and `> 0.8` do to a text value anyway.
+		const pct = (x: QuotaWindow & { k: string }) => `${x.k} ${Math.round(Number(x.utilization ?? (x.status === "rejected" ? 1 : 0)) * 100)}%`;
 		const rejected = named.find((x) => x.status === "rejected");
 		if (rejected && !overageInUse) claude = `capped until ${rejected.resetsAt ? NY(rejected.resetsAt, true) : "reset"}`;
 		else if (named.length) {
 			const top = rejected ?? named.reduce((a, b) => ((b.utilization ?? 0) > (a.utilization ?? 0) ? b : a));
 			claude = pct(top) + (rejected ? " · overage on" : "");
-			if ((top.utilization ?? 0) > 0.8 && top.resetsAt) claude += ` · resets ${NY(top.resetsAt)}`;
+			if (Number(top.utilization ?? 0) > 0.8 && top.resetsAt) claude += ` · resets ${NY(top.resetsAt)}`;
 		}
 	}
 	// (`undefined > now` was false: a missing reset reads as not capped.)
@@ -148,6 +155,10 @@ export type QuotaReportOpts = {
 	since?: number;
 	claudeCode?: { tokens?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }; cost?: number }[];
 };
+// The quota.* fields of a span's parsed attributes. quotaAttrs records only text or finite numbers, so the type check
+// keeps every field it wrote.
+const quotaFields = (attrs: Record<string, unknown>): Record<string, string | number> =>
+	Object.fromEntries(Object.entries(attrs).filter((e): e is [string, string | number] => e[0].startsWith("quota.") && (typeof e[1] === "string" || typeof e[1] === "number")));
 export const quotaReport = ({ home, telemetryPath = join(home, "telemetry.sqlite"), now = Date.now(), prices, since, claudeCode }: QuotaReportOpts) => {
 	const rows: QuotaRow[] = readQuota(home);
 	const exhausted = rows.filter((r) => r.kind === "exhausted").sort((a, b) => a.at - b.at);
@@ -179,7 +190,7 @@ export const quotaReport = ({ home, telemetryPath = join(home, "telemetry.sqlite
 			}
 			// The headers sit on the span the request was made under (options.telemetry), whatever its name.
 			const q = db.prepare(`SELECT started_us / 1000.0 AS at, attributes AS a FROM telemetry_spans WHERE attributes LIKE '%"quota.%' ORDER BY started_us DESC LIMIT 1`).get() as { at: number; a: string } | undefined;
-			if (q) latest = { at: q.at, ...Object.fromEntries(Object.entries(JSON.parse(q.a)).filter(([k]) => k.startsWith("quota."))) };
+			if (q) latest = { at: q.at, ...quotaFields(JSON.parse(q.a)) };
 		} finally {
 			db.close();
 		}

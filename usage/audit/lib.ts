@@ -135,9 +135,23 @@ export const ledger = (db = open(PATHS.log)): LedgerDoc[] =>
 // pi.ai.request spans: { s, e, a, warm } (start ms, end ms, attributes; warm: the thread when the call is a cache-warming
 // ping from the removed keep-warm pinger: its parent is a log.warm span. Pings write no transcript entry and no pi.usage; task: the parent
 // pi.durable.phase's task.name, e.g. pi.compaction for every attempt of a compaction, failed retries included).
-// A span's attributes as telemetry recorded them (JSON): numeric usage.* and cost.total, string ids, model, stop.
-// Values are read as recorded, not validated (usage/compaction.ts sums them as they are).
-export type SpanAttrs = Record<string, any>;
+// A pi.ai.request span's attributes as telemetry recorded them (JSON): the keys the audits and usage/compaction.ts
+// read, numeric usage.* and cost.total (absent when the call cost nothing, e.g. an error), string ids; every other key
+// is kept as recorded.
+export type SpanAttrs = {
+	provider?: string;
+	model?: string;
+	stop?: string;
+	"response.id"?: string;
+	"usage.input"?: number;
+	"usage.output"?: number;
+	"usage.cache_read"?: number;
+	"usage.cache_write"?: number;
+	"cost.total"?: number;
+	[key: string]: unknown;
+};
+// The parse boundary: every key kept, as recorded (telemetry writes the known keys with the types above).
+const parseSpanAttrs = (json: string | null): SpanAttrs => JSON.parse(json ?? "{}") as SpanAttrs;
 type SpanRow = { s: number; e: number; a: string | null; status: string | number | null; t: string; warm: string | number | null; task: string | null; outcome: string | null };
 export type Span = Omit<SpanRow, "a" | "warm"> & { a: SpanAttrs; warm: string | number | undefined };
 export const requests = (): Span[] => {
@@ -154,7 +168,7 @@ export const requests = (): Span[] => {
 			.all()
 			.map((row) => {
 				const r = row as SpanRow;
-				return { ...r, a: JSON.parse(r.a ?? "{}") as SpanAttrs, warm: r.warm ?? undefined };
+				return { ...r, a: parseSpanAttrs(r.a), warm: r.warm ?? undefined };
 			});
 	} finally {
 		db.close();
@@ -165,7 +179,10 @@ export const requests = (): Span[] => {
 // parent phase says aborted. pi.usage never sees them, so every ledger comparison leaves them out, as it does pings.
 // [{ e, cost, thread (from the trace's conversation.id or log.thread; undefined if none) }].
 export type AbortedCall = { e: number; cost: number; thread: string | undefined };
-export const abortedCalls = (rids: ReadonlySet<string | null>, spans = requests()): AbortedCall[] => {
+// A span that cost something: cost.total is a number over 0.
+export type CostedSpan = Span & { a: { "cost.total": number } };
+export const hasCost = (s: Span): s is CostedSpan => (s.a["cost.total"] ?? 0) > 0;
+export const abortedCalls = (rids: ReadonlySet<string | null | undefined>, spans = requests()): AbortedCall[] => {
 	const db = open(PATHS.telemetry);
 	const threads = new Map<string, string>();
 	try {
@@ -179,7 +196,7 @@ export const abortedCalls = (rids: ReadonlySet<string | null>, spans = requests(
 		db.close();
 	}
 	return spans
-		.filter((s) => s.warm === undefined && !rids.has(s.a["response.id"]) && (s.a["cost.total"] ?? 0) > 0 && (s.a.stop === "aborted" || s.outcome === "aborted"))
+		.filter((s): s is CostedSpan => s.warm === undefined && !rids.has(s.a["response.id"]) && hasCost(s) && (s.a.stop === "aborted" || s.outcome === "aborted"))
 		.map((s) => ({ e: s.e, cost: s.a["cost.total"], thread: threads.get(s.t) }));
 };
 

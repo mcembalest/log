@@ -3,7 +3,7 @@
 // (compaction calls and aborted requests). Lifetime also from pi-durable's own ledger (pi.usage docs),
 // which counts compaction calls from day one.
 // node usage/audit/4-totals.ts [port]
-import { abortedCalls, assistants, DAY, hasUsage, isQuota, ledger, localMidnight, price, requests, snapshots, usd, verdict, type LedgerBucket, type Snapshot, type WithUsage } from "./lib.ts";
+import { abortedCalls, assistants, DAY, hasCost, hasUsage, isQuota, ledger, localMidnight, price, requests, snapshots, usd, verdict, type CostedSpan, type LedgerBucket, type Snapshot, type WithUsage } from "./lib.ts";
 
 const port = process.argv[2] ?? process.env.REXCEL_PORT ?? 4747;
 const now = Date.now();
@@ -12,9 +12,9 @@ const entries = assistants().filter(hasUsage);
 // Anthropic model still fails. Never sum quota totalTokens (see lib.ts NEON_STEP_USAGE_AT): only dollars are summed here.
 // (`?? NaN`: what adding an undefined price to a sum gives anyway.)
 const priced = (r: WithUsage) => (isQuota(r) ? 0 : (price(r.model, r.u) ?? NaN));
-const rids = new Set(entries.map((r) => r.rid).filter(Boolean));
+const rids = new Set<string | null | undefined>(entries.map((r) => r.rid).filter(Boolean));
 const spans = requests();
-const extra = spans.filter((s) => !rids.has(s.a["response.id"]) && (s.a["cost.total"] ?? 0) > 0);
+const extra = spans.filter((s): s is CostedSpan => !rids.has(s.a["response.id"]) && hasCost(s));
 // Cache-warming pings (the removed keep-warm pinger) are in the API and in telemetry but not in pi-durable's ledger (pi.usage), which never
 // sees them: every comparison with the ledger leaves them out explicitly (ledgerSide); the API's windows include them.
 const pings = extra.filter((s) => s.warm !== undefined);
@@ -27,7 +27,7 @@ const sumLedger = (bucket: "models" | "tools") => ledgerRows.reduce((n, d) => n 
 const entryCost = (lo: number, hi: number) => entries.filter((r) => r.at >= lo && r.at < hi).reduce((n, r) => n + priced(r), 0);
 // Against a snapshot, a call counts when it ended (its span's end; the entry's own time is when it started): a call
 // running across a snapshot is in the ledger only after it.
-const endOf = new Map<string | null, number>(spans.map((s): [string | null, number] => [s.a["response.id"], s.e]));
+const endOf = new Map<string | null | undefined, number>(spans.map((s): [string | undefined, number] => [s.a["response.id"], s.e]));
 const doneAt = (r: WithUsage) => endOf.get(r.rid) ?? r.at;
 // An entry with no span ended at a restart (aborted, or < 60 s before it; check 3), and the snapshot that start wrote may
 // have been taken before or after its commit: the data can't say which. Such entries around a snapshot (within 60 s
