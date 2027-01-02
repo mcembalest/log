@@ -177,6 +177,28 @@ test("native Code Mode routes tools.observe through the registered access bounda
 	}
 });
 
+test("codemode observeTool accepts mail and returns a bounded mailbox summary", async () => {
+	const f = fixture();
+	const before = process.env.LOG_HOME;
+	process.env.LOG_HOME = f.home;
+	try {
+		assert.deepEqual((observeTool.parameters as any).properties.mail, { type: "boolean" });
+		assert.match(observeTool.description, /mail/);
+		const api: any = { agent: async () => ({ callable: ["observe", "sql", "bash"].map(name => ({ name })) }) };
+		const result = await (observeTool as any).execute({ mail: true }, api, {});
+		const mail = result.structuredOutput.mail;
+		assert.equal(mail.totalUnread, 2);
+		assert.equal(mail.totalMailboxes, 1);
+		assert.equal(mail.totalAsks, 1);
+		assert.deepEqual(mail.mailboxes.map((m: any) => m.thread), [2]);
+		assert.doesNotMatch(JSON.stringify(result), new RegExp(secret));
+	} finally {
+		if (before === undefined) delete process.env.LOG_HOME;
+		else process.env.LOG_HOME = before;
+		f.cleanup();
+	}
+});
+
 test("observe exposes bounded read-only worker orphan detection without creating files or leaking secrets", () => {
 	const empty = mkdtempSync(join(tmpdir(), "observe-orphans-empty-"));
 	try {

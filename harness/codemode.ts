@@ -16,11 +16,12 @@ export { createLlmQuery, LLM_QUERY_TOOL } from "./llm-query.ts";
 // interrupted one is reported to the script, or the model, as interrupted. todo is replay-safe already.
 export const observeTool = defineTool({
 	name: "observe", callers: ["tools"], replay: "safe",
-	description: "Live Log snapshot (prefer over shell polling): omit all for default snapshot, or select threads/workers (true for active/blocked/recent, or up to 8 IDs), release (git/live SHA), congestion (counts + blockedIds/askIds), orphans. Check partial.",
+	description: "Live Log snapshot (prefer over shell polling): omit all for default snapshot, or select threads/workers (true for active/blocked/recent, or up to 8 IDs), release (git/live SHA), congestion (counts + blockedIds/askIds), orphans, mail (bounded read-only mailbox summary, no bodies). Check partial.",
 	parameters: { type: "object", additionalProperties: false, properties: {
 		threads: { anyOf: [{ type: "boolean" }, { type: "array", maxItems: 8, items: { type: "integer" } }] },
 		workers: { anyOf: [{ type: "boolean" }, { type: "array", maxItems: 8, items: { type: "string" } }] },
 		release: { type: "boolean" }, congestion: { type: "boolean" }, orphans: { type: "boolean" },
+		mail: { type: "boolean" },
 	} },
 	structuredOutputSchema: { type: "object", additionalProperties: true },
 	execute: async (args, api, context) => {
