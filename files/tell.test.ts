@@ -2,10 +2,15 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { BACKGROUND_CONTEXT as BG } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Artifact, ArtifactIndex, type ArtifactDoc, type ArtifactIndexDoc } from "./docs.ts";
 import { resolveTarget, resolveTargetInfo, Room, type ArtifactIndexView } from "./folders.ts";
-import { artifactExtension, artifactTool, executeTell, tellStep, tellTool } from "./tool.ts";
+import { artifactExtension, artifactTool, executeTell, submissionStatus, tellStep, tellTool } from "./tool.ts";
+import { userInput } from "../server/inputs.ts";
 import { harnessText } from "../harness/prompt.ts";
 import { mailbox } from "../harness/mail.ts";
 import { Todos } from "../todos/todos.ts";
@@ -108,7 +113,9 @@ const makeHarnessApi = (opts: {
 					throw err;
 				}
 				submits.push({ id, draft });
-				return { id: `sub-${submits.length}`, status: busy ? "queued" : "placed" };
+				// Pi-shaped Submission: the record comes from status(context), an async method, not a field.
+				const record = { status: busy ? "queued" : "placed" };
+				return { id: `sub-${submits.length}`, status: async () => record, wait: async () => record, abort: async () => "settled" };
 			},
 		}),
 		memo: async (...args: unknown[]) => {
@@ -381,4 +388,124 @@ test("artifact tool: list, read, update, move, delete and create accept addresse
 	assert.match(await run({ action: "delete", id: "code-mode/figures" }, 267519), /Deleted 90001 "Figures" from the list/);
 	assert.equal(index.items.some((i) => i.id === 90001), false);
 	await assert.rejects(() => run({ action: "delete", id: "code-mode/figures" }, 267519), /^Error: no artifact or room code-mode\/figures on the list$/);
+});
+
+test("submissionStatus reads Pi's status(context) method, tolerates plain records, and never guesses", async () => {
+	const ctx = { tag: "ctx" };
+	let seen: unknown;
+	assert.equal(await submissionStatus({ status: async (c: unknown) => ((seen = c), { status: "queued" }) }, ctx), "queued");
+	assert.equal(seen, ctx);
+	assert.equal(await submissionStatus({ status: async () => ({ status: "placed" }) }, ctx), "placed");
+	assert.equal(await submissionStatus({ status: "queued" }, ctx), "queued");
+	assert.equal(await submissionStatus({ status: async () => undefined }, ctx), undefined);
+	assert.equal(await submissionStatus(undefined, ctx), undefined);
+	assert.equal(await submissionStatus({}, ctx), undefined);
+});
+
+test("now: true on a busy target reports queued follow-up, not placed (mock Pi Submission)", async () => {
+	const { api, submits, details } = makeHarnessApi({ from: 1, callId: "call-now-busy", getIndex: () => IX, busyIds: new Set([25243]) });
+	const res = await executeTell({ to: "ui", text: "check after this turn", kind: "ask", now: true }, api, {});
+	assert.equal(submits.length, 1);
+	assert.equal(submits[0].draft.whenBusy, "followUp");
+	assert.equal(submits[0].draft.whenIdle, undefined);
+	assert.equal(submits[0].draft.entry.data.how, "now");
+	assert.equal(submits[0].draft.entry.data.steer, undefined);
+	assert.match(res.output[0].text, /Queued follow-up for 25243 \("UI"\) \(delivery: queued followUp, no mid-turn interrupt/);
+	assert.doesNotMatch(res.output[0].text, /placed|Delivered/);
+	assert.deepEqual(details[0], { tell: { id: 25243, title: "UI", delivery: "queued_followUp", handling: "pending" } });
+
+	// now + steer on a busy target: the only path that steers mid-turn.
+	const two = makeHarnessApi({ from: 1, callId: "call-now-steer", getIndex: () => IX, busyIds: new Set([25243]) });
+	const steered = await executeTell({ to: "ui", text: "stop", kind: "ask", now: true, steer: true }, two.api, {});
+	assert.equal(two.submits[0].draft.whenBusy, "steer");
+	assert.match(steered.output[0].text, /delivery: queued steer/);
+	assert.deepEqual(two.details[0], { tell: { id: 25243, title: "UI", delivery: "queued_steer", handling: "pending", steer: true } });
+});
+
+// A real Pi harness whose model turn blocks until released, so "busy" and "idle" are Pi's own states and the receipt
+// comes from the real Submission.status(context).
+const piFixture = async (t: TestContext) => {
+	const home = mkdtempSync(join(tmpdir(), "log-tell-pi-"));
+	const models = createModels({});
+	const model = {
+		id: "tell-test", name: "tell-test", api: "anthropic-messages", provider: "mock",
+		baseUrl: "https://unused.invalid", reasoning: false, input: ["text"], contextWindow: 8192, maxTokens: 512,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	};
+	let calls = 0;
+	const finish: (() => void)[] = [];
+	Object.assign(models, {
+		getModel: () => model,
+		streamSimple: (_m: unknown, _c: unknown, options: { signal: AbortSignal }) => {
+			calls++;
+			const done = new Promise((resolve) => {
+				const end = (stopReason: string) => resolve({
+					role: "assistant", content: [{ type: "text", text: "ok" }],
+					api: model.api, provider: model.provider, model: model.id, stopReason, timestamp: Date.now(),
+					usage: { input: 1, output: 1, totalTokens: 2, cacheRead: 0, cacheWrite: 0, cost: { ...model.cost, total: 0 } },
+				});
+				finish.push(() => end("stop"));
+				if (options.signal.aborted) end("aborted");
+				else options.signal.addEventListener("abort", () => end("aborted"), { once: true });
+			});
+			return { result: () => done, async *[Symbol.asyncIterator]() { yield { type: "done", reason: "stop", message: await done }; } };
+		},
+	});
+	const harness = await Harness.open(await openNodeSqliteStorage(join(home, "log.sqlite")), { models, registry: createRegistry() }, BG);
+	t.after(async () => {
+		for (const f of finish) f();
+		await harness.close(BG);
+		rmSync(home, { recursive: true, force: true });
+	});
+	const agent = { model: { provider: model.provider, modelId: model.id } };
+	const root = await harness.root(BG);
+	await root.configure(agent, BG);
+	const busy = await harness.createConversation({ ownership: { kind: "ownerless" }, agent }, BG);
+	const idle = await harness.createConversation({ ownership: { kind: "ownerless" }, agent }, BG);
+	const until = async (cond: () => boolean) => {
+		for (let i = 0; i < 400 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(cond(), "mock Pi turn timed out");
+	};
+	const index: ArtifactIndexView = {
+		root: root.id,
+		rooms: [{ id: root.id, title: "Main chat", home: null }, { id: busy.id, title: "Busy", home: root.id }, { id: idle.id, title: "Idle", home: root.id }],
+		items: [],
+	};
+	const api = (callId: string) => ({
+		conversationId: root.id,
+		callId,
+		snapshot: async (doc: unknown) => (doc === ArtifactIndex ? index : doc === Todos ? { items: [] } : undefined),
+		conversation: (id: number, c: any) => harness.conversation(id as any, c),
+		details: async () => {},
+	});
+	const release = (i: number) => finish[i]();
+	return { home, harness, busy, idle, api, until, release, calls: () => calls };
+};
+
+test("regression (real Pi): now: true reports queued_followUp for a running target and placed for an idle one", async (t) => {
+	const { home, busy, idle, api, until, release, calls } = await piFixture(t);
+	// Start a turn on `busy` and hold it open.
+	await busy.submit(userInput("long task"), BG);
+	await until(() => calls() === 1);
+
+	const onBusy = await executeTell({ to: busy.id, text: "after this turn, check X", kind: "ask", now: true }, api("call-busy"), BG, { home, aliases: {} });
+	assert.match(onBusy.output[0].text, /^Queued follow-up for \d+ \("Busy"\) \(delivery: queued followUp, no mid-turn interrupt/);
+
+	const onIdle = await executeTell({ to: idle.id, text: "wake and check Y", kind: "ask", now: true }, api("call-idle"), BG, { home, aliases: {} });
+	assert.match(onIdle.output[0].text, /^Delivered to \d+ \("Idle"\) now \(delivery: placed\/wake; handling: pending\)/);
+	await until(() => calls() === 2); // the idle target really was woken
+
+	// Routine tell to the now-running target queues a follow-up (no steer); once it is idle again, routine mail lands
+	// in the mailbox and starts no model turn.
+	const midTurn = await executeTell({ to: idle.id, text: "fyi during turn", kind: "fyi" }, api("call-mid"), BG, { home, aliases: {} });
+	assert.match(midTurn.output[0].text, /delivery: queued followUp, no mid-turn interrupt/);
+	release(1); // the wake turn ends; the queued follow-up runs as turn 3
+	await until(() => calls() === 3);
+	release(2);
+	await idle.waitForIdle(BG);
+	const quiet = await executeTell({ to: idle.id, text: "fyi later", kind: "fyi" }, api("call-idle-fyi"), BG, { home, aliases: {} });
+	assert.match(quiet.output[0].text, /^Mailed to \d+ \("Idle"\) \(delivery: mailbox; handling: pending next wake/);
+	assert.equal(mailbox(idle.id, home).length, 1);
+	await new Promise((r) => setTimeout(r, 30));
+	assert.equal(calls(), 3, "routine mail must not wake an idle target");
 });

@@ -453,6 +453,18 @@ export interface TellToolArgs {
 
 type PinnedTellTarget = { id: number; title: string; requestId?: string };
 
+// Pi's Submission exposes its record through `status(context)` (an async method), not a `status` field: reading
+// `sub.status` as a string saw a function, so a busy target's queued follow-up was reported as placed. Unknown shapes
+// return undefined, and the caller only claims "queued" on an explicit "queued".
+export const submissionStatus = async (sub: unknown, context: unknown): Promise<string | undefined> => {
+	const s = sub as { status?: unknown } | null | undefined;
+	if (typeof s?.status === "function") {
+		const record = (await (s.status as (ctx: unknown) => Promise<{ status?: unknown } | undefined>).call(s, context)) ?? undefined;
+		return typeof record?.status === "string" ? record.status : undefined;
+	}
+	return typeof s?.status === "string" ? s.status : undefined;
+};
+
 export const executeTell = async (
 	args: { to?: string | number; text?: string; kind?: string; refs?: string[]; now?: boolean; steer?: boolean },
 	api: any,
@@ -519,7 +531,7 @@ export const executeTell = async (
 	});
 	if (wakeNow) {
 		const sub = await conv.submit({ ...draft, whenBusy, ...(requestId ? { requestId } : {}) } as any, context);
-		if (sub?.status === "queued") {
+		if ((await submissionStatus(sub, context)) === "queued") {
 			if (steer) return finish("queued_steer", `Steered ${label} mid-turn (delivery: queued steer; handling: pending next tool-round boundary).`);
 			return finish("queued_followUp", `Queued follow-up for ${label} (delivery: queued followUp, no mid-turn interrupt; handling: pending until the current turn finishes, or its next tool call after threads.promoteAfterSec).`);
 		}

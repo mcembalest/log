@@ -93,11 +93,22 @@ const runTx = <T>(home: string | undefined, fn: (db: any) => T): T => {
 	}
 };
 
-export const mailbox = (cid: number | string, home?: string): any[] => get(STORE, String(cid), [], home);
+// A stored mailbox as letters: a non-array value reads as empty and non-object entries are skipped, so one malformed
+// row never crashes a sweep, a flush or a listing. Corrupt JSON still throws (as every log_state reader does).
+const letterBox = (raw: unknown): any[] =>
+	Array.isArray(raw) ? raw.filter((l) => l !== null && typeof l === "object" && !Array.isArray(l)) : [];
+const readBox = (db: any, key: string): any[] => {
+	const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
+	return row ? letterBox(JSON.parse(row.value)) : [];
+};
+// A finite, positive epoch-ms timestamp, or undefined (NaN, Infinity, strings, negatives).
+const finiteAt = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+
+export const mailbox = (cid: number | string, home?: string): any[] => letterBox(get(STORE, String(cid), [], home));
 
 export const pendingMail = (cid: number | string, home?: string): PendingMailItem[] => {
 	const box = mailbox(cid, home);
-	if (!Array.isArray(box) || !box.length) return [];
+	if (!box.length) return [];
 	const pluggedAll = box.some((l: any) => typeof l?.plugged === "number" && l.plugged > 0);
 	return box.map((l: any) => ({
 		id: String(l?.id ?? ""),
@@ -105,16 +116,58 @@ export const pendingMail = (cid: number | string, home?: string): PendingMailIte
 		by: String(l?.by ?? l?.data?.by ?? "someone"),
 		from: Number.isInteger(Number(l?.data?.from)) && Number(l?.data?.from) > 0 ? Number(l.data.from) : null,
 		kind: typeof l?.data?.kind === "string" ? l.data.kind : null,
-		at: Number(l?.at ?? l?.data?.at ?? 0),
+		at: finiteAt(l?.at) ?? finiteAt(l?.data?.at) ?? 0,
 		text: String(l?.data?.text ?? l?.text ?? ""),
 		refs: Array.isArray(l?.data?.refs) ? l.data.refs : [],
 		plugged: pluggedAll || Boolean(l?.plugged),
 	}));
 };
 
-export const post = (cid: number | string, letter: any, home?: string) => {
+// Duplicate suppression for automated/recurring letters (a daily round, a watcher re-reporting the same state). It is
+// opt-in: only a letter carrying `dedupKey` can be suppressed, and only by a letter with the same key to the same
+// receiver, so distinct user/agent messages (no key) are never dropped. A same-key letter still waiting in the mailbox
+// suppresses the new one; with `dedupCooldownMs`, so does one posted within that window even if already delivered.
+// Suppression never edits the letters already queued. `id` stays the exact-retry key (a retried tell's requestId).
+export type PostResult =
+	| { posted: true; id: string }
+	| { posted: false; id: string; reason: "same_id" | "dedup_pending" | "dedup_cooldown" };
+const DEDUP = "mail-dedup";
+const dedupKeyOf = (letter: any): string | undefined =>
+	typeof letter?.dedupKey === "string" && letter.dedupKey.trim() ? letter.dedupKey.trim() : undefined;
+const duplicateOf = (
+	db: any,
+	key: string,
+	box: any[],
+	id: string | undefined,
+	dedupKey: string | undefined,
+	cooldownMs: number,
+	now: number,
+): { id: string; reason: "same_id" | "dedup_pending" | "dedup_cooldown" } | undefined => {
+	const same = id ? box.find((l) => l.id === id) : undefined;
+	if (same) return { id: String(same.id), reason: "same_id" };
+	if (!dedupKey) return undefined;
+	const pending = box.find((l) => dedupKeyOf(l) === dedupKey);
+	if (pending) return { id: String(pending.id ?? ""), reason: "dedup_pending" };
+	if (cooldownMs > 0) {
+		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(DEDUP, `${key}:${dedupKey}`) as { value: string } | undefined;
+		const last = row ? JSON.parse(row.value) : undefined;
+		const lastAt = finiteAt(last?.at);
+		// A stamp from the future (clock skew) is ignored rather than suppressing indefinitely.
+		if (lastAt !== undefined && lastAt <= now && now - lastAt < cooldownMs) return { id: String(last?.id ?? ""), reason: "dedup_cooldown" };
+	}
+	return undefined;
+};
+
+export const post = (cid: number | string, letter: any, home?: string): PostResult => {
+	const key = String(cid);
 	const existingId = typeof letter?.id === "string" && letter.id ? letter.id : undefined;
-	if (existingId && mailbox(cid, home).some((l: any) => l?.id === existingId)) return;
+	const dedupKey = dedupKeyOf(letter);
+	const cooldownMs = finiteAt(letter?.dedupCooldownMs) ?? 0;
+	const now = Date.now();
+	// A finite send time: a NaN/absent `at` would otherwise make the sweep's age check misfire.
+	const at = finiteAt(letter?.at) ?? now;
+	const early = duplicateOf(stateDb(home), key, mailbox(cid, home), existingId, dedupKey, cooldownMs, now);
+	if (early) return { posted: false, ...early };
 	let bbId = letter?.bbId;
 	if (!bbId) {
 		try {
@@ -127,25 +180,31 @@ export const post = (cid: number | string, letter: any, home?: string) => {
 					text: String(letter?.text ?? ""),
 					refs: Array.isArray(letter?.data?.refs) ? letter.data.refs : [],
 				},
-				{ home, status: "open", now: letter?.at ?? Date.now() },
+				{ home, status: "open", now: at },
 			);
 			bbId = row.id;
 		} catch {}
 	}
-	const entry = { ...letter, id: existingId ?? randomUUID(), ...(bbId ? { bbId } : {}) };
-	const inserted = runTx(home, (db) => {
-		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, String(cid)) as { value: string } | undefined;
-		const cur: any[] = row ? JSON.parse(row.value) : [];
-		if (existingId && cur.some((l: any) => l?.id === existingId)) return false;
-		db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
-			STORE,
-			String(cid),
-			JSON.stringify([...cur, entry]),
-			Date.now(),
-		);
-		return true;
+	const { dedupCooldownMs: _cooldown, ...rest } = letter ?? {};
+	const entry = { ...rest, at, id: existingId ?? randomUUID(), ...(dedupKey ? { dedupKey } : {}), ...(bbId ? { bbId } : {}) };
+	const result = runTx(home, (db): PostResult => {
+		const cur = readBox(db, key);
+		// Re-checked under the write lock: a concurrent post of the same id/key may have landed since the early check.
+		const dup = duplicateOf(db, key, cur, existingId, dedupKey, cooldownMs, now);
+		if (dup) return { posted: false, ...dup };
+		db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(STORE, key, JSON.stringify([...cur, entry]), now);
+		if (dedupKey && cooldownMs > 0) {
+			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
+				DEDUP,
+				`${key}:${dedupKey}`,
+				JSON.stringify({ at: now, id: entry.id }),
+				now,
+			);
+		}
+		return { posted: true, id: entry.id };
 	});
-	if (inserted) notifyMail(cid);
+	if (result.posted) notifyMail(cid);
+	return result;
 };
 
 // Called inside the claim transaction. One row per participating owner, no body text.
@@ -207,8 +266,7 @@ const failedWake = (key: string, at: number, home?: string) => runTxAsync(home, 
 const claimBatch = (cid: number | string, home?: string, askAt?: number): Promise<{ batchId: string; batch: any[] } | null> =>
 	runTxAsync(home, (db) => {
 		const key = String(cid);
-		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
-		const box: any[] = row ? JSON.parse(row.value) : [];
+		const box = readBox(db, key);
 		if (!box.length) return null;
 		if (askAt !== undefined) {
 			const existingAsk = box.find((l) => typeof l?.batchId === "string" && l.batchId && l.data?.kind === "ask")?.batchId as string | undefined;
@@ -256,8 +314,7 @@ const claimBatch = (cid: number | string, home?: string, askAt?: number): Promis
 const ackBatch = async (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now()) => {
 	const changed = await runTxAsync(home, (db) => {
 		const key = String(cid);
-		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
-		const box: any[] = row ? JSON.parse(row.value) : [];
+		const box = readBox(db, key);
 		if (!box.some(l => l?.batchId === batchId)) return false; // late duplicate ack
 		const wake = wakeOf(key, home);
 		if (wake?.batchId === batchId) {
@@ -414,9 +471,11 @@ const triageMailbox = async (
 // Bounded delivery for actionable mail (maxAge = 6 h); Bradley-plugged fyi/reports stay in the Layer 1 blackboard
 // and ride the thread's next natural wake (user message, ask, job note, daily round) with zero Layer 4 cold wake.
 export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), classify = undefined, localClassify = undefined, maxAge = 6 * 3_600_000, now = Date.now() }: any) => {
-	for (const [cid, box] of entries(STORE, home)) {
-		if (exclude.has(cid) || !Array.isArray(box) || !box.length) continue;
-		const oldest = Math.min(...box.map((l) => l.at ?? now));
+	for (const [cid, raw] of entries(STORE, home)) {
+		const box = letterBox(raw);
+		if (exclude.has(cid) || !box.length) continue;
+		// A letter without a finite send time counts as old: delivered on the bounded schedule, never stranded.
+		const oldest = Math.min(...box.map((l) => finiteAt(l.at) ?? finiteAt(l.data?.at) ?? 0));
 		const waitMs = now - oldest;
 		if (waitMs < maxAge) continue;
 		// Already plugged for this exact mailbox snapshot — wait for a new letter or natural wake.
