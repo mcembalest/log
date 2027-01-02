@@ -402,7 +402,7 @@ const claimBatch = async (
 
 // Atomically removes the confirmed batch from log_state and updates its blackboard rows in one SQLite transaction,
 // leaving any concurrently-arrived letters (without this batchId) untouched.
-const ackBatch = async (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now()) => {
+const ackBatch = async (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now(), present?: Set<string>) => {
 	const changed = await runTxAsync(home, (db) => {
 		const key = String(cid);
 		const box = readBox(db, key);
@@ -414,12 +414,14 @@ const ackBatch = async (cid: number | string, batchId: string, batch: any[], hom
 				receipt: { requestId, admittedAt: now } }, home);
 		}
 		const rest = box.filter((l) => l?.batchId !== batchId);
-		// Drained letters keep their admission evidence, now pointing at the delivery's Pi requestId.
+		// Drained letters keep their admission evidence, pointing at the Pi requestId that holds them (their own id
+		// if Pi already admitted them directly, otherwise the batch's mail:<batchId>).
 		for (const l of box) {
 			if (l?.batchId !== batchId || typeof l?.id !== "string") continue;
 			const prior = admissionIn(db, key, l.id);
 			if (!prior) continue;
-			const next: MailAdmission = { ...prior, deliveredAt: now, deliveryRequestId: `mail:${batchId}` };
+			const deliveryRequestId = present?.has(l.id) ? l.id : `mail:${batchId}`;
+			const next: MailAdmission = { ...prior, deliveredAt: now, deliveryRequestId };
 			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(ADMIT, admitKey(key, l.id), JSON.stringify(next), now);
 		}
 		if (rest.length) {
@@ -481,15 +483,16 @@ export const flushMailbox = async ({
 			guard = undefined; // only the triaged snapshot is checked; later batches drain as usual
 			if (!claimed || claimed === "stale" || !claimed.batch.length) break;
 			const requestId = `mail:${claimed.batchId}`;
+			let present: Set<string> | undefined;
 			try {
-				const present = alreadyIn ? new Set(await alreadyIn(cid, claimed.batch)) : undefined;
-				const fresh = present?.size ? claimed.batch.filter((l) => !present.has(String(l?.id ?? ""))) : claimed.batch;
+				present = alreadyIn ? new Set(await alreadyIn(cid, claimed.batch)) : undefined;
+				const fresh = present?.size ? claimed.batch.filter((l) => !present!.has(String(l?.id ?? ""))) : claimed.batch;
 				if (fresh.length) await deliver(cid, format(fresh), fresh, requestId);
 			} catch (error) {
 				if (askAt !== undefined) await failedWake(String(cid), askAt, home);
 				throw error;
 			}
-			await ackBatch(cid, claimed.batchId, claimed.batch, home);
+			await ackBatch(cid, claimed.batchId, claimed.batch, home, Date.now(), present);
 			delivered += claimed.batch.length;
 			if (askAt !== undefined) break; // arrivals during submit wait for the hook or next sweep
 		}
