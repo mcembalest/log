@@ -12,7 +12,7 @@ import { resolveTarget, resolveTargetInfo, Room, type ArtifactIndexView } from "
 import { artifactExtension, artifactTool, executeTell, submissionStatus, tellStep, tellTool } from "./tool.ts";
 import { userInput } from "../server/inputs.ts";
 import { harnessText } from "../harness/prompt.ts";
-import { mailbox } from "../harness/mail.ts";
+import { flushMailbox, mailbox } from "../harness/mail.ts";
 import { Todos } from "../todos/todos.ts";
 
 const IX: ArtifactIndexView = {
@@ -508,4 +508,177 @@ test("regression (real Pi): now: true reports queued_followUp for a running targ
 	assert.equal(mailbox(idle.id, home).length, 1);
 	await new Promise((r) => setTimeout(r, 30));
 	assert.equal(calls(), 3, "routine mail must not wake an idle target");
+});
+
+// ---- Receipt edge cases (finding #2): a receipt says exactly what Pi's record says, never more ----
+
+// A target whose submit returns a Pi-shaped Submission with a chosen record status (e.g. a replayed requestId that
+// Pi already placed, answered or withdrew), or rejects idle input like Pi.
+const recordApi = (opts: { status?: string | undefined; busy: boolean; callId?: string; memo?: Map<string, unknown>; shape?: "method" | "none" }) => {
+	const submits: any[] = [];
+	const details: any[] = [];
+	const memo = opts.memo ?? new Map<string, unknown>();
+	const api = {
+		conversationId: 1,
+		callId: opts.callId ?? "call-rec",
+		snapshot: async (doc: unknown) => (doc === ArtifactIndex ? IX : doc === Todos ? { items: [] } : undefined),
+		conversation: async (id: number) => ({
+			id,
+			submit: async (draft: any) => {
+				if (!opts.busy && draft.whenIdle === "reject") throw Object.assign(new Error(`Conversation ${id} is idle`), { name: "ConversationIdle" });
+				submits.push(draft);
+				if (opts.shape === "none") return { id: "sub-x" };
+				return { id: "sub-x", status: async () => (opts.status === undefined ? undefined : { status: opts.status }) };
+			},
+		}),
+		memo: async (...args: unknown[]) => {
+			const name = String(args[0]);
+			if (memo.has(name)) return memo.get(name);
+			if (args.length >= 3 && args[1] !== undefined) {
+				memo.set(name, args[1]);
+				return args[1];
+			}
+			return undefined;
+		},
+		details: async (d: unknown) => void details.push(d),
+	};
+	return { api, submits, details, memo };
+};
+const text = (r: { output: { text: string }[] }) => r.output[0].text;
+
+test("receipts: queued and placed are submitted-pending, only Pi's done is reviewed, unanswered never claims delivery", async () => {
+	// now: true, replay of a submission Pi already answered: reviewed (and says so), never "placed now".
+	const done = recordApi({ status: "done", busy: false });
+	const r1 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, done.api, {});
+	assert.match(text(r1), /handling: reviewed/);
+	assert.doesNotMatch(text(r1), /Delivered to .* now|handling: pending/);
+	assert.deepEqual(done.details[0], { tell: { id: 25243, title: "UI", delivery: "placed", handling: "reviewed" } });
+
+	// placed: in the receiver's context, not yet reviewed.
+	const placed = recordApi({ status: "placed", busy: false });
+	const r2 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, placed.api, {});
+	assert.match(text(r2), /delivery: placed\/wake; handling: pending/);
+	assert.doesNotMatch(text(r2), /reviewed|read|incorporated/);
+	assert.equal(placed.details[0].tell.handling, "pending");
+
+	// queued: submitted but not in context yet.
+	const queued = recordApi({ status: "queued", busy: true });
+	const r3 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, queued.api, {});
+	assert.match(text(r3), /delivery: queued followUp/);
+	assert.doesNotMatch(text(r3), /reviewed|placed|Delivered/);
+
+	// unanswered (withdrawn/aborted while queued): never reported as delivered or reviewed.
+	const un = recordApi({ status: "unanswered", busy: false });
+	const r4 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, un.api, {});
+	assert.match(text(r4), /settled unanswered .*not reviewed/);
+	assert.doesNotMatch(text(r4), /Delivered|handling: reviewed|handling: pending/);
+	assert.deepEqual(un.details[0], { tell: { id: 25243, title: "UI", delivery: "unanswered", handling: "unanswered" } });
+
+	// Unknown record shape: no guess of "placed".
+	for (const shape of ["method", "none"] as const) {
+		const unk = recordApi({ status: undefined, busy: false, shape });
+		const r5 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, unk.api, {});
+		assert.match(text(r5), /delivery: submitted, placement unconfirmed; handling: pending/);
+		assert.doesNotMatch(text(r5), /placed\/wake|reviewed/);
+	}
+});
+
+test("receipts: a routine tell's replay reports Pi's real state (placed/done) instead of re-claiming queued; steer keeps its own wording", async () => {
+	const placed = recordApi({ status: "placed", busy: true });
+	const r1 = await executeTell({ to: "ui", text: "routine", kind: "report" }, placed.api, {});
+	assert.equal(placed.submits[0].whenIdle, "reject");
+	assert.match(text(r1), /delivery: placed\/wake; handling: pending/);
+	assert.doesNotMatch(text(r1), /queued/);
+
+	const doneSteer = recordApi({ status: "done", busy: true });
+	const r2 = await executeTell({ to: "ui", text: "stop", kind: "ask", steer: true }, doneSteer.api, {});
+	assert.equal(doneSteer.submits[0].whenBusy, "steer");
+	assert.match(text(r2), /handling: reviewed/);
+	assert.doesNotMatch(text(r2), /Steered .* mid-turn/);
+	assert.equal(doneSteer.details[0].tell.steer, undefined, "steer: true is only reported for a queued steer");
+
+	// Fresh admission on a busy target: queued steer (pending), never reviewed.
+	const q = recordApi({ status: "queued", busy: true });
+	const r3 = await executeTell({ to: "ui", text: "stop", kind: "ask", steer: true }, q.api, {});
+	assert.match(text(r3), /delivery: queued steer; handling: pending/);
+	assert.deepEqual(q.details[0], { tell: { id: 25243, title: "UI", delivery: "queued_steer", handling: "pending", steer: true } });
+
+	// A plain status-less return from a successful whenIdle: "reject" admission still means queued (the target was busy).
+	const bare = recordApi({ busy: true, shape: "none" });
+	assert.match(text(await executeTell({ to: "ui", text: "routine", kind: "fyi" }, bare.api, {})), /delivery: queued followUp/);
+});
+
+test("receipts: mailbox delivery distinguishes passive fyi from deferred ask/report, and a steer never mails as a steer", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-tell-rcpt-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const fyi = recordApi({ busy: false, callId: "c-fyi" });
+	const r1 = await executeTell({ to: "mesh", text: "context", kind: "fyi" }, fyi.api, {}, { home });
+	assert.match(text(r1), /delivery: mailbox; handling: pending next wake — passive fyi: never wakes the target/);
+	assert.deepEqual(fyi.details[0], { tell: { id: 328368, title: "Mesh", delivery: "mailbox", handling: "pending", mailbox: "passive" } });
+
+	const ask = recordApi({ busy: false, callId: "c-ask" });
+	const r2 = await executeTell({ to: "mesh", text: "question?", kind: "ask" }, ask.api, {}, { home });
+	assert.match(text(r2), /delivery: mailbox; handling: pending next wake — deferred: delivered at the next wake, or by the bounded mail sweep/);
+	assert.equal(ask.details[0].tell.mailbox, "deferred");
+
+	const steer = recordApi({ busy: false, callId: "c-steer" });
+	const r3 = await executeTell({ to: "mesh", text: "urgent fix", kind: "report", steer: true }, steer.api, {}, { home });
+	assert.match(text(r3), /delivery: mailbox/);
+	assert.doesNotMatch(text(r3), /Steered|queued steer/);
+	assert.equal(steer.details[0].tell.steer, undefined);
+	const letter = mailbox(328368, home).find((l) => l.id === "tell:1:c-steer");
+	assert.equal(letter.data.steer, undefined);
+	assert.equal(letter.data.how, "mail");
+	assert.equal(letter.data.deliveryMode, "mailbox");
+	for (const r of [r1, r2, r3]) assert.doesNotMatch(text(r), /reviewed|incorporated|\bread\b/);
+});
+
+test("crash/replay: a mailed routine tell never also queues a follow-up or re-posts once the target turns busy or the letter is read", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-tell-replay-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const memo = new Map<string, unknown>();
+	// Attempt 1: idle target -> mailed (whenIdle: "reject" writes nothing to Pi, so no run starts).
+	const idle = recordApi({ busy: false, callId: "c-replay", memo });
+	const r1 = await executeTell({ to: "mesh", text: "hello", kind: "report" }, idle.api, {}, { home });
+	assert.match(text(r1), /delivery: mailbox/);
+	assert.equal(idle.submits.length, 0, "an idle target starts no run for a routine tell");
+	assert.equal(mailbox(328368, home).length, 1);
+
+	// Replay after a crash that lost the journaled result but kept the memo: the target is busy now. No follow-up.
+	const busy = recordApi({ status: "queued", busy: true, callId: "c-replay", memo });
+	const r2 = await executeTell({ to: "mesh", text: "hello", kind: "report" }, busy.api, {}, { home });
+	assert.equal(busy.submits.length, 0, "replay must not also queue a follow-up");
+	assert.match(text(r2), /delivery: mailbox; handling: pending next wake, already mailed/);
+
+	// Replay where the memo was lost too (crash between post and memo): the pending letter itself answers.
+	const noMemo = recordApi({ status: "queued", busy: true, callId: "c-replay" });
+	await executeTell({ to: "mesh", text: "hello", kind: "report" }, noMemo.api, {}, { home });
+	assert.equal(noMemo.submits.length, 0);
+	assert.equal(mailbox(328368, home).length, 1);
+
+	// The letter was delivered and removed; a replay with the memo neither re-posts nor submits.
+	await flushMailbox({ cid: 328368, home, deliver: async () => {} });
+	assert.equal(mailbox(328368, home).length, 0);
+	const later = recordApi({ busy: false, callId: "c-replay", memo });
+	await executeTell({ to: "mesh", text: "hello", kind: "report" }, later.api, {}, { home });
+	assert.equal(later.submits.length, 0);
+	assert.equal(mailbox(328368, home).length, 0, "a read letter is not re-posted by a replay");
+
+	// A different call is a new tell: it mails again.
+	const fresh = recordApi({ busy: false, callId: "c-new", memo: new Map() });
+	await executeTell({ to: "mesh", text: "hello again", kind: "report" }, fresh.api, {}, { home });
+	assert.equal(mailbox(328368, home).length, 1);
+});
+
+test("no-wake guard: every routine tell (fyi, report, ask, steer) is submitted with whenIdle: reject, so it can never start a run", async () => {
+	for (const args of [{ kind: "fyi" }, { kind: "report" }, { kind: "ask" }, { kind: "ask", steer: true }]) {
+		const a = recordApi({ status: "queued", busy: true });
+		await executeTell({ to: "ui", text: "m", ...args }, a.api, {});
+		assert.equal(a.submits.length, 1);
+		assert.equal(a.submits[0].whenIdle, "reject", JSON.stringify(args));
+	}
+	// Only now: true omits it (an explicit wake).
+	const w = recordApi({ status: "placed", busy: false });
+	await executeTell({ to: "ui", text: "m", kind: "ask", now: true }, w.api, {});
+	assert.equal(w.submits[0].whenIdle, undefined);
 });

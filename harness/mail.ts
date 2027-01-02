@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { GenerationTask, hook } from "@earendil-works/pi-durable";
-import { bradleyGate, type GateResult, makeLocalD1Classifier, markSubmitted, publish, updateGate } from "../server/blackboard.ts";
+import { bradleyGate, type GateResult, makeLocalD1Classifier, publish } from "../server/blackboard.ts";
 import { conf } from "../server/config.ts";
 import { entries, get, set, stateDb } from "../server/state.ts";
 
@@ -103,6 +103,34 @@ const readBox = (db: any, key: string): any[] => {
 };
 // A finite, positive epoch-ms timestamp, or undefined (NaN, Infinity, strings, negatives).
 const finiteAt = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+
+// The exact identity of a mailbox snapshot: every letter as stored, minus the sweep's own `plugged` marker. Two
+// snapshots match only when they hold the same letters (ids, batch stamps, bodies) in the same order, so a stale
+// triage decision can be told apart from one about the mailbox that is there now, even at equal length.
+export const boxFingerprint = (box: any[]): string =>
+	JSON.stringify(box.map((l) => {
+		const { plugged: _plugged, ...rest } = l ?? {};
+		return rest;
+	}));
+
+// Blackboard receipts only move forward: open -> plugged|woken -> submitted -> read (and any later terminal state).
+// A gate decision may re-decide between plugged and woken, but never rewrites a row that was already submitted, read
+// or incorporated, so a triage result that settles late is a no-op for letters the receiver already has.
+const GATE_FROM = ["open", "plugged", "woken"] as const;
+const gateInTx = (db: any, ids: number[], status: "plugged" | "woken", gate: GateResult): number => {
+	if (!ids.length) return 0;
+	try {
+		const info = db
+			.prepare(
+				`UPDATE blackboard SET status = ?, gate_tier = ?, gate_p = ?, gate_cost = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status IN (${GATE_FROM.map(() => "?").join(",")})`,
+			)
+			.run(status, gate.tier, gate.p, gate.cost, ...ids, ...GATE_FROM);
+		return Number(info?.changes ?? 0);
+	} catch {
+		return 0; // no blackboard table yet (letters posted without a row)
+	}
+};
+const bbIdsOf = (box: any[]): number[] => box.map((l) => l?.bbId).filter((id: unknown): id is number => typeof id === "number");
 
 export const mailbox = (cid: number | string, home?: string): any[] => letterBox(get(STORE, String(cid), [], home));
 
@@ -263,10 +291,25 @@ const failedWake = (key: string, at: number, home?: string) => runTxAsync(home, 
 // crashed before ack), reuses that exact batchId + slice so retries send the identical pi-durable requestId even if
 // new letters arrived meanwhile. In canary ask mode, a previously stamped passive-only batch never delays newly
 // arriving unstamped asks: unstamped letters claim a fresh batchId while the passive batch keeps its sticky ID.
-const claimBatch = (cid: number | string, home?: string, askAt?: number): Promise<{ batchId: string; batch: any[] } | null> =>
-	runTxAsync(home, (db) => {
+// An empty mailbox is answered by a plain read before any write lock: flushes run on every model request, and taking
+// BEGIN IMMEDIATE for nothing would queue them behind any other writer. A non-empty box is re-read inside the write
+// transaction (it may have emptied or changed since), so the sticky batchId rules below are unchanged.
+// `expect` (from a sweep's triage): claim only if the mailbox is still exactly the triaged snapshot, and record the
+// wake decision in the same transaction; otherwise the decision is stale and nothing is claimed.
+const claimBatch = async (
+	cid: number | string,
+	home?: string,
+	askAt?: number,
+	expect?: { fingerprint: string; gate: GateResult },
+): Promise<{ batchId: string; batch: any[] } | null | "stale"> => {
+	if (!readBox(stateDb(home), String(cid)).length) return expect ? "stale" : null;
+	return runTxAsync(home, (db): { batchId: string; batch: any[] } | null | "stale" => {
 		const key = String(cid);
 		const box = readBox(db, key);
+		if (expect) {
+			if (boxFingerprint(box) !== expect.fingerprint) return "stale";
+			gateInTx(db, bbIdsOf(box), "woken", expect.gate);
+		}
 		if (!box.length) return null;
 		if (askAt !== undefined) {
 			const existingAsk = box.find((l) => typeof l?.batchId === "string" && l.batchId && l.data?.kind === "ask")?.batchId as string | undefined;
@@ -308,6 +351,7 @@ const claimBatch = (cid: number | string, home?: string, askAt?: number): Promis
 		);
 		return { batchId, batch: stamped };
 	});
+};
 
 // Atomically removes the confirmed batch from log_state and updates its blackboard rows in one SQLite transaction,
 // leaving any concurrently-arrived letters (without this batchId) untouched.
@@ -333,15 +377,16 @@ const ackBatch = async (cid: number | string, batchId: string, batch: any[], hom
 		} else {
 			db.prepare("DELETE FROM log_state WHERE store = ? AND key = ?").run(STORE, key);
 		}
-		const ids = batch.map((l: any) => l?.bbId).filter((id: unknown): id is number => typeof id === "number");
-		if (ids.length && wake?.batchId === batchId) {
-			markSubmitted(ids, home);
-		} else if (ids.length) {
+		// Forward-only receipts: submitted only from a gate state, read only from a gate state or submitted.
+		const ids = bbIdsOf(batch);
+		if (ids.length) {
+			const marks = ids.map(() => "?").join(",");
 			try {
-				db.prepare(`UPDATE blackboard SET status = 'read', read_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status != 'read'`).run(
-					now,
-					...ids,
-				);
+				if (wake?.batchId === batchId) {
+					db.prepare(`UPDATE blackboard SET status = 'submitted' WHERE id IN (${marks}) AND status IN ('open', 'plugged', 'woken')`).run(...ids);
+				} else {
+					db.prepare(`UPDATE blackboard SET status = 'read', read_at = ? WHERE id IN (${marks}) AND status IN ('open', 'plugged', 'woken', 'submitted')`).run(now, ...ids);
+				}
 			} catch {}
 		}
 		return true;
@@ -356,12 +401,14 @@ export const flushMailbox = async ({
 	deliver,
 	format = letters,
 	askAt,
+	expect,
 }: {
 	cid: number | string;
 	home?: string;
 	deliver: (cid: number | string, text: string, box: any[], requestId: string) => unknown;
 	format?: (box: any[]) => string;
 	askAt?: number;
+	expect?: { fingerprint: string; gate: GateResult };
 }): Promise<number> => {
 	const lockKey = `${home ?? ""}::${String(cid)}`;
 	const prev = inFlight.get(lockKey);
@@ -369,9 +416,11 @@ export const flushMailbox = async ({
 	let delivered = 0;
 	const run = (async () => {
 		if (prev) await prev.catch(() => {});
+		let guard = expect;
 		while (true) {
-			const claimed = await claimBatch(cid, home, askAt);
-			if (!claimed || !claimed.batch.length) break;
+			const claimed = await claimBatch(cid, home, askAt, guard);
+			guard = undefined; // only the triaged snapshot is checked; later batches drain as usual
+			if (!claimed || claimed === "stale" || !claimed.batch.length) break;
 			const requestId = `mail:${claimed.batchId}`;
 			try {
 				await deliver(cid, format(claimed.batch), claimed.batch, requestId);
@@ -481,26 +530,25 @@ export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), cl
 		// Already plugged for this exact mailbox snapshot — wait for a new letter or natural wake.
 		if (box.at(-1)?.plugged === box.length) continue;
 
+		// The classifier awaits (local d1, cloud): the mailbox may be flushed, replaced or grown meanwhile. The decision
+		// applies only to this exact snapshot, re-checked inside the write transaction that records it.
+		const fingerprint = boxFingerprint(box);
 		const gate = await triageMailbox(cid, box, waitMs, classify, localClassify ?? makeLocalD1Classifier(), home);
-		const bbIds = box.map((l) => l?.bbId).filter((id): id is number => typeof id === "number");
 		if (gate.action === "plug") {
-			if (bbIds.length) {
-				try {
-					updateGate(bbIds, "plugged", gate, home);
-				} catch {}
-			}
-			const latest = mailbox(cid, home);
-			if (latest.length === box.length) {
-				latest[latest.length - 1] = { ...latest[latest.length - 1], plugged: latest.length };
-				set(STORE, cid, latest, home);
-				notifyMail(cid);
+			try {
+				const plugged = await runTxAsync(home, (db) => {
+					const latest = readBox(db, cid);
+					if (!latest.length || boxFingerprint(latest) !== fingerprint) return false; // stale: leave the new mailbox alone
+					gateInTx(db, bbIdsOf(latest), "plugged", gate);
+					latest[latest.length - 1] = { ...latest[latest.length - 1], plugged: latest.length };
+					db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(STORE, cid, JSON.stringify(latest), Date.now());
+					return true;
+				});
+				if (plugged) notifyMail(cid);
+			} catch (e: any) {
+				console.error(`log: mail triage for ${cid} not recorded; re-triaged next sweep:`, e?.message ?? e);
 			}
 			continue;
-		}
-		if (bbIds.length) {
-			try {
-				updateGate(bbIds, "woken", gate, home);
-			} catch {}
 		}
 		try {
 			await flushMailbox({
@@ -508,6 +556,7 @@ export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), cl
 				home,
 				deliver,
 				format: (got) => `[mail · waited over ${Math.round(maxAge / 3_600_000)} h]\n${letters(got)}`,
+				expect: { fingerprint, gate },
 			});
 		} catch (e: any) {
 			console.error(`log: old mail for ${cid} not delivered; retained in mailbox:`, e?.message ?? e);
