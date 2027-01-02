@@ -78,7 +78,33 @@ const segments = (ix: ArtifactIndexView, all: readonly ThingLike[], rooms: Reado
 	return out;
 };
 
-// The deterministic address of every listed thing, and the reverse lookup by normalized address.
+// The most segments a path address may have. Deeper chains (and cyclic ones) are addressed by their numeric id.
+export const ADDRESS_DEPTH_MAX = 64;
+
+// t's segments from below the main chat down to t, or undefined when the chain loops or exceeds ADDRESS_DEPTH_MAX.
+// The walk follows homes through listed rooms only and ends at the root or at a missing/non-room home (which
+// segments() also treats as top level), so a complete chain is exactly what the sibling segments were chosen against.
+const fullPath = (
+	t: ThingLike,
+	byThing: ReadonlyMap<number, ThingLike>,
+	rooms: ReadonlyMap<number, ThingLike>,
+	seg: ReadonlyMap<number, string>,
+	root: number | undefined,
+): string[] | undefined => {
+	const path: string[] = [];
+	const visited = new Set<number>();
+	for (let x: ThingLike | undefined = byThing.get(t.id); x; x = x.home == null ? undefined : rooms.get(x.home)) {
+		if (x.id === root) break;
+		if (visited.has(x.id)) return undefined; // cycle: no well-defined ancestry
+		visited.add(x.id);
+		if (path.length >= ADDRESS_DEPTH_MAX) return undefined; // too deep: never omit the top ancestors
+		path.push(seg.get(x.id) ?? String(x.id));
+	}
+	return path.reverse();
+};
+
+// The deterministic address of every listed thing, and the reverse lookup by normalized address. byAddress holds only
+// path addresses; a thing without one (too deep, cyclic) maps to its numeric id in byId and resolves by number.
 export const addressMap = (ix: ArtifactIndexView): AddressMaps => {
 	const all = things(ix);
 	const byThing = new Map(all.map((t) => [t.id, t]));
@@ -92,11 +118,13 @@ export const addressMap = (ix: ArtifactIndexView): AddressMaps => {
 	}
 	for (const t of all) {
 		if (t.id === ix.root) continue;
-		// homePath (folders.ts), without the root: the rooms from below the main chat down to t, bounded like homePath.
-		const path: string[] = [];
-		for (let x: ThingLike | undefined = byThing.get(t.id); x && path.length < 64; x = x.home == null ? undefined : rooms.get(x.home)) {
-			if (x.id === ix.root) break;
-			path.unshift(seg.get(x.id) ?? String(x.id));
+		// The complete chain of rooms from below the main chat down to t (homePath in folders.ts, without the root).
+		// Never truncated: a chain deeper than ADDRESS_DEPTH_MAX segments, or one that loops back on itself, has no
+		// path address and falls back to the numeric id, so two distinct chains can never share a (partial) path.
+		const path = fullPath(t, byThing, rooms, seg, ix.root);
+		if (path === undefined) {
+			byId.set(t.id, String(t.id));
+			continue;
 		}
 		const address = path.join("/");
 		byId.set(t.id, address);
