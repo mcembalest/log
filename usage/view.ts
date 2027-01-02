@@ -161,12 +161,17 @@ export const minEntryIdForTime = (db: DatabaseSync, targetMs: number, marginMs =
 	return entryFloor(db, targetMs - Math.max(0, marginMs), "l");
 };
 
+// costhistory's counts (GET /api/cost/daily): lifetime per thread, warm-up pings per thread, and each local day's per thread.
+export type ViewLedger = { threads?: Record<string, number>; warm?: { threads?: Record<string, number> }; days?: { start: number; threads?: Record<string, number> }[] };
+// One part of an artifact's or room's cost (GET /api/cost/items?explain=1 .parts).
+export type ItemPart = { kind?: string; id?: string | number; title?: string; name?: string; part?: string; todo?: string; week?: number; usd?: number; shared?: boolean };
+
 // params: thread, todo, job (ids), from/to (ms; override the day). Views read them as :thread, :todo, :job, :from, :to.
 // A job's id in the name of its worktree: run-YYYYMMDD-HHMMSS-hex, or an older job's YYYYMMDD-HHMMSS-ADDR.
 const JOB = /(run-\d{8}-\d{6}-[0-9a-f]+|\d{8}-\d{6}-[.\d]+)/;
 // jobCost: {jobId: usd} from cost-items.ts (GET /api/cost/items .jobs), the pills' price: a record's cost less the calls
 // another job's run owns when one Claude Code session served several jobs. Without it a job costs its record's usage.cost.
-export const run = (name: string, { day = undefined as string | undefined, rows = false, home = logHome(), jobsHome = logHome(), fkitCallsPath = undefined as string | undefined, params = {} as Record<string, string | number | undefined>, jobCost = {} as Record<string, number>, ledger = {} as any, itemParts = [] as any[] } = {}) => {
+export const run = (name: string, { day = undefined as string | undefined, rows = false, home = logHome(), jobsHome = logHome(), fkitCallsPath = undefined as string | undefined, params = {} as Record<string, string | number | undefined>, jobCost = {} as Record<string, number>, ledger = {} as ViewLedger, itemParts = [] as ItemPart[] } = {}) => {
 	const v = views[rows ? views[name].rows ?? name : name];
 	if (!v) throw new Error(`no view ${name}; have ${Object.keys(views).join(", ")}`);
 	day ??= localDay(); // today, in the instance's zone
@@ -187,7 +192,7 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 		};
 		const from = at(params.from) ?? dayStartMs(day), to = at(params.to) ?? (params.from !== undefined ? Date.now() : nextDayStart(from));
 		db.exec("BEGIN"); // floor and the window query share one SQLite snapshot
-		const runOf = new Map(); // session -> the job that ran in it (jobs with no worktree of their own to name them)
+		const runOf = new Map<string, string>(); // session -> the job that ran in it (jobs with no worktree of their own to name them)
 		if (needsJobs) {
 			db.exec("CREATE TABLE jobs (id TEXT, at INTEGER, ended INTEGER, thread INTEGER, todo TEXT, brief TEXT, model TEXT, outcome TEXT, cost REAL, started INTEGER, sessions TEXT, account TEXT, harness TEXT)");
 			const ins = db.prepare("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"), dir = `${jobsHome}/jobs`;
@@ -204,7 +209,8 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 		if (needsCc) {
 			db.exec("CREATE TABLE cc (id TEXT, at INTEGER, model TEXT, cwd TEXT, session TEXT, job TEXT, cost REAL, wait INTEGER, in_tok INTEGER, out_tok INTEGER, account TEXT, account_source TEXT)");
 			const cc = db.prepare("INSERT INTO cc VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
-			for (const { key, value } of db.prepare("SELECT key, value FROM l.log_state WHERE store = 'cc-call' AND json_extract(value, '$.at') >= ? AND json_extract(value, '$.at') < ?").all(/^(days|lifetime)/.test(name) || /@(days|lifetime)/.test(views[name]?.sql ?? "") ? 0 : from - 30 * 86_400_000, to + 86_400_000)) {
+			for (const row of db.prepare("SELECT key, value FROM l.log_state WHERE store = 'cc-call' AND json_extract(value, '$.at') >= ? AND json_extract(value, '$.at') < ?").all(/^(days|lifetime)/.test(name) || /@(days|lifetime)/.test(views[name]?.sql ?? "") ? 0 : from - 30 * 86_400_000, to + 86_400_000)) {
+				const { key, value } = row as { key: string; value: string };
 				const c = JSON.parse(value);
 				const t = c.tokens ?? {};
 				const inTok = (Number(t.input) || 0) + (Number(t.cacheRead) || 0) + (Number(t.cacheWrite) || 0);
@@ -218,7 +224,8 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 		if (needsLedger) {
 			db.exec("CREATE TABLE ledger (thread INTEGER, usd REAL, warm REAL)");
 			const li = db.prepare("INSERT INTO ledger VALUES (?,?,?)");
-			for (const [t, usd] of Object.entries(ledger.threads ?? {})) li.run(Number(t) || null, usd, ledger.warm?.threads?.[t] ?? 0);
+			const threads: Record<string, number> = ledger.threads ?? {};
+			for (const [t, usd] of Object.entries(threads)) li.run(Number(t) || null, usd, ledger.warm?.threads?.[t] ?? 0);
 		}
 		// The same per local day (.days[].threads): `ledger_day` (start, thread, usd), costhistory's count of each thread's day.
 		// When ledger.days is omitted (e.g. offline/test runs), fall back to aggregating pi.assistant costs from l.entries.
@@ -226,14 +233,17 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 			db.exec("CREATE TABLE ledger_day (start INTEGER, thread INTEGER, usd REAL)");
 			const ld = db.prepare("INSERT INTO ledger_day VALUES (?,?,?)");
 			if (Array.isArray(ledger.days) && ledger.days.length > 0) {
-				for (const d of ledger.days) for (const [t, usd] of Object.entries(d.threads ?? {})) ld.run(d.start, Number(t) || null, usd);
+				for (const d of ledger.days) {
+					const threads: Record<string, number> = d.threads ?? {};
+					for (const [t, usd] of Object.entries(threads)) ld.run(d.start, Number(t) || null, usd);
+				}
 			} else {
 				const floorMs = from - 30 * 86_400_000;
 				const minId = minEntryIdForTime(db, floorMs);
 				const byDayThread = new Map<string, { start: number; thread: number | null; usd: number }>();
 				for (const r of db.prepare(
 					"SELECT conversation_id thread, json_extract(record,'$.model[0].timestamp') at, json_extract(record,'$.model[0].usage.cost.total') cost FROM l.entries WHERE id >= ? AND json_extract(record,'$.kind') = 'pi.assistant' AND json_extract(record,'$.model[0].timestamp') >= ? AND json_extract(record,'$.model[0].timestamp') < ? AND json_extract(record,'$.model[0].usage.cost.total') IS NOT NULL",
-				).all(minId, floorMs, to) as Array<{ thread?: number | null; at?: number; cost?: number }>) {
+				).all(minId, floorMs, to) as Array<{ thread: number | null; at: number | null; cost: number | null }>) {
 					if (typeof r.at !== "number" || typeof r.cost !== "number") continue;
 					const dStart = dayStartMs(localDay(r.at));
 					const th = typeof r.thread === "number" ? r.thread : null;
@@ -251,7 +261,8 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 		if (/\bapcc\b/.test(expanded)) {
 			db.exec(`ATTACH 'file:${home}/ap-claude/log.sqlite?mode=ro' AS ap; CREATE TABLE apcc (id TEXT, at INTEGER, model TEXT, session TEXT, cwd TEXT, cost REAL)`);
 			const ins = db.prepare("INSERT INTO apcc VALUES (?,?,?,?,?,?)");
-			for (const { key, value } of db.prepare("SELECT key, value FROM ap.log_state WHERE store = 'cc-call'").all()) {
+			for (const row of db.prepare("SELECT key, value FROM ap.log_state WHERE store = 'cc-call'").all()) {
+				const { key, value } = row as { key: string; value: string };
 				const c = JSON.parse(value);
 				ins.run(key, c.at, c.model ?? null, c.session ?? null, c.cwd ?? null, price(c.model, c.tokens ?? {}) ?? 0);
 			}
@@ -266,7 +277,8 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 			db.exec("CREATE TABLE cctool (id TEXT, at INTEGER, ended INTEGER, name TEXT, what TEXT, job TEXT, cwd TEXT, sub INTEGER, error INTEGER)");
 			const ct = db.prepare("INSERT INTO cctool VALUES (?,?,?,?,?,?,?,?,?)");
 			const q = db.prepare("SELECT u.key k, u.value uv, r.value rv FROM l.log_state u LEFT JOIN l.log_state r ON r.store = 'cc-tool' AND r.key = 'r:' || substr(u.key, 3) WHERE u.store = 'cc-tool' AND u.key LIKE 'u:%' AND json_extract(u.value, '$.at') >= ? AND json_extract(u.value, '$.at') < ?");
-			for (const { k, uv, rv } of q.all(from, to)) {
+			for (const row of q.all(from, to)) {
+				const { k, uv, rv } = row as { k: string; uv: string; rv: string | null };
 				const u = JSON.parse(uv), r = rv ? JSON.parse(rv) : null;
 				ct.run(k.slice(2), u.at, r?.at ?? null, u.name ?? null, u.what ?? null, u.cwd?.match(JOB)?.[1] ?? null, u.cwd ?? null, u.sub ? 1 : 0, r?.error ? 1 : 0);
 			}
@@ -281,7 +293,7 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 		if (/\bitem_parts\b/.test(expanded)) {
 			db.exec("CREATE TABLE item_parts (kind TEXT, thread INTEGER, job TEXT, title TEXT, todo TEXT, week REAL, usd REAL, shared INTEGER)");
 			const ins = db.prepare("INSERT INTO item_parts VALUES (?,?,?,?,?,?,?,?)");
-			for (const p of itemParts as Array<{ kind?: string; id?: string | number; title?: string; name?: string; part?: string; todo?: string; week?: number; usd?: number; shared?: boolean }>) {
+			for (const p of itemParts) {
 				ins.run(p.kind ?? null, p.kind === "thread" ? Number(p.id) || null : null, p.kind === "job" ? String(p.id ?? "") : null, p.title ?? p.name ?? p.part ?? null, p.todo ?? null, Number(p.week ?? 0), Number(p.usd ?? 0), p.shared ? 1 : null);
 			}
 		}
@@ -295,7 +307,7 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-	const a = process.argv.slice(2), opt = (f) => a.includes(f) ? a[a.indexOf(f) + 1] : undefined;
+	const a = process.argv.slice(2), opt = (f: string) => a.includes(f) ? a[a.indexOf(f) + 1] : undefined;
 	const viewName = a[0] ?? "";
 	const vDef = views[viewName];
 	const wantRows = a.includes("--rows");
@@ -307,7 +319,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	const needLedgerHttp = allowServerFetch && !isItemView && /\bledger(_day)?\b/.test(targetSql);
 	const needJobsHttp = allowServerFetch && !isItemView && /\bjobs\b/.test(targetSql);
 	const itemId = opt("--thread");
-	let itemParts: unknown[] = [];
+	let itemParts: ItemPart[] = [];
 	if (isItemView && itemId) {
 		const res = await fetch(`${apiBase}/api/cost/items?explain=1&kind=${viewName === "room-cost" ? "room" : "artifact"}&id=${encodeURIComponent(itemId)}`, { signal: AbortSignal.timeout(15000) });
 		if (!res.ok) throw new Error(`cost items explain HTTP ${res.status}`);
@@ -323,7 +335,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	if (a.includes("--api")) { // what GET /api/q/<name> serves: the number, its SQL, and with --rows the records behind it
 		// Written with stdout.write and no process.exit(), which would cut a piped stdout at 64 KB.
 		const day = opt("--day"), v = views[viewName], params = Object.fromEntries(["thread", "todo", "job", "from", "to"].filter((k) => opt(`--${k}`)).map((k) => [k, opt(`--${k}`)]));
-		const rows = (r) => ({ rows: r.slice(0, 500), ...(r.length > 500 && { more: r.length - 500 }) });
+		const rows = (r: unknown[]) => ({ rows: r.slice(0, 500), ...(r.length > 500 && { more: r.length - 500 }) });
 		process.stdout.write(JSON.stringify(!v ? { error: `no view ${viewName}`, views: Object.keys(views) }
 			: { name: viewName, day, value: run(viewName, { day, params, jobCost, ledger, itemParts }), sql: v.sql, rowsView: v.rows ?? viewName, rowsSql: views[v.rows ?? viewName].sql, ...(wantRows && rows(run(viewName, { day, rows: true, params, jobCost, ledger, itemParts }))) }) + "\n");
 	} else {

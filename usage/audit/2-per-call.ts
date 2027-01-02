@@ -1,12 +1,12 @@
 // Check 2: every pi.assistant entry's recorded usage.cost.total vs tokens x published price (lib.ts), recomputed here.
 // Also checks that the recorded parts add up to the recorded total.
 // node usage/audit/2-per-call.ts
-import { assistants, isQuota, price, usd, verdict } from "./lib.ts";
+import { assistants, isQuota, price, usd, verdict, type Usage, type UsageCost } from "./lib.ts";
 
 const rows = assistants();
 const noUsage = rows.filter((r) => !r.u).length;
 let n = 0, recorded = 0, mine = 0, partsOff = 0, unpriced = 0, quota = 0;
-const diffs = [];
+const diffs: { id: number; thread: number; at: string; model: string; recorded: number; mine: number; d: number; u: Usage }[] = [];
 for (const r of rows) {
 	if (!r.u) continue;
 	// Subscription quota: must be recorded at $0; a non-zero cost counts as off.
@@ -17,7 +17,7 @@ for (const r of rows) {
 		continue;
 	}
 	n++;
-	const c = r.u.cost ?? {};
+	const c: Partial<UsageCost> = r.u.cost ?? {};
 	recorded += c.total ?? 0;
 	mine += p;
 	const parts = (c.input ?? 0) + (c.output ?? 0) + (c.cacheRead ?? 0) + (c.cacheWrite ?? 0);

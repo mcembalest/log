@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { LONG_PRICES, PRICES, claudeCodeCalls } from "../claudecode.ts";
 import { NEON_KEY_PRICES } from "../../harness/agy.ts";
 import { GEMINI_4_HELIUM } from "../../harness/google-decisions.ts";
-import { assistants, isQuota, PUBLISHED, PRICING_URL, verdict } from "./lib.ts";
+import { assistants, hasUsage, isQuota, PUBLISHED, PRICING_URL, verdict, type PriceRow, type WithUsage } from "./lib.ts";
 
 const require = createRequire(import.meta.url);
 const piDir = new URL(import.meta.resolve("@earendil-works/pi-ai/models")).pathname.replace(/dist\/.*$/, "");
@@ -48,7 +48,7 @@ for (const m of used) {
 const src = readFileSync(`${piDir}dist/models.js`, "utf8");
 const line = src.split("\n").find((l) => l.includes("usage.cost.cacheWrite ="))?.trim();
 console.log(`\npi-ai dist/models.js: ${line}`);
-const rows = all.filter((r) => r.u && !isQuota(r));
+const rows = all.filter((r): r is WithUsage => hasUsage(r) && !isQuota(r));
 const writes = rows.reduce((n, r) => n + (r.u.cacheWrite ?? 0), 0);
 const w1h = rows.reduce((n, r) => n + Math.min(r.u.cacheWrite1h ?? 0, r.u.cacheWrite ?? 0), 0);
 const noField = rows.filter((r) => (r.u.cacheWrite ?? 0) > 0 && r.u.cacheWrite1h === undefined).length;
@@ -66,7 +66,7 @@ if (!neonSame) bad++;
 const helium = PUBLISHED["gemini-4-helium"];
 const containedPath = join(dirname(fileURLToPath(import.meta.url)), "../../workers/contained");
 const containedMatch = readFileSync(containedPath, "utf8").match(/pi_models='([^']+)'/);
-const containedHelium = containedMatch ? JSON.parse(containedMatch[1]).providers?.google?.models?.find((m: any) => m.id === "gemini-4-helium")?.cost : undefined;
+const containedHelium = containedMatch ? JSON.parse(containedMatch[1]).providers?.google?.models?.find((m: { id?: string }) => m.id === "gemini-4-helium")?.cost : undefined;
 const heliumSame = sameGemini(GEMINI_4_HELIUM.cost, helium) && sameGemini(containedHelium, helium) && sameGemini(googleTable["chat:gemini-helium"]?.cost, helium);
 console.log(`gemini-4-helium: ${helium.input} / ${helium.output} / ${helium.read}; google-decisions.ts + workers/contained + pi-ai ${heliumSame ? "match" : "DIFFER from"} published`);
 if (!heliumSame) bad++;
@@ -75,12 +75,13 @@ verdict("prices", bad === 0, `${used.length + 2} models, ${bad} differ from publ
 // Claude Code's own table (claudecode.ts PRICES, LONG_PRICES) against PUBLISHED, for every model in Claude Code's calls
 // still on disk. A model with no row there, or a row that differs, fails.
 const cc = [...new Set(claudeCodeCalls().map((c) => c.model))].sort();
-const row = (p) => [p.input, p.write5m, p.write1h, p.read, p.output];
+const row = (p: PriceRow) => [p.input, p.write5m, p.write1h, p.read, p.output];
 let ccBad = 0;
 for (const m of cc) {
 	const pub = PUBLISHED[m];
 	const mine = PRICES[m];
-	const ok = pub && mine && row(pub).every((v, i) => v === mine[i]) && (pub.long ? LONG_PRICES[m]?.every((v, i) => v === row(pub.long)[i]) : !LONG_PRICES[m]);
+	const longRow = pub?.long && row(pub.long);
+	const ok = pub && mine && row(pub).every((v, i) => v === mine[i]) && (longRow ? LONG_PRICES[m]?.every((v, i) => v === longRow[i]) : !LONG_PRICES[m]);
 	if (!ok) {
 		console.log(`claudecode.mjs ${m}: ${mine ? JSON.stringify(mine) : "no row"} vs published ${pub ? JSON.stringify(row(pub)) : "no row"}`);
 		ccBad++;

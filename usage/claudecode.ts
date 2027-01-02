@@ -28,7 +28,7 @@
 //   sub, fast, tokens: { input, output, cacheRead, cacheWrite, cacheWrite1h }, cost (undefined when unpriced) }].
 // - rebuildIndex({ root, index }): drop the index and parse the files that remain.
 // - stamp(root): changes whenever any session file does (for caches).
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, type Dirent, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { CLAUDE_JSON, interactiveAccount, type ClaudeAccount } from "../harness/claude-account.ts";
@@ -44,7 +44,8 @@ export const readStats = { bytes: 0, files: 0 };
 
 // $ per million tokens, Anthropic's published prices (https://platform.claude.com/docs/en/about-claude/pricing):
 // input, 5m cache write, 1h cache write, cache read, output.
-export const PRICES = {
+export type PriceRow = readonly [number, number, number, number, number];
+export const PRICES: Record<string, PriceRow> = {
 	"claude-opus-5-6": [4, 5, 8, 0.2, 20],
 	"claude-opus-5-5": [4, 5, 8, 0.2, 20],
 	"claude-opus-5": [5, 6.25, 10, 0.5, 25],
@@ -59,9 +60,11 @@ export const PRICES = {
 // Haiku 5.5 only: a call whose prompt (input + cacheRead + cacheWrite) is over 100,000 tokens is charged this row in full
 // (pricing page): "Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok"
 export const LONG_PROMPT = 100_000;
-export const LONG_PRICES = { "claude-haiku-5-5": [0.5, 0.625, 1, 0.05, 2.5] };
-export const price = (model, u) => {
-	let p = PRICES[model];
+export const LONG_PRICES: Record<string, PriceRow> = { "claude-haiku-5-5": [0.5, 0.625, 1, 0.05, 2.5] };
+// A call's tokens as price() reads them (a missing count is 0).
+export type PriceTokens = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cacheWrite1h?: number };
+export const price = (model: string, u: PriceTokens): number | undefined => {
+	let p: PriceRow | undefined = PRICES[model];
 	if (!p) return undefined;
 	if (LONG_PRICES[model] && (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) > LONG_PROMPT) p = LONG_PRICES[model];
 	const w1h = Math.min(u.cacheWrite1h ?? 0, u.cacheWrite ?? 0);
@@ -72,21 +75,59 @@ const TIMESTAMP = /"timestamp":"([^"]+)"/;
 const CWD = /"cwd":"([^"]+)"/;
 const BLOCK = /REX_BLOCK=(block:[0-9a-f-]{36})/g;
 
+// What a session line holds of a call's usage (message.usage), and of a message's content blocks.
+export type CcUsage = {
+	input_tokens?: number;
+	output_tokens?: number;
+	cache_read_input_tokens?: number;
+	cache_creation_input_tokens?: number;
+	cache_creation?: { ephemeral_1h_input_tokens?: number };
+	speed?: string;
+};
+type ContentBlock = {
+	type?: string;
+	id?: string;
+	name?: string;
+	input?: { command?: unknown; file_path?: unknown; pattern?: unknown; description?: unknown };
+	tool_use_id?: string;
+	is_error?: unknown;
+};
+type SessionLine = { type?: string; timestamp?: string; cwd?: string; message?: { id?: string; model?: string; usage?: CcUsage; content?: string | ContentBlock[] } };
+// One call in a session: its time, model time bounds (start: the user line it answers, when read), model, usage and cwd.
+export type SessionCall = { at: number; start: number | undefined; end: number; model: string; u: CcUsage; cwd: string | undefined };
+// A tool call's half: "u:<id>" { at, name, what } or "r:<id>" { at, error }.
+export type ToolHalf = { at: number; name: string | undefined; what: string } | { at: number; error: boolean };
+export type Session = {
+	path: string;
+	blocks: Set<string>;
+	prompts: { at: number; text: string }[];
+	calls: Map<string, SessionCall>;
+	tools: [string, ToolHalf][];
+	cwd: string | undefined;
+	first: number;
+	last: number;
+	lastUser?: number;
+};
+
 // path -> { size, mtime, offset (bytes consumed, up to the last complete line), s }
-const sessions = new Map();
+const sessions = new Map<string, { size: number; mtime: number; offset: number; s: Session }>();
 const CHUNK = 8 << 20;
 
 // One line into the session. Only lines that can hold a call or a prompt are parsed; the rest give their time and cwd.
 // A copy that does not point into `line`: V8 keeps a match or slice as a view of its parent string, and a line is a
 // view of its whole 8 MB chunk, so keeping one would keep the chunk (all of Claude Code's history, ~4 GB).
-const own = (x) => (x === undefined ? x : Buffer.from(x, "utf8").toString("utf8"));
+function own(x: string): string;
+function own(x: string | undefined): string | undefined;
+function own(x: string | undefined) {
+	return x === undefined ? x : Buffer.from(x, "utf8").toString("utf8");
+}
 
-const take = (s, line) => {
+const take = (s: Session, line: string) => {
 	for (const m of line.matchAll(BLOCK)) s.blocks.add(own(m[1]));
 	const usage = line.includes('"usage"');
 	const user = line.includes('"type":"user"');
 	if (!usage && !user) {
-		const t = Date.parse(line.match(TIMESTAMP)?.[1]);
+		const t = Date.parse(String(line.match(TIMESTAMP)?.[1])); // Date.parse reads its argument as a string anyway
 		if (t) {
 			s.first = Math.min(s.first, t);
 			s.last = Math.max(s.last, t);
@@ -94,13 +135,13 @@ const take = (s, line) => {
 		s.cwd ??= own(line.match(CWD)?.[1]);
 		return;
 	}
-	let j;
+	let j: SessionLine;
 	try {
 		j = JSON.parse(line);
 	} catch {
 		return;
 	}
-	const at = Date.parse(j.timestamp);
+	const at = Date.parse(String(j.timestamp));
 	if (at) {
 		s.first = Math.min(s.first, at);
 		s.last = Math.max(s.last, at);
@@ -128,8 +169,8 @@ const take = (s, line) => {
 // The Rexcel brief a session was working on at `at`: the name in the last of its prompts, at or before `at`, that
 // names one in Workers/briefs or the older rexcel/briefs. Undefined when none has yet.
 const BRIEF = /(?:rexcel\/(?:briefs\/)?|Workers\/briefs\/)BRIEF-([A-Za-z0-9_-]+)/;
-export const briefOf = (prompts, at) => {
-	let name;
+export const briefOf = (prompts: { at: number; text: string }[], at: number) => {
+	let name: string | undefined;
 	for (const p of prompts) {
 		if (p.at > at) break;
 		const m = p.text.match(BRIEF);
@@ -140,12 +181,12 @@ export const briefOf = (prompts, at) => {
 
 // Reads `path` from f.offset to `size`, a line at a time (only whole lines), advancing f.offset past each chunk it
 // consumed so a failure keeps what was read.
-const scan = (path, f, size, onLine) => {
-	let fd;
+const scan = (path: string, f: { offset: number }, size: number, onLine: (line: string) => void) => {
+	let fd: number | undefined;
 	try {
 		fd = openSync(path, "r");
 		readStats.files++;
-		let rest = Buffer.alloc(0);
+		let rest: Buffer = Buffer.alloc(0);
 		let pos = f.offset;
 		const buf = Buffer.alloc(CHUNK);
 		while (pos < size) {
@@ -172,8 +213,8 @@ const scan = (path, f, size, onLine) => {
 
 // One session file: { path, blocks, prompts, calls: Map(message.id -> { at, model, u, cwd }), cwd, first, last }.
 // Session logs only grow, so a changed file is read from where the last read stopped; a file that shrank is read again.
-export const readSession = (path) => {
-	let st;
+export const readSession = (path: string): Session | undefined => {
+	let st: Stats;
 	try {
 		st = statSync(path);
 	} catch {
@@ -185,16 +226,17 @@ export const readSession = (path) => {
 		hit = { size: 0, mtime: 0, offset: 0, s: { path, blocks: new Set(), prompts: [], calls: new Map(), tools: [], cwd: undefined, first: Infinity, last: 0 } };
 		sessions.set(path, hit);
 	}
-	scan(path, hit, st.size, (line) => take(hit.s, line));
+	const s = hit.s;
+	scan(path, hit, st.size, (line) => take(s, line));
 	hit.size = st.size;
 	hit.mtime = st.mtimeMs;
 	return hit.s;
 };
 
 // Every .jsonl under a session's subagents folder, at any depth (workflows nest them: subagents/workflows/<wf>/*.jsonl).
-const jsonlUnder = (dir) => {
-	const out = [];
-	let entries = [];
+const jsonlUnder = (dir: string): string[] => {
+	const out: string[] = [];
+	let entries: Dirent[] = [];
 	try {
 		entries = readdirSync(dir, { withFileTypes: true });
 	} catch {
@@ -235,7 +277,7 @@ export const machineRoots = ({ root = ROOT, personalRoot = PERSONAL_ROOT, claude
 	];
 };
 
-const rootsFor = (root): SessionRoot[] => {
+const rootsFor = (root: string | SessionRoot[]): SessionRoot[] => {
 	if (Array.isArray(root)) return root;
 	if (root === ROOT) return machineRoots();
 	return [{ dir: root, account: undefined }];
@@ -258,10 +300,11 @@ export const attribute = (f: { account?: ClaudeAccount; pinned?: boolean; source
 
 // Session files changed since `since`: [{ path, sub: [subagent files], account?, pinned?, source? }].
 // When scanning the real machine ROOT, also scans PERSONAL_ROOT (~/.claude-personal/projects).
-export const sessionsSince = (root = ROOT, since = 0) => {
-	const out = [];
+export type SessionFile = { path: string; sub: string[]; account?: ClaudeAccount; pinned?: boolean; source?: AccountProvenance };
+export const sessionsSince = (root: string | SessionRoot[] = ROOT, since = 0): SessionFile[] => {
+	const out: SessionFile[] = [];
 	for (const { dir, account, pinned, source } of rootsFor(root)) {
-		let projects = [];
+		let projects: Dirent[] = [];
 		try {
 			projects = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory());
 		} catch {
@@ -269,7 +312,7 @@ export const sessionsSince = (root = ROOT, since = 0) => {
 		}
 		for (const p of projects) {
 			const pdir = join(dir, p.name);
-			let entries = [];
+			let entries: string[] = [];
 			try {
 				entries = readdirSync(pdir);
 			} catch {
@@ -280,7 +323,7 @@ export const sessionsSince = (root = ROOT, since = 0) => {
 				const path = join(pdir, name);
 				const subdir = join(pdir, name.slice(0, -6), "subagents");
 				const sub = jsonlUnder(subdir);
-				const changed = (f) => {
+				const changed = (f: string) => {
 					try {
 						return statSync(f).mtimeMs >= since;
 					} catch {
@@ -295,18 +338,39 @@ export const sessionsSince = (root = ROOT, since = 0) => {
 	return out;
 };
 
+// A call record (what claudeCodeCalls returns, less `cost`) and a session file's record, as log_state keeps them.
+export type CallTokens = { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number };
+export type CallRecord = {
+	id: string;
+	at: number;
+	model: string;
+	cwd: string;
+	session: string;
+	brief: string | undefined;
+	sub: boolean;
+	fast: boolean;
+	account?: "personal";
+	accountSource: AccountProvenance;
+	wait?: number;
+	tokens: CallTokens;
+};
+export type ClaudeCodeCall = CallRecord & { cost: number | undefined };
+type FileRec = { p: string; size: number; mtime: number; offset: number; session: string; sub: boolean; cwd: string | undefined; briefs: [number, string][]; lastUser?: number };
+type Index = { home: string | undefined; calls: Map<string, CallRecord>; files: Map<string, FileRec> };
 // The index, per log home (or per root when there is none): { home, calls: Map(id -> record), files: Map(path -> record) }. A call record is what claudeCodeCalls returns, less `cost`; strings are interned
 // (and owned: see own()), so a hundred thousand calls share a few dozen model, cwd and session strings.
-const indexes = new Map();
-const interned = new Map();
-const intern = (x) => {
+const indexes = new Map<string, Index>();
+const interned = new Map<string, string>();
+function intern(x: string): string;
+function intern(x: string | undefined): string | undefined;
+function intern(x: string | undefined) {
 	if (typeof x !== "string") return x;
 	let v = interned.get(x);
 	if (v === undefined) interned.set(x, (v = own(x)));
 	return v;
-};
-const briefAt = (briefs, at) => {
-	let name;
+}
+const briefAt = (briefs: [number, string][], at: number) => {
+	let name: string | undefined;
 	for (const [t, n] of briefs) {
 		if (t > at) break;
 		name = n;
@@ -314,14 +378,14 @@ const briefAt = (briefs, at) => {
 	return name;
 };
 
-const fileRec = (f) => ({ p: f.p, size: f.size, mtime: f.mtime, offset: f.offset, session: f.session, sub: f.sub, cwd: f.cwd, briefs: f.briefs, lastUser: f.lastUser });
+const fileRec = (f: FileRec) => ({ p: f.p, size: f.size, mtime: f.mtime, offset: f.offset, session: f.session, sub: f.sub, cwd: f.cwd, briefs: f.briefs, lastUser: f.lastUser });
 
-const loadIndex = (home) => {
-	const ix = { home, calls: new Map(), files: new Map() };
+const loadIndex = (home: string | undefined): Index => {
+	const ix: Index = { home, calls: new Map(), files: new Map() };
 	if (!home) return ix;
 	try {
 		for (const [, r] of entries("cc-file", home))
-			ix.files.set(intern(r.p), { ...r, p: intern(r.p), session: intern(r.session), cwd: intern(r.cwd), briefs: (r.briefs ?? []).map(([t, n]) => [t, intern(n)]) });
+			ix.files.set(intern(r.p), { ...r, p: intern(r.p), session: intern(r.session), cwd: intern(r.cwd), briefs: (r.briefs ?? []).map(([t, n]: [number, string]) => [t, intern(n)]) });
 		for (const [, r] of entries("cc-call", home))
 			ix.calls.set(intern(r.id), { ...r, id: intern(r.id), model: intern(r.model), cwd: intern(r.cwd), session: intern(r.session), brief: intern(r.brief) });
 	} catch {
@@ -330,7 +394,8 @@ const loadIndex = (home) => {
 	return ix;
 };
 
-const flush = (ix, rows) => {
+type Row = [store: string, key: string, value: unknown];
+const flush = (ix: Index, rows: Row[]) => {
 	if (!ix.home || !rows.length) return;
 	try {
 		setMany(rows, ix.home);
@@ -372,14 +437,14 @@ export const jobSessionAccounts = (home: string): Map<string, ClaudeAccount> => 
 
 // Brings the index up to date with the files: each new or grown file is read from its offset. Parents before their
 // subagents, whose calls take their parent's folder and briefs.
-const refresh = (ix, root) => {
-	const rows = [];
+const refresh = (ix: Index, root: string | SessionRoot[]) => {
+	const rows: Row[] = [];
 	let jobs: Map<string, ClaudeAccount> | undefined; // read only when a file has something new
 	for (const f of sessionsSince(root, 0)) {
 		const session = intern(basename(f.path, ".jsonl"));
 		for (const path of [f.path, ...f.sub]) {
 			const sub = path !== f.path;
-			let st;
+			let st: Stats;
 			try {
 				st = statSync(path);
 			} catch {
@@ -390,7 +455,7 @@ const refresh = (ix, root) => {
 			jobs ??= ix.home ? jobSessionAccounts(ix.home) : new Map();
 			const { account, source: accountSource } = attributeWithProvenance(f, jobs.get(session));
 			if (!rec || st.size < rec.offset) rec = { p: intern(path), size: 0, mtime: 0, offset: 0, session, sub, cwd: undefined, briefs: [] };
-			const s = { path, blocks: new Set(), prompts: [], calls: new Map(), tools: [], cwd: rec.cwd, lastUser: rec.lastUser, first: Infinity, last: 0 };
+			const s: Session = { path, blocks: new Set(), prompts: [], calls: new Map(), tools: [], cwd: rec.cwd, lastUser: rec.lastUser, first: Infinity, last: 0 };
 			scan(path, rec, st.size, (line) => take(s, line));
 			rec.size = st.size;
 			rec.mtime = st.mtimeMs;
@@ -407,7 +472,7 @@ const refresh = (ix, root) => {
 				const prev = ix.calls.get(id);
 				if (prev && prev.tokens.output >= (c.u.output_tokens ?? 0)) continue;
 				const x = c.u;
-				const call = {
+				const call: CallRecord = {
 					id: intern(id),
 					at: c.at,
 					model: intern(c.model),
@@ -416,7 +481,7 @@ const refresh = (ix, root) => {
 					brief: intern(briefAt(parent?.briefs ?? [], c.at)),
 					sub,
 					fast: !!x.speed && x.speed !== "standard",
-					...(account === "personal" && { account: "personal" }), // AP stays untagged for legacy readers; accountSource records provenance
+					...(account === "personal" && { account: "personal" as const }), // AP stays untagged for legacy readers; accountSource records provenance
 					accountSource,
 					// Model time in ms: from the user line it answers (start) to its last line (end); undefined when the scan began
 					// after that line or the wait spans a pause of over 30 min (the user away, a resumed session).
@@ -439,13 +504,13 @@ const refresh = (ix, root) => {
 	flush(ix, rows);
 };
 
-const indexKey = (root, index) => {
+const indexKey = (root: string | SessionRoot[], index: string | undefined): [home: string | undefined, key: string] => {
 	// Only the real ROOT uses the default log home; a fixture or bench root keeps its index in memory unless asked.
 	const home = index ?? (root === ROOT ? logHome() : undefined);
 	const key = Array.isArray(root) ? `mem:${root.map((r) => r.dir).join(",")}` : `mem:${root}`;
 	return [home, home ?? key];
 };
-const indexFor = (root, index) => {
+const indexFor = (root: string | SessionRoot[], index: string | undefined) => {
 	const [home, key] = indexKey(root, index);
 	let ix = indexes.get(key);
 	if (!ix) indexes.set(key, (ix = loadIndex(home)));
@@ -453,7 +518,9 @@ const indexFor = (root, index) => {
 };
 
 // Forgets the index and parses every session file that remains again (bun claudecode.ts --rebuild).
-export const rebuildIndex = ({ root = ROOT, index } = {}) => {
+// root: a folder of projects, or the roots to scan (machineRoots()); index: see claudeCodeCalls.
+export type CallsOptions = { root?: string | SessionRoot[]; since?: number; index?: string };
+export const rebuildIndex = ({ root = ROOT, index }: CallsOptions = {}) => {
 	const [home, key] = indexKey(root, index);
 	indexes.delete(key);
 	if (home) for (const s of ["cc-call", "cc-file", "cc-tool"]) clear(s, home);
@@ -462,16 +529,16 @@ export const rebuildIndex = ({ root = ROOT, index } = {}) => {
 
 // Every call at or after `since`, once each (see the top of the file), from the index after it is brought up to date.
 // `index`: the log home that keeps the index (default: $LOG_HOME when root is the real ROOT, else none).
-export const claudeCodeCalls = ({ root = ROOT, since = 0, index } = {}) => {
+export const claudeCodeCalls = ({ root = ROOT, since = 0, index }: CallsOptions = {}): ClaudeCodeCall[] => {
 	const ix = indexFor(root, index);
 	refresh(ix, root);
-	const out = [];
+	const out: ClaudeCodeCall[] = [];
 	for (const c of ix.calls.values()) if (c.at >= since) out.push({ ...c, cost: price(c.model, c.tokens) });
 	return out.sort((a, b) => a.at - b.at);
 };
 
 // A cheap fingerprint of the session files (names, sizes, mtimes), for caches.
-export const stamp = (root = ROOT) => {
+export const stamp = (root: string | SessionRoot[] = ROOT) => {
 	let n = 0;
 	let h = 0;
 	for (const f of sessionsSince(root, 0))
@@ -491,7 +558,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 	const since = Number(process.argv.slice(2).find((a) => !a.startsWith("--"))) || new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 	const t0 = Date.now();
 	const calls = process.argv.includes("--rebuild") ? rebuildIndex().filter((c) => c.at >= since) : claudeCodeCalls({ since });
-	const by = {};
+	const by: Record<string, number> = {};
 	let cost = 0;
 	for (const c of calls) {
 		cost += c.cost ?? 0;

@@ -5,23 +5,24 @@
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
-import { abortedCalls, assistants, compactions, DAY, HOME, ledger, localMidnight, open, PATHS, price, PUBLISHED, REAL_HOME, usd, verdict } from "./lib.ts";
+import { abortedCalls, assistants, compactions, DAY, hasUsage, HOME, ledger, localMidnight, open, PATHS, price, PUBLISHED, REAL_HOME, usd, verdict, type LedgerBucket, type LedgerDoc } from "./lib.ts";
 
 const port = process.argv[2] ?? process.env.REXCEL_PORT ?? 4747;
 const now = Date.now();
 const today = localMidnight(now);
 const week = today - 6 * DAY;
-const findings = [];
+const findings: string[] = [];
 
 // --- log's own paths ---
-const rows = assistants().filter((r) => r.u);
+const rows = assistants().filter(hasUsage);
 const led = ledger();
-const ledCost = (d, b) => Object.values(d[b] ?? {}).reduce((n, u) => n + (u.cost?.total ?? 0), 0);
+const bucketCost = (bucket: Record<string, LedgerBucket>) => Object.values(bucket).reduce((n, u) => n + (u.cost?.total ?? 0), 0);
+const ledCost = (d: LedgerDoc, b: "models" | "tools") => bucketCost(d[b] ?? {});
 const api = await (await fetch(`http://localhost:${port}/api/cost/daily`)).json();
 
 // Compaction: pi-durable's compaction records its usage in pi.usage (harness/compaction.js recordUsage) but writes no
 // pi.assistant entry; the API recovers it from telemetry and snapshot gaps (before).
-const entryByThread = new Map();
+const entryByThread = new Map<number, number>();
 for (const r of rows) entryByThread.set(r.thread, (entryByThread.get(r.thread) ?? 0) + r.u.cost.total);
 const ledgerTotal = led.reduce((n, d) => n + ledCost(d, "models"), 0);
 const entryTotal = [...entryByThread.values()].reduce((a, b) => a + b, 0);
@@ -32,13 +33,13 @@ console.log(`compaction: ${compactions().length} pi.compaction entries; ledger -
 console.log(`threads: ledger has ${led.filter((d) => ledCost(d, "models") > 0).length} costed conversations, API lists ${Object.keys(api.threads).length} (incl. "?" ${usd(api.threads["?"] ?? 0)})`);
 let threadGap = 0;
 // A thread's pings (the removed keep-warm pinger) are in the API's thread total but never in pi.usage: left out here.
-const pingsOf = (t) => api.warm?.threads?.[t] ?? 0;
+const pingsOf = (t: number | string) => api.warm?.threads?.[t] ?? 0;
 console.log(`pings (keep-warm, removed): ${api.warm?.calls ?? 0}, ${usd(api.warm?.cost ?? 0)}, left out of the per-thread ledger comparison`);
 // So are calls billed and then aborted before pi wrote their entry (telemetry, by the thread their trace names).
-const abortedBy = {};
+const abortedBy: Record<string, number> = {};
 for (const c of abortedCalls(new Set(rows.map((r) => r.rid).filter(Boolean)))) abortedBy[c.thread ?? "?"] = (abortedBy[c.thread ?? "?"] ?? 0) + c.cost;
 console.log(`aborted after billing, no entry: ${usd(Object.values(abortedBy).reduce((a, b) => a + b, 0))}, left out of the per-thread ledger comparison`);
-const abortedOf = (t) => abortedBy[String(t)] ?? 0;
+const abortedOf = (t: number | string) => abortedBy[String(t)] ?? 0;
 for (const d of led) {
 	const l = ledCost(d, "models");
 	const a = (api.threads[d.thread] ?? 0) - pingsOf(d.thread) - abortedOf(d.thread);
@@ -51,7 +52,7 @@ if (Math.abs(threadGap - ((api.threads["?"] ?? 0) - abortedOf("?"))) > 0.01) fin
 // Codemode classify/generateImages: their usage goes to pi.usage's tools bucket (harness/tool.js recordUsage "tools").
 const toolsCost = led.reduce((n, d) => n + ledCost(d, "tools"), 0);
 const db = open(PATHS.log);
-const classifyCalls = db.prepare(`SELECT count(*) AS n FROM entries WHERE record LIKE '%pi.codemode.models.%'`).get().n;
+const classifyCalls = (db.prepare(`SELECT count(*) AS n FROM entries WHERE record LIKE '%pi.codemode.models.%'`).get() as { n: number }).n;
 console.log(`codemode models: ledger tools bucket ${usd(toolsCost)} over ${led.length} conversations; entries naming pi.codemode.models.*: ${classifyCalls}`);
 console.log(`  note: harness.usage().models (the usage snapshots) and the API both leave the tools bucket out; it is $0 today`);
 
@@ -59,7 +60,7 @@ console.log(`  note: harness.usage().models (the usage snapshots) and the API bo
 // cause are ordinary pi.assistant entries. Their own code makes no model call.
 const kinds = Object.fromEntries(db.prepare(`SELECT json_extract(record,'$.kind') AS k, count(*) AS n FROM entries WHERE json_extract(record,'$.kind') IN ('log.event','log.third') GROUP BY k`).all().map((r) => [r.k, r.n]));
 const dir = new URL("../../", import.meta.url).pathname;
-const modelCallsIn = (f) => {
+const modelCallsIn = (f: string) => {
 	const s = readFileSync(join(dir, f), "utf8");
 	return /streamSimple|completeSimple|\.complete\(|api\.anthropic|claude -p|"claude"/.test(s);
 };
@@ -70,8 +71,8 @@ db.close();
 
 // --- Workers: Claude Code sessions ---
 const roots = [`${REAL_HOME}/.claude/projects`, `${REAL_HOME}/.claude-personal/projects`];
-const files = [];
-const walk = (d) => {
+const files: string[] = [];
+const walk = (d: string): void => {
 	if (!existsSync(d)) return;
 	for (const e of readdirSync(d, { withFileTypes: true })) {
 		const p = join(d, e.name);
@@ -80,12 +81,24 @@ const walk = (d) => {
 	}
 };
 for (const root of roots) walk(root);
-const calls = new Map(); // message.id -> { at, model, u, cwd, sub, session }
+// What a Claude Code session line holds of a call (message.usage), and one call as counted here.
+type CcUsage = {
+	input_tokens?: number;
+	output_tokens?: number;
+	cache_read_input_tokens?: number;
+	cache_creation_input_tokens?: number;
+	cache_creation?: { ephemeral_1h_input_tokens?: number };
+	speed?: string;
+};
+type CcLine = { timestamp?: string; cwd?: string; message?: { id?: string; model?: string; usage?: CcUsage } };
+type CcCall = { at: number; model: string | undefined; u: CcUsage; cwd: string | undefined; session: string; sub: boolean; fast: string | boolean | undefined; home?: string };
+const calls = new Map<string, CcCall>(); // message.id -> { at, model, u, cwd, sub, session }
 // A session's folder: the first cwd its main file records (a subagent file, at any depth under <session>/subagents/, belongs to <session>.jsonl).
-const firstCwd = new Map();
-const sessionOf = (f) => (f.includes("/subagents/") ? `${f.slice(0, f.indexOf("/subagents/"))}.jsonl` : f);
-const cwdOf = async (f) => {
-	if (firstCwd.has(f)) return firstCwd.get(f);
+const firstCwd = new Map<string, string>();
+const sessionOf = (f: string) => (f.includes("/subagents/") ? `${f.slice(0, f.indexOf("/subagents/"))}.jsonl` : f);
+const cwdOf = async (f: string) => {
+	const known = firstCwd.get(f); // never an undefined value: has() and get() agree
+	if (known !== undefined) return known;
 	let cwd = "?";
 	try {
 		const rl = createInterface({ input: createReadStream(f), crlfDelay: Infinity });
@@ -106,7 +119,7 @@ for (const f of files) {
 	const rl = createInterface({ input: createReadStream(f), crlfDelay: Infinity });
 	for await (const line of rl) {
 		if (!line.includes('"usage"')) continue;
-		let j;
+		let j: CcLine;
 		try {
 			j = JSON.parse(line);
 		} catch {
@@ -114,7 +127,7 @@ for (const f of files) {
 		}
 		const m = j.message;
 		if (!m?.usage || !m.id || m.model === "<synthetic>") continue;
-		const at = Date.parse(j.timestamp);
+		const at = Date.parse(String(j.timestamp)); // Date.parse reads its argument as a string anyway
 		if (!(at >= week)) continue;
 		const prev = calls.get(m.id);
 		// A message is written once per content block with the same usage; keep the largest output count.
@@ -125,14 +138,24 @@ for (const f of files) {
 for (const c of calls.values()) c.home = await cwdOf(c.session);
 // The API reads the same files a moment later: compare up to a common end, a minute ago.
 const until = now - 60_000;
-const agg = (lo, hi = Infinity) => {
-	const out = { calls: 0, cost: 0, unpriced: {}, tokens: { input: 0, output: 0, cacheRead: 0, write5m: 0, write1h: 0 }, byModel: {}, byCwd: {}, byHome: {} };
+type Agg = {
+	calls: number;
+	cost: number;
+	unpriced: Record<string, number>;
+	tokens: { input: number; output: number; cacheRead: number; write5m: number; write1h: number };
+	byModel: Record<string, number>;
+	byCwd: Record<string, number>;
+	byHome: Record<string, number>;
+};
+const agg = (lo: number, hi = Infinity) => {
+	const out: Agg = { calls: 0, cost: 0, unpriced: {}, tokens: { input: 0, output: 0, cacheRead: 0, write5m: 0, write1h: 0 }, byModel: {}, byCwd: {}, byHome: {} };
 	for (const c of calls.values()) {
 		if (c.at < lo || c.at >= hi) continue;
 		const w = c.u.cache_creation_input_tokens ?? 0;
 		const w1h = c.u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
 		const u = { input: c.u.input_tokens ?? 0, output: c.u.output_tokens ?? 0, cacheRead: c.u.cache_read_input_tokens ?? 0, cacheWrite: w, cacheWrite1h: w1h };
 		const p = price(c.model, u);
+		const model = String(c.model); // the key indexing with c.model always used ("undefined" when it had none)
 		out.calls++;
 		out.tokens.input += u.input;
 		out.tokens.output += u.output;
@@ -140,21 +163,21 @@ const agg = (lo, hi = Infinity) => {
 		out.tokens.write1h += w1h;
 		out.tokens.write5m += w - w1h;
 		if (p === undefined) {
-			out.unpriced[c.model] = (out.unpriced[c.model] ?? 0) + 1;
+			out.unpriced[model] = (out.unpriced[model] ?? 0) + 1;
 			continue;
 		}
 		out.cost += p;
-		out.byModel[c.model] = (out.byModel[c.model] ?? 0) + p;
+		out.byModel[model] = (out.byModel[model] ?? 0) + p;
 		const k = (c.cwd ?? "?").replace(REAL_HOME, "~");
 		out.byCwd[k] = (out.byCwd[k] ?? 0) + p;
-		const h = c.home.replace(REAL_HOME, "~");
+		const h = c.home!.replace(REAL_HOME, "~"); // every call's home is set (cwdOf) before agg runs
 		out.byHome[h] = (out.byHome[h] ?? 0) + p;
 	}
 	return out;
 };
-const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k} ${usd(v)}`).join("; ");
+const top = (o: Record<string, number>, n: number) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k} ${usd(v)}`).join("; ");
 console.log(`\nClaude Code sessions: ${files.length} jsonl files touched since ${new Date(week).toISOString()}, ${calls.size} distinct API messages`);
-for (const [name, lo] of [["today", today], ["last 7 days", week]]) {
+for (const [name, lo] of [["today", today], ["last 7 days", week]] as const) {
 	const a = agg(lo);
 	console.log(`  ${name}: ${a.calls} calls, API-equivalent ${usd(a.cost)}; tokens ${JSON.stringify(a.tokens)}`);
 	console.log(`    by model: ${top(a.byModel, 6)}; unpriced (no published row in lib.mjs): ${JSON.stringify(a.unpriced)}`);
@@ -169,7 +192,7 @@ const logWeek = rows.filter((r) => r.at >= week).reduce((n, r) => n + r.u.cost.t
 console.log(`  log's own transcript cost over the same 7 days: ${usd(logWeek)}; Claude Code / log = ${(w.cost / logWeek).toFixed(2)}x`);
 // The Usage UI's Claude Code series (/api/cost/daily claudeCode, by the folder each session started in) against this
 // recount, over the same windows.
-for (const [name, lo] of [["today", today], ["last 7 days", week]]) {
+for (const [name, lo] of [["today", today], ["last 7 days", week]] as const) {
 	const a = agg(lo, until);
 	const r = await (await fetch(`http://localhost:${port}/api/cost/daily?from=${lo}&to=${until}`)).json();
 	const cc = r.claudeCode;

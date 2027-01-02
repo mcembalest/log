@@ -1,37 +1,42 @@
 // Check 3: telemetry's pi.ai.request spans vs pi.assistant usages, call for call, matched by response id.
 // Spans carry usage.input/output/cache_read/cache_write and cost.total (no 1h split). Only the time both exist counts.
 // node usage/audit/3-telemetry.ts
-import { assistants, compactions, isKey, isQuota, NEON_STEP_USAGE_AT, price, requests, snapshots, usd, verdict } from "./lib.ts";
+import { assistants, compactions, hasUsage, isKey, isQuota, NEON_STEP_USAGE_AT, price, requests, snapshots, usd, verdict, type Span, type WithUsage } from "./lib.ts";
 
 const spans = requests();
 const since = spans[0]?.s ?? Infinity;
 const until = spans.at(-1)?.e ?? -Infinity;
-const entries = assistants().filter((r) => r.u);
+const entries = assistants().filter(hasUsage);
 // Calls of the last minute may not have their span or entry flushed yet (the audit itself, run from a log thread),
 // so both sides skip calls that started after the cutoff (an entry's at and a span's start are both the request start).
 const cutoff = Date.now() - 60_000;
 const inSpan = entries.filter((r) => r.at >= since && r.at <= until + 60_000 && r.at < cutoff);
 // Entries by non-empty response id, as arrays: several turns of one agy conversation share its UUID as responseId, and
 // tool-call responses before the conversation is set (and one-shot Neon compaction summaries) have none at all.
-const byRid = new Map();
-for (const r of inSpan) if (r.rid) (byRid.get(r.rid) ?? byRid.set(r.rid, []).get(r.rid)).push(r);
-const consumed = new Set(); // each entry matches at most one span
+const byRid = new Map<string, WithUsage[]>();
+for (const r of inSpan)
+	if (r.rid) {
+		let list = byRid.get(r.rid);
+		if (!list) byRid.set(r.rid, (list = []));
+		list.push(r);
+	}
+const consumed = new Set<WithUsage>(); // each entry matches at most one span
 // Quota entries before NEON_STEP_USAGE_AT carry agy's cumulative conversation usage, not the call's own: only their cost
 // (always 0) is comparable there.
-const sameUsage = (e, s) =>
+const sameUsage = (e: WithUsage, s: Span) =>
 	(isQuota(e) && e.at < NEON_STEP_USAGE_AT ? true : e.u.input === (s.a["usage.input"] ?? 0) &&
 	e.u.output === (s.a["usage.output"] ?? 0) &&
 	e.u.cacheRead === (s.a["usage.cache_read"] ?? 0) &&
 	e.u.cacheWrite === (s.a["usage.cache_write"] ?? 0)) &&
 	Math.abs((e.u.cost?.total ?? 0) - (s.a["cost.total"] ?? 0)) < 1e-9;
 let match = 0, mismatch = 0, quotaSpans = 0;
-const quotaBad = []; // quota entries/spans with a non-zero cost
-const mismatches = [];
-const unmatchedSpans = [];
+const quotaBad: string[] = []; // quota entries/spans with a non-zero cost
+const mismatches: { e: WithUsage; s: Span }[] = [];
+const unmatchedSpans: Span[] = [];
 const live = spans.filter((s) => s.s < cutoff);
-const entryOf = new Map(); // span -> its entry
-const nearest = (cands, s) => cands.sort((a, b) => Math.abs(a.at - s.s) - Math.abs(b.at - s.s))[0];
-const free = (s) => (byRid.get(s.a["response.id"]) ?? []).filter((e) => !consumed.has(e));
+const entryOf = new Map<Span, WithUsage>(); // span -> its entry
+const nearest = (cands: WithUsage[], s: Span): WithUsage | undefined => cands.sort((a, b) => Math.abs(a.at - s.s) - Math.abs(b.at - s.s))[0];
+const free = (s: Span) => (byRid.get(s.a["response.id"]) ?? []).filter((e) => !consumed.has(e));
 // Pass 1, over every span before any other: the entry with the same tokens and cost among those sharing the response id
 // (closest in time if several). A 0/0/0 toolUse span that comes first in time must not take the entry of the stop span
 // that follows it (one agy conversation UUID is the responseId of both).
@@ -46,7 +51,8 @@ for (const s of live) {
 	const e = nearest(free(s), s);
 	if (e) consumed.add(e), entryOf.set(s, e);
 }
-const neonPrice = (s) => price("gemini-4-neon", { input: s.a["usage.input"] ?? 0, output: s.a["usage.output"] ?? 0, cacheRead: s.a["usage.cache_read"] ?? 0, cacheWrite: 0 });
+// gemini-4-neon always has a published row; `?? NaN` is what subtracting an undefined price would give anyway.
+const neonPrice = (s: Span) => price("gemini-4-neon", { input: s.a["usage.input"] ?? 0, output: s.a["usage.output"] ?? 0, cacheRead: s.a["usage.cache_read"] ?? 0, cacheWrite: 0 }) ?? NaN;
 for (const s of live) {
 	if (isQuota({ provider: s.a.provider, model: s.a.model })) {
 		quotaSpans++;
@@ -71,15 +77,15 @@ const missingFromTelemetry = inSpan.filter((r) => !consumed.has(r));
 // pi.compaction: a failed attempt that was retried, e.g. two "terminated" streams before the summary
 // that landed), or something else.
 const comps = compactions();
-const near = (s) => s.task === "pi.compaction" || comps.some((c) => Math.abs(c.at - s.e) <= 5_000);
+const near = (s: Span) => s.task === "pi.compaction" || comps.some((c) => Math.abs(c.at - s.e) <= 5_000);
 const withCost = unmatchedSpans.filter((s) => (s.a["cost.total"] ?? 0) > 0);
 // Cache-warming pings (the removed keep-warm pinger) write no entry by design; they are explained by their log.warm parent.
 const pings = withCost.filter((s) => s.warm !== undefined);
 const comp = withCost.filter((s) => s.warm === undefined && near(s));
 const other = withCost.filter((s) => s.warm === undefined && !near(s));
-const sum = (xs) => xs.reduce((n, s) => n + (s.a["cost.total"] ?? 0), 0);
+const sum = (xs: Span[]) => xs.reduce((n, s) => n + (s.a["cost.total"] ?? 0), 0);
 // Recompute unmatched spans' cost at published prices, as all-5m and as all-1h writes (the span has no split).
-const at = (s, h) => price(s.a.model, { input: s.a["usage.input"], output: s.a["usage.output"], cacheRead: s.a["usage.cache_read"], cacheWrite: s.a["usage.cache_write"], cacheWrite1h: h ? s.a["usage.cache_write"] : 0 }) ?? 0;
+const at = (s: Span, h: boolean) => price(s.a.model, { input: s.a["usage.input"], output: s.a["usage.output"], cacheRead: s.a["usage.cache_read"], cacheWrite: s.a["usage.cache_write"], cacheWrite1h: h ? s.a["usage.cache_write"] : 0 }) ?? 0;
 
 console.log(`spans: ${spans.length} from ${new Date(since).toISOString()} to ${new Date(until).toISOString()}`);
 console.log(`pi.assistant entries in that time: ${inSpan.length}`);
@@ -98,7 +104,7 @@ for (const s of other.slice(0, 8)) console.log(`    ${new Date(s.s).toISOString(
 // without an entry: a compaction call, an aborted request, or a call started with a compaction call (same ms) whose
 // summary was not kept.
 const restarts = snapshots().map((s) => s.at);
-const nearRestart = (t) => restarts.some((x) => x >= t && x - t <= 60_000);
+const nearRestart = (t: number) => restarts.some((x) => x >= t && x - t <= 60_000);
 const missCosted = missingFromTelemetry.filter((r) => (r.u.cost?.total ?? 0) > 0);
 const missUnexplained = missCosted.filter((r) => r.stop !== "aborted" && !nearRestart(r.at));
 for (const r of missUnexplained) console.log(`  unexplained: entry ${r.id} thread ${r.thread} ${new Date(r.at).toISOString()} stop ${r.stop} ${usd((r.u.cost?.total ?? 0))}`);
@@ -107,9 +113,9 @@ const compStarts = comp.map((s) => s.s);
 const siblings = other.filter((s) => s.a.stop !== "aborted" && s.outcome !== "aborted" && compStarts.some((t) => Math.abs(t - s.s) < 1_000));
 // A generation aborted after its response arrived (Steer, a restart, server-heal's brake) keeps the request's own stop
 // reason but writes no entry; its phase says "aborted".
-const aborted = (s) => s.a.stop === "aborted" || s.outcome === "aborted";
+const aborted = (s: Span) => s.a.stop === "aborted" || s.outcome === "aborted";
 // Codemode sub-calls (llm_query / models.complete / models.classify) run under pi.tool and bill to pi.usage.tools, writing no pi.assistant entry.
-const toolCall = (s: any) => s.task === "pi.tool";
+const toolCall = (s: Span) => s.task === "pi.tool";
 // A request that ended within 60 s before a restart lost its entry the same way (the entry and the spans around it were
 // not flushed: a request with no parent span, seconds before a restart).
 const lostToRestart = other.filter((s) => !aborted(s) && !toolCall(s) && !siblings.includes(s) && nearRestart(s.e));
