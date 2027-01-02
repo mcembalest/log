@@ -3242,7 +3242,7 @@ go build -tags tsnet -o tsnet-mcp-edge .
     &quot;text&quot;
   ],
   &quot;additionalProperties&quot;: false
-}</code></pre></div></details></article><article><h2 id="mcp-observe"><a href="#mcp-observe">observe</a></h2><p>Read-only Log health/thread snapshot (global release/workers/congestion/orphans require principal-admin; scoped clients get granted threads only).</p><p class="meta">Scoped observability and usage, Scoped follow-ups, Scoped follow-ups with attachments, Owner, Owner with attachments, Owner legacy job polling, Owner with MCP Apps — Read-only</p><details><summary>Input schema</summary><div class="snippet"><div>JSON Schema<button type="button" data-copy>Copy</button></div><pre><code>{
+}</code></pre></div></details></article><article><h2 id="mcp-observe"><a href="#mcp-observe">observe</a></h2><p>Read-only Log snapshot. mail=true summarizes unread mail without bodies. A threads list narrows the summary. Scoped clients see granted live threads only. Global release/workers/congestion/orphans require principal-admin.</p><p class="meta">Scoped observability and usage, Scoped follow-ups, Scoped follow-ups with attachments, Owner, Owner with attachments, Owner legacy job polling, Owner with MCP Apps — Read-only</p><details><summary>Input schema</summary><div class="snippet"><div>JSON Schema<button type="button" data-copy>Copy</button></div><pre><code>{
   &quot;type&quot;: &quot;object&quot;,
   &quot;$schema&quot;: &quot;https://json-schema.org/draft/2020-12/schema&quot;,
   &quot;properties&quot;: {
@@ -3284,6 +3284,9 @@ go build -tags tsnet -o tsnet-mcp-edge .
       &quot;type&quot;: &quot;boolean&quot;
     },
     &quot;orphans&quot;: {
+      &quot;type&quot;: &quot;boolean&quot;
+    },
+    &quot;mail&quot;: {
       &quot;type&quot;: &quot;boolean&quot;
     }
   },
