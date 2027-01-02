@@ -158,7 +158,8 @@ export const untrustWorktree = (path: string, file = claudeConfig()) => {
 
 // A job's worktree (one whose branch is in the repo) against its branch's tip, fetched into a clean repo: worktreeDirty
 // (no git runs in the worktree). Unreadable is dirty.
-export const dirtyWorktree = (job: JobLike, tip?: string | null): unknown[] => dirtyAgainst(job.repo, job.worktree, tip ?? refSha(job.repo, `refs/heads/${job.branch}`, undefined)) ?? ["(its files unreadable)"];
+export const dirtyWorktree = (job: JobLike, tip?: string | null): unknown[] =>
+	(job.repo ? dirtyAgainst(job.repo, job.worktree, tip ?? refSha(job.repo, `refs/heads/${job.branch}`, undefined)) : null) ?? ["(its files unreadable)"];
 
 // A data-repo job's files changed under its --cwd since the set: { paths, left } | { why }.
 export const dataChanged = (job: JobLike): { why: string } | { why?: undefined; paths: string[]; left: string[][]; expect: Map<string, string> } => {

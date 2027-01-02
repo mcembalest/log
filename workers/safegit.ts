@@ -1510,7 +1510,7 @@ const scrub = (cwd: string, env: NodeJS.ProcessEnv) => {
 const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 // git -C cwd args: { ok, out (trimmed), raw, err }. opts: env (added to the safe env), input, timeout, maxBuffer.
 // git()'s options: env (added to the safe env), input, timeout, maxBuffer; unsealed (makeJobRepo only, see sealed()).
-export type GitOpts = { env?: Record<string, string | undefined>; input?: string; timeout?: number; maxBuffer?: number; unsealed?: boolean };
+export type GitOpts = { env?: Record<string, string | undefined>; input?: string | Buffer; timeout?: number; maxBuffer?: number; unsealed?: boolean };
 export type GitResult = { ok: boolean; out: string; raw: string; err: string };
 export const git = (cwd: string, args: readonly string[], opts: GitOpts = {}): GitResult => {
 	const env = safeEnv(opts.env);

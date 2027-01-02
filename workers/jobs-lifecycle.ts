@@ -251,7 +251,7 @@ export const cleanupJob = (store: JobStore, job: JobLike, { at = Date.now(), hom
 						gone.push(`worktree ${tilde(worktree)}`);
 						rec.cleaned = { ...(rec.cleaned ?? {}), worktreeGone: true };
 					} else stayed.push(`worktree: ${firstLine(rm.err)}`);
-					const has = !!refSha(rec.repo, `refs/heads/${rec.branch}`, undefined);
+					const has = !!refSha(must(rec.repo, "repo"), `refs/heads/${rec.branch}`, undefined);
 					if (checker && has) {
 						const d = git(must(rec.repo, "repo"), ["branch", "-q", "-D", must(rec.branch, "branch")]);
 						if (d.ok) gone.push(`branch ${rec.branch}`);
@@ -465,14 +465,15 @@ export const tidyWorktrees = (store: JobStore, macrosText: string, now = Date.no
 const tidyOwn = (j: JobLike, worktree: string, { keepDirty = false, keepBranch = true, onlyIfMerged = false } = {}): { worktree: string; gitDir: string | undefined; branch: string } => {
 	let branch = "gone";
 	let dirty: unknown[] = [];
-	const tip = exists(j.gitDir) ? jobRef(j.gitDir, `refs/heads/${j.branch}`) : null;
-	const main = mainBranch(j.repo);
-	const mainSha = main && refSha(j.repo, `refs/heads/${main}`, undefined);
+	const gitDir = j.gitDir;
+	const tip = gitDir && exists(gitDir) ? jobRef(gitDir, `refs/heads/${j.branch}`) : null;
+	const main = j.repo ? mainBranch(j.repo) : null;
+	const mainSha = j.repo && main ? refSha(j.repo, `refs/heads/${main}`, undefined) : null;
 	if ((onlyIfMerged || keepDirty) && (!tip || !mainSha)) return { worktree: "kept: until it lands", gitDir: "kept with its worktree", branch: "not checked" };
-	if (tip && mainSha) {
+	if (tip && mainSha && j.repo && gitDir) {
 		const c = fresh(j.repo, [mainSha], { prefix: "rexcel-tidy-" });
 		try {
-			const f = c.ok ? fetchShas(c.dir, { gitDir: j.gitDir }, [tip]) : c;
+			const f = c.ok ? fetchShas(c.dir, { gitDir }, [tip]) : c;
 			if (!f.ok) branch = `not kept (${firstLine(f.err)})`;
 			else {
 				if (keepDirty && existsSync(worktree)) dirty = worktreeDirty(c.dir, worktree, tip) ?? ["(its files unreadable)"];
@@ -481,7 +482,7 @@ const tidyOwn = (j: JobLike, worktree: string, { keepDirty = false, keepBranch =
 				else if (!keepBranch) branch = "deleted (a checker's: never lands)";
 				else {
 					const fe = sgit(j.repo, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", c.dir, `${tip}:refs/heads/${j.branch}`]);
-					branch = fe.ok ? `kept (not merged) in ${tilde(must(j.repo, "repo"))} at ${short(tip)}` : `not kept (${fe.err.split("\n").slice(-1)[0]})`;
+					branch = fe.ok ? `kept (not merged) in ${tilde(j.repo)} at ${short(tip)}` : `not kept (${fe.err.split("\n").slice(-1)[0]})`;
 				}
 			}
 		} finally {
