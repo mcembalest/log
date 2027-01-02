@@ -860,3 +860,126 @@ test("real Pi: a queued tell withdrawn before placement reports withdrawn; a com
 	assert.doesNotMatch(text(done), /reviewed/);
 	release(0);
 });
+
+// ---- W3: real tool APIs hand out a ConversationHandle without commit; Pi reads go through api.commit ----
+
+// Exactly the real ConversationHandle surface ({ id, submit, admit, abort, waitForIdle }, no commit), with api.commit
+// wired to the real Pi harness's commit, and every submit through the handle counted.
+const restrictedApi = (harness: any, index: ArtifactIndexView, root: number, callId: string, memo: Map<string, unknown>, opts: { crashOnMailed?: boolean; submits?: unknown[] } = {}) => ({
+	conversationId: root,
+	callId,
+	snapshot: async (doc: unknown) => (doc === ArtifactIndex ? index : doc === Todos ? { items: [] } : undefined),
+	conversation: async (id: number, c: any) => {
+		const full = await harness.conversation(id as any, c);
+		if (!full) return undefined;
+		const handle = {
+			id: full.id,
+			submit: (draft: any, cx: any) => (opts.submits?.push(draft), full.submit(draft, cx)),
+			admit: (tx: any, draft: any) => full.admit(tx, draft),
+			abort: (cx: any, o?: any) => full.abort(cx, o),
+			waitForIdle: (cx: any) => full.waitForIdle(cx),
+		};
+		assert.equal("commit" in handle, false);
+		return handle;
+	},
+	commit: (change: any, c: any) => harness.commit(change, c),
+	memo: async (...args: unknown[]) => {
+		const name = String(args[0]);
+		if (memo.has(name)) return memo.get(name);
+		if (args.length >= 3 && args[1] !== undefined) {
+			if (opts.crashOnMailed && name === "tell.mailed") throw new Error("crash before tell.mailed memo");
+			memo.set(name, args[1]);
+			return args[1];
+		}
+		return undefined;
+	},
+	details: async (d: unknown) => {
+		(restrictedApi as any).lastDetails = d;
+	},
+});
+// tellTool.execute resolves log's folder from LOG_HOME (no opts): point it at the test's temp home for the call only.
+const withHome = async <T>(home: string, fn: () => Promise<T>): Promise<T> => {
+	const prev = process.env.LOG_HOME;
+	process.env.LOG_HOME = home;
+	try {
+		return await fn();
+	} finally {
+		if (prev === undefined) delete process.env.LOG_HOME;
+		else process.env.LOG_HOME = prev;
+	}
+};
+const executeTellTool = (args: Record<string, unknown>, api: any) => (tellTool as any).execute(args, api, BG) as Promise<{ output: { text: string }[] }>;
+
+test("restricted handle (real Pi, tellTool.execute): crash after post -> drain (no_model) -> reopen -> replay reads the entry via api.commit", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-tell-handle-drain-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	let { harness, root } = await noModelPi(home);
+	const target = await harness.createConversation({ ownership: { kind: "ownerless" } }, BG);
+	const index: ArtifactIndexView = { root: root.id, rooms: [{ id: root.id, title: "Main chat", home: null }, { id: target.id, title: "Probe", home: root.id }], items: [] };
+	const memo = new Map<string, unknown>();
+	const needle = "handle probe zero";
+	const requestId = `tell:${root.id}:mailProbe0`;
+	const args = { to: String(target.id), text: needle, kind: "report" };
+
+	await withHome(home, () =>
+		assert.rejects(() => executeTellTool(args, restrictedApi(harness, index, root.id, "mailProbe0", memo, { crashOnMailed: true })), /crash before tell.mailed memo/),
+	);
+	assert.equal(mailbox(target.id, home).length, 1);
+
+	const m = mailer({ conversation: (cid: number) => harness.conversation(cid as any, BG), kind: "log.third", home, ctx: BG });
+	assert.equal(await m.deliverNow(target.id), 1);
+	await target.waitForIdle(BG);
+	const admission = mailAdmission(target.id, requestId, home);
+	assert.ok(admission?.deliveredAt);
+
+	await harness.close(BG);
+	({ harness, root } = await noModelPi(home));
+	t.after(() => harness.close(BG));
+	const submits: unknown[] = [];
+	const api = restrictedApi(harness, index, root.id, "mailProbe0", memo, { submits });
+	const replay = await withHome(home, () => executeTellTool(args, api));
+	const details = ((restrictedApi as any).lastDetails as { tell: Record<string, unknown> }).tell;
+
+	const reopened = await harness.conversation(target.id as any, BG);
+	await reopened!.waitForIdle(BG);
+	const delivered = await harness.commit((tx: any) => tx.submissionByRequest(target.id, admission!.deliveryRequestId), BG);
+	assert.equal(delivered.status, "unanswered");
+	assert.equal(delivered.reason, "no_model");
+	const seen = await visibleWith(harness, reopened, needle);
+	assert.equal(seen.length, 1, "zero duplicate entries");
+	assert.equal(seen[0].id, delivered.entry);
+	assert.equal(submits.length, 0, "the replay submits nothing");
+	assert.equal(details.drained, true);
+	assert.equal(details.handling, "unanswered", "read through api.commit, not 'unknown'");
+	assert.equal(details.reason, "no_model");
+	assert.equal(details.entry, delivered.entry);
+	assert.match(replay.output[0].text, new RegExp(`Pi unanswered; handling: unanswered — reason: no_model, entry durably in the transcript\\). Not sent again\\. Entry ${delivered.entry}\\.$`));
+});
+
+test("restricted handle (real Pi, tellTool.execute): replay of a directly admitted tell reads its Pi record via api.commit and submits nothing", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-tell-handle-direct-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const { harness, root } = await noModelPi(home);
+	t.after(() => harness.close(BG));
+	const target = await harness.createConversation({ ownership: { kind: "ownerless" } }, BG);
+	const index: ArtifactIndexView = { root: root.id, rooms: [{ id: root.id, title: "Main chat", home: null }, { id: target.id, title: "Probe", home: root.id }], items: [] };
+	const needle = "direct handle probe";
+	const requestId = `tell:${root.id}:direct0`;
+	// The first attempt's submission was admitted directly under the tell's requestId (the result never journaled).
+	await target.submit({ ...userInput(needle), requestId } as any, BG);
+	await target.waitForIdle(BG);
+	const rec = await harness.commit((tx: any) => tx.submissionByRequest(target.id, requestId), BG);
+	assert.equal(rec.status, "unanswered");
+	assert.equal(rec.reason, "no_model");
+
+	const submits: unknown[] = [];
+	const replay = await withHome(home, () =>
+		executeTellTool({ to: String(target.id), text: needle, kind: "report" }, restrictedApi(harness, index, root.id, "direct0", new Map(), { submits })),
+	);
+	const details = ((restrictedApi as any).lastDetails as { tell: Record<string, unknown> }).tell;
+	assert.equal(submits.length, 0, "piRecord(requestId) answered; no resubmit through the handle");
+	assert.deepEqual(details, { id: target.id, title: "Probe", delivery: "placed", handling: "unanswered", entry: rec.entry, reason: "no_model" });
+	assert.equal(replay.output[0].text, `Placed in ${target.id} ("Probe")'s transcript as entry ${rec.entry} (delivery: placed; handling: unanswered — reason: no_model). The entry is durably there; no resend needed.`);
+	assert.equal(mailbox(target.id, home).length, 0);
+	assert.equal((await visibleWith(harness, target, needle)).length, 1);
+});

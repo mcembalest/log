@@ -586,10 +586,13 @@ export const executeTell = async (
 		return finish("submitted", "unknown", `Submitted to ${label} (delivery: submitted, placement unconfirmed; handling: unknown).`, x);
 	};
 	// Pi's request-id domain for this target: the committed record for `rid`, or undefined (also when unreadable).
+	// A tool's api.conversation() returns a ConversationHandle ({ id, submit, admit, abort, waitForIdle }) with no
+	// commit; the read goes through the tool's own api.commit, and conv.commit only serves hosts without one.
 	const piRecord = async (rid: string): Promise<SubmissionView | undefined> => {
-		if (typeof conv.commit !== "function") return undefined;
+		const commit = typeof api.commit === "function" ? api.commit.bind(api) : typeof conv.commit === "function" ? conv.commit.bind(conv) : undefined;
+		if (!commit) return undefined;
 		try {
-			return viewOf(await conv.commit((tx: any) => tx.submissionByRequest(conv.id ?? id, rid), context));
+			return viewOf(await commit((tx: any) => tx.submissionByRequest(conv.id ?? id, rid), context));
 		} catch {
 			return undefined;
 		}
