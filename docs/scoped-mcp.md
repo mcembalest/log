@@ -150,6 +150,16 @@ The OAuth gateway doesn't expose any of these tools.
 
 `LOG_MCP_EVENTS=1` enables SDK Events polling for modern clients declaring the io.modelcontextprotocol/events extension. Use events/list and events/poll with a granted, listed thread. message.created covers visible user, third-person (log.third) and textual assistant entries matching entry_read and history_search, excluding the polling app's own attributed log.third entries so scheduled pollers never self-trigger. artifact.version_created reports version changes. Payloads contain IDs, commit sequence and version only, with stored ISO timestamps for maxAgeMs filtering when available. A message uses its entry ID and version zero. An artifact uses its document ID.
 
+### Owner thread polling
+
+A modern principal-admin app can call `events/poll` with `name` set to `thread.changed` and `arguments` set to `{}`. One cursor follows visible messages and file versions in Main and all folders and files listed when each page is read. New threads join automatically. Archived threads are skipped. Relisting a thread does not replay changes already passed. For a particular thread keep using `message.created` or `artifact.version_created` with its own cursor. Scoped apps cannot discover or call the owner feed.
+
+The `change` field distinguishes those two kinds. Entries and document revisions share Pi Durable's commit sequence. Within a commit, entries come first, then revisions, each ordered by ID. Event IDs match the per-thread streams, so overlapping monitors can deduplicate. The feed omits the polling app's attributed messages and file writes. It carries no bodies, titles, paths, or job statuses and supports polling only.
+
+Seed without a cursor before taking a snapshot. Save the returned opaque cursor after handling **every** page, even an empty one. Each call examines up to 256 candidate rows and returns at most 100 changes. Keep polling while `hasMore` is true. A missing durable anchor or a rewound storage clock sets `truncated` and returns a cursor for replay from retained history. Refresh the snapshot and deduplicate the replay. After a known restore, reconcile even if the restored database reused the same sequence and IDs. Omit `maxAgeMs` for full replay.
+
+Enabling polling creates two persistent SQLite indexes on first startup. No extra event log or background worker is needed. The worker status cursor remains separate.
+
 ### Worker status polling
 
 Set `LOG_MCP_EVENTS=1` and `LOG_MCP_JOB_EVENTS=1` before starting the listener. Modern clients can call `events/poll` with `name` set to `job.status_changed` and one of two argument shapes.

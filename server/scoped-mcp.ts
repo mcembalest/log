@@ -13,7 +13,8 @@ import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { enableJobHistory, LatestJobConflict } from "./runs.ts";
-import { polling, replayJobs } from "./mcp-events.ts";
+import { indexThreadChanges, polling, replayJobs } from "./mcp-events.ts";
+import { stateDb } from "./state.ts";
 import { threadRef, threadState as projectThreadState, treeInput, treeOutput } from "./mcp-thread-state.ts";
 import { threadControl, threadControlInput, threadState, threadStateInput } from "./mcp-thread-control.ts";
 import { usageSummary } from "./mcp-usage.ts";
@@ -34,7 +35,7 @@ import { jobsGrant, jobSubmit, type JobContext } from "../workers/job-submit.ts"
 import { jobLandInput, landMcpJob } from "./mcp-job-land.ts";
 import { registerOrganigramApp, sharpRasterizer } from "./mcp-organigram-app.ts";
 import { Todos } from "../todos/todos.ts";
-import { Artifact } from "../files/docs.ts";
+import { Artifact, ArtifactIndex, type ArtifactIndexDoc } from "../files/docs.ts";
 import { addressMap, normalizeAddress } from "../files/address.ts";
 import { homePath, type ArtifactIndexView } from "../files/folders.ts";
 import { AttachmentError, MCP_MAX_FILE, readStoredAttachmentBytes } from "../files/media.ts";
@@ -629,8 +630,14 @@ export function listener(c: McpContext, tree: Tree, db: DatabaseSync, sender?: W
 			return !!g?.webhooks && g.webhooks.profile === owner.profile && callbackUrlAllowed(g.webhooks, url) &&
 				g.webhooks.threads.includes(id) && index(tree, g, db, false).has(id);
 		}, sender ?? transport()) : undefined;
-	let eventsExt: ReturnType<typeof polling> | undefined;
-	const getEvents = () => eventsExt ??= polling(db, ({ authInfo, envelope }) => {
+	// Registration is the discovery boundary. Scoped clients see an unknown
+	// event even when probing the owner feed by name with malformed arguments.
+	const extensions: Partial<Record<"owner" | "scoped", ReturnType<typeof polling>>> = {};
+	const ownerThreads = async () => {
+		const index: ArtifactIndexDoc = (await c.harness.snapshot(ArtifactIndex, c.ctx)) ?? { items: [] };
+		return new Set([tree().root, ...(index.rooms ?? []).map(r => r.id), ...index.items.map(i => i.id)]);
+	};
+	const getEvents = (tier: "owner" | "scoped") => extensions[tier] ??= polling(db, ({ authInfo, envelope }) => {
 		const auth = authInfo?.extra?.auth as (() => Grant) | undefined;
 		if (!auth) return null;
 		let principal: Grant;
@@ -650,15 +657,23 @@ export function listener(c: McpContext, tree: Tree, db: DatabaseSync, sender?: W
 				} catch { return false; }
 			},
 		};
-	}, jobEvents);
+	}, jobEvents, tier === "owner" ? ownerThreads : undefined);
 	const buildHandlers = (maxRequestBodySize: number) => {
 		const mcp = createMcpHandler(({ authInfo, era }) => {
 			const auth = authInfo?.extra?.auth as (() => Grant) | undefined;
 			if (!auth) throw Error("Unauthorized");
 			const g = auth();
 			const profile = hooks && g.webhooks?.profile;
-			const events = process.env.LOG_MCP_EVENTS === "1" && profile !== "openai" ? getEvents() : undefined;
+			const owner = era === "modern" && isPrincipalAdmin(g);
+			const events = process.env.LOG_MCP_EVENTS === "1" && profile !== "openai" ? getEvents(owner ? "owner" : "scoped") : undefined;
 			const server = api(c, tree, db, auth, events, { ...featureFlags(), legacyJobPoll: era === "legacy" && !!events && jobEvents, apps: process.env.LOG_MCP_APPS === "1" });
+			// Poll-only SDK discovery lists registrations without calling getPrincipal.
+			if (owner && events) server.server.use("events/list", async (request, ctx, next) => {
+				const result = await next(request, ctx);
+				const current = auth();
+				if (!isPrincipalAdmin(current) || g.app !== current.app) throw Error("Unavailable");
+				return result;
+			});
 			if (hooks && profile && (era === "modern" || profile === "openai"))
 				registerWebhookControls(server, { app: g.app, sha256: g.sha256, profile }, hooks);
 			return server;
@@ -732,6 +747,7 @@ export const scopedMcp = (tree: Tree, onThreadStopped?: (thread: number) => void
 	version: "1.0.0",
 	setup(c) {
 		const port = z.coerce.number().int().min(1024).max(65535).parse(process.env.LOG_MCP_PORT);
+		if (process.env.LOG_MCP_EVENTS === "1") indexThreadChanges(stateDb(c.home));
 		const db = new DatabaseSync(c.home + "/log.sqlite", { readOnly: true });
 		const http = listener({ ...c, onThreadStopped, applyConfig }, tree, db);
 		http.once("error", () => console.warn("scoped-mcp listener unavailable"));
