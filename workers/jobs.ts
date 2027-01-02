@@ -9,11 +9,11 @@
 //   jobs-lifecycle.ts  containers, residue, job-end cleanup, tidy, the Job trailer, /api/why
 //   jobs-worktree.ts   worktrees, landing, data-repo jobs
 // Every import of jobs.ts (log.ts, events.ts, sheet.ts, the bench) keeps working: each symbol is re-exported here.
-import { constants as fsc, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsc, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { logHome } from "../server/places.ts";
 import { basename, dirname, join } from "node:path";
-import { realOr, short, tilde } from "./jobs-shared.ts";
+import { at as field, realOr, short, tilde } from "./jobs-shared.ts";
 import { briefsDir, openStore, readBrief, readRegular } from "./jobs-store.ts";
 import { dataMounts, landJob, revertData } from "./jobs-worktree.ts";
 import { jobsFile, tidyContainers, tidyWorktrees, toplevel, trailer, why } from "./jobs-lifecycle.ts";
@@ -58,15 +58,15 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 	} else if (cmd === "data-mounts") {
 		// bun jobs.ts data-mounts JOB.json: workers/contained's mounts for a data-repo job, "MODE<TAB>SOURCE<TAB>TARGET"
 		// lines (dataMounts), the log home the one whose jobs/ holds the record.
-		let j;
+		let j: unknown;
 		try {
 			j = JSON.parse(readFileSync(args[0], "utf8"));
 		} catch (e) {
-			console.error(`? ${args[0]}: ${e.message}`);
+			console.error(`? ${args[0]}: ${field(e, "message")}`);
 			process.exit(2);
 		}
 		const m = dataMounts(j, homedir(), realOr(join(dirname(args[0]), "..")));
-		if (m.why) {
+		if (!m.mounts) {
 			console.error(`? ${m.why}`);
 			process.exit(1);
 		}
@@ -100,20 +100,20 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 		if (json) console.log(JSON.stringify(w, null, 1));
 		else if (w.error) console.error(`? ${w.error}`);
 		else {
-			const at = (t) => (t ? new Date(t).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }) : "");
-			const rows = [
+			const at = (t: number | undefined) => (t ? new Date(t).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }) : "");
+			const all: ([string, string] | "" | false | undefined)[] = [
 				["commit", `${short(w.commit)} ${w.subject}`],
-				["repo", tilde(w.repo)],
+				["repo", tilde(w.repo ?? "")],
 				w.job && ["job", [w.job.id, w.job.name, w.job.cel && `cel(${w.job.cel})`, w.job.model, w.job.outcome, w.job.set && `set ${at(w.job.set)}`].filter(Boolean).join(" · ")],
 				w.job?.result && ["result", w.job.result],
 				w.brief && ["brief", tilde(w.brief)],
 				w.todo && ["todo", w.todo],
 				w.thread && ["thread", w.thread],
 				w.job && ["transcript", w.transcript ? `${tilde(w.transcript)}${existsSync(w.transcript) ? "" : " (gone)"}` : "not found"],
-				w.commits?.length > 1 && ["commits", w.commits.map(short).join(" ")],
+				w.commits && w.commits.length > 1 && ["commits", w.commits.map(short).join(" ")],
 				w.note && ["note", w.note],
-			].filter(Boolean);
-			for (const [k, v] of rows) console.log(`${k.padEnd(10)} ${v}`);
+			];
+			for (const [k, v] of all.filter((r) => !!r)) console.log(`${k.padEnd(10)} ${v}`);
 		}
 		if (w.error) process.exit(1);
 	} else if (cmd === "brief-copy") {
@@ -121,13 +121,19 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 		// a regular file of at most 1 MiB (readBrief for one in ~/Workers/briefs). Exit 1, saying why, when it can't.
 		const [src, dir] = args;
 		const r = !src ? { why: "no brief" } : dirname(src) === briefsDir() ? readBrief(src) : readRegular(src);
-		if (r.why || !dir) {
+		if (r.bytes === undefined || !dir) {
 			console.error(`brief not copied: ${r.why ?? "no folder"}`);
 			process.exit(1);
 		}
 		const dst = join(dir, basename(src));
 		rmSync(dst, { force: true });
-		writeFileSync(dst, r.bytes, { flag: fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, mode: 0o644 });
+		// Opened as writeFileSync with those numeric flags would open it (its options type takes only a string flag).
+		const fd = openSync(dst, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, 0o644);
+		try {
+			writeFileSync(fd, r.bytes);
+		} finally {
+			closeSync(fd);
+		}
 	} else {
 		console.error("usage: bun jobs.ts land ID | revert ID [--force] | tidy | why COMMIT [--repo DIR] [--json] | trailer MSGFILE [SOURCE] | data-mounts JOB.json | brief-copy BRIEF DIR");
 		process.exit(2);

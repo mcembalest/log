@@ -174,7 +174,7 @@ test("native and MCP job.submit share admission, attempt and receipt semantics b
 	// the same work in the app namespace, with the native run as its predecessor.
 	const store = openStore(r.home);
 	const end = Date.now();
-	store.write({ ...store.read(a.id), outcome: "DONE", end, closed: end });
+	store.write({ ...store.read(a.id)!, outcome: "DONE", end, closed: end });
 	const b = await mcp({ ifLatestJob: a.id });
 	assert.equal(b.ok, true, b.error);
 	assert.equal(b.by, "mcp:direct");
@@ -240,7 +240,7 @@ test("exact receipts follow a published result while the SQLite mirror is blocke
 	const { id } = await r.call("job_submit", ask());
 	const store = openStore(r.home);
 	const start = Date.now();
-	const running = { ...store.read(id), outcome: "running", start, runs: [{ start }] };
+	const running = { ...store.read(id)!, outcome: "running", start, runs: [{ start }] };
 	store.write(running);
 	// A second process reaches the real rename, then blocks in putJobRun. waitRun is the publication barrier.
 	const lock = new DatabaseSync(join(r.home, "log.sqlite"));
@@ -292,7 +292,7 @@ test("a resumed attempt hides the previous result without changing admission or 
 	const receipt = () => r.call("job_receipt", { id });
 	assert.ok(claimWaiting(id, false, r.home));
 	assert.equal((await receipt()).state, "queued", "SQLite owns the launch reservation");
-	const job = store.read(id);
+	const job = store.read(id)!;
 	const start = job.set + 1, end = start + 1;
 	const done = { ...job, start, end, outcome: "DONE", result: "first", runs: [{ start, end }],
 		events: [...job.events, { kind: "closed", at: end }] };
@@ -346,7 +346,7 @@ test("job_submit compares the observed Todo run atomically, even if it settles d
 	const a = await r.call("job_submit", ask({ ifLatestJob: null }));
 	assert.equal(a.ok, true, a.error);
 	const start = Date.now();
-	const running = { ...store.read(a.id), outcome: "running", start, runs: [{ start }] };
+	const running = { ...store.read(a.id)!, outcome: "running", start, runs: [{ start }] };
 	store.write(running);
 	// Both apps saw no prior job. A finishes before B registers. No PR or landing yet.
 	r.setOnTodos(() => {
@@ -382,9 +382,9 @@ test("observed runs use registration order and thread scope, independently of co
 	assert.equal(b.ok, true, b.error);
 	const store = openStore(r.home);
 	const end = Date.now();
-	store.write({ ...store.read(b.id), outcome: "FAILED", end, closed: end });
+	store.write({ ...store.read(b.id)!, outcome: "FAILED", end, closed: end });
 	// A late update to A must not mask B.
-	store.write({ ...store.read(a.id), outcome: "DONE", end, closed: end });
+	store.write({ ...store.read(a.id)!, outcome: "DONE", end, closed: end });
 	const stale = await submit("c", { after: [a.id], ifLatestJob: a.id });
 	assert.equal(stale.error, `conflict: latest job changed (latestJob=${b.id})`);
 	r.todos.items[0].status = "done";
@@ -399,7 +399,7 @@ test("observed runs use registration order and thread scope, independently of co
 	const d = await submit("d", { ifLatestJob: c.id, base: 6, after: [c.id] });
 	assert.deepEqual(d.after, [c.id]);
 	assert.equal((await submit("e", { todo: "two", ifLatestJob: a.id })).error, "conflict: latest job changed (latestJob=null)");
-	store.write({ ...store.read(a.id), id: "run-20250101-000000-123456", todo: "two", from: "3", requestKey: undefined });
+	store.write({ ...store.read(a.id)!, id: "run-20250101-000000-123456", todo: "two", from: "3", requestKey: undefined });
 	assert.equal((await submit("e", { todo: "two", ifLatestJob: null })).ok, true);
 	assert.equal((await submit("free", { todo: undefined, base: undefined, ifLatestJob: null })).ok, false);
 	assert.equal((await submit("invalid", { todo: "three", ifLatestJob: "" })).ok, false);

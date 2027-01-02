@@ -107,7 +107,7 @@ export const thirdInput = (text: string, by: string, at = Date.now(), attachment
 	const stamped = `[${new Date(at).toLocaleString("en-US", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" })} · third person: from ${by}, not the user] ${text}`;
 	if (!attachments?.length) {
 		return {
-			type: "input",
+			type: "input" as const,
 			content: stamped,
 			entry: { kind: THIRD, data: { text, at, by } },
 		};
@@ -121,7 +121,7 @@ export const thirdInput = (text: string, by: string, at = Date.now(), attachment
 			.join(", ")}]`
 		: stamped;
 	return {
-		type: "input",
+		type: "input" as const,
 		content: withImages(body, images),
 		entry: {
 			kind: THIRD,

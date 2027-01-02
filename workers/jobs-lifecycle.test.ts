@@ -160,7 +160,7 @@ describe("rexcel tidy after seven days", () => {
 			tidy(home);
 			assert.equal(readFileSync(draft, "utf8"), "unfinished\n");
 			assert.equal(runGit(job.worktree, ["rev-parse", "HEAD"]), job.base);
-			assert.equal(store.read(job.id).tidied, undefined);
+			assert.equal(store.read(job.id)!.tidied, undefined);
 		}
 		runGit(job.worktree, ["add", "draft.txt"]);
 		runGit(job.worktree, ["commit", "-m", "finish"]);
@@ -168,12 +168,12 @@ describe("rexcel tidy after seven days", () => {
 		const locked = withLock(repo, () => {
 			tidy(home);
 			assert.ok(existsSync(job.worktree) && existsSync(job.gitDir));
-			assert.equal(store.read(job.id).tidied, undefined);
+			assert.equal(store.read(job.id)!.tidied, undefined);
 			return { ok: true };
 		});
 		assert.equal(locked.ok, true);
 		tidy(home);
-		assert.equal(store.read(job.id).tidied.worktree, "removed");
+		assert.equal(store.read(job.id)!.tidied?.worktree, "removed");
 		assert.ok(!existsSync(job.worktree) && !existsSync(job.gitDir));
 		assert.equal(runGit(repo, ["rev-parse", "refs/heads/" + job.branch]), tip);
 	});
@@ -192,7 +192,7 @@ describe("rexcel tidy after seven days", () => {
 			}
 			tidy(home);
 			assert.ok(existsSync(job.worktree) && existsSync(job.gitDir));
-			assert.equal(store.read(job.id).tidied, undefined);
+			assert.equal(store.read(job.id)!.tidied, undefined);
 		}
 	});
 
@@ -206,10 +206,10 @@ describe("rexcel tidy after seven days", () => {
 		writeFileSync(file, "edited\n");
 		tidy(home);
 		assert.equal(readFileSync(file, "utf8"), "edited\n");
-		assert.equal(store.read(id).tidied, undefined);
+		assert.equal(store.read(id)!.tidied, undefined);
 		writeFileSync(file, "hello\n");
 		tidy(home);
-		assert.equal(store.read(id).tidied.worktree, "removed");
+		assert.equal(store.read(id)!.tidied?.worktree, "removed");
 		assert.ok(!existsSync(worktree));
 	});
 });

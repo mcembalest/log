@@ -62,7 +62,7 @@ test("check reports what a land would do and changes nothing", async (t) => {
 	assert.equal((await landMcpJob(r.ctx, { id: ID })).mode, "check");
 	assert.equal(r.main(), r.base, "main is untouched");
 	assert.equal(git(r.repo, ["rev-parse", `job/${ID}`]), git(r.wt, ["rev-parse", "HEAD"]), "the branch is untouched");
-	assert.deepEqual(r.store.read(ID).events, [], "a check records nothing");
+	assert.deepEqual(r.store.read(ID)!.events, [], "a check records nothing");
 	assert.ok(!JSON.stringify(got).includes(r.home), "no host path");
 });
 
@@ -109,8 +109,8 @@ test("pr pushes the rebased branch once, opens one PR that tells nothing private
 	assert.match(p.body, /\nJob: run-20261229-120000-abcdef$/);
 	assert.doesNotMatch(p.title + p.body, /flaky|direct|ship|opus|\bap\b|thread|todo/i, "no job name, app, todo, thread or payer");
 	assert.equal(r.main(), before, "main is untouched");
-	assert.equal(r.store.read(ID).pr.url, "https://github.com/acme/widgets/pull/7");
-	assert.equal(r.store.read(ID).events.at(-1).kind, "pr");
+	assert.equal(r.store.read(ID)!.pr?.url, "https://github.com/acme/widgets/pull/7");
+	assert.equal(r.store.read(ID)!.events.at(-1)?.kind, "pr");
 	assert.equal(r.followed.length, 1, "the PR reconciler hears of it once");
 	assert.match(JSON.stringify(r.followed[0]), /pull\/7 head [0-9a-f]{40}/);
 	assert.ok(!JSON.stringify(one).includes(r.home) && !JSON.stringify(one).includes("widgets.git"), "no host path or remote URL");
@@ -234,7 +234,7 @@ test("job_land is an owner-tier tool, as job_submit is", async (t) => {
 	const refused = await rpc(scoped, "tools/call", { name: "job_land", arguments: { id: ID } });
 	assert.ok(refused.error || refused.result?.isError, "a scoped app cannot call it");
 	assert.equal(r.prs.length, 0);
-	const original = r.store.read(ID);
+	const original = r.store.read(ID)!;
 	const native = {
 		...original, via: "thread:2", workspace: "log",
 		contained: { name: "log-" + ID, image: "log-worker" },

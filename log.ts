@@ -3,7 +3,7 @@
 // default model, and can read and drive cels with bash.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, watch } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { celCwd, LABELS, loadedLabel, logHome } from "./server/places.ts";
 import { docsCheck, endRun, holding, markRun, notice, quarantinedId, quarantineDocs, quarantineNews, startRun, takeWriterLock, watchWriters } from "./server/heal.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -11,7 +11,10 @@ import { extname, join, normalize } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { createRegistry, defineExtension, defineTool, Harness, InboxDoc, LiveDoc, section } from "@earendil-works/pi-durable";
+import type { ToolCall, Usage } from "@earendil-works/pi-ai";
+import type { JsonValue } from "@earendil-works/chord/json";
+import type { Conversation, ConversationView, Cursor, EntryId, EntryRecord, InboxItem, LiveState, ModelRef, TaskId } from "@earendil-works/pi-durable";
+import { type ConversationId, createRegistry, defineExtension, defineTool, Harness, InboxDoc, LiveDoc, section } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
@@ -34,10 +37,11 @@ import { observe } from "./server/observe.ts";
 import { createMeshStream } from "./server/mesh-stream.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
 import { dispatchFeedback } from "./server/dispatch.ts";
-import { checkSubmitted, senderScope, submitOnce } from "./server/nonce.ts";
+import { checkSubmitted, type IdempotencyOpts, senderScope, submitOnce } from "./server/nonce.ts";
 import { cancelQueued, conversationCutter, cuttable, findQueuedItem, heldEntry, promoteAged, queuedConversations, queueSignature, steerQueued, switchQueuedMode } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
 import { noticeJob } from "./workers/job-notify.ts";
+import type { RunRecord } from "./workers/runner.ts";
 import { apGeminiKeyItem, apKeyItem, hasKey, personalGeminiKeyItem, personalKeyItem, startSweep, workerReadiness } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./library/files.ts";
@@ -64,7 +68,7 @@ import { scopedMcp } from "./server/scoped-mcp.ts";
 import { custodianPlugin } from "./server/custodian-plugin.ts";
 import { libraryPlugin } from "./server/library-plugin.ts";
 import { usagePlugin } from "./server/usage-plugin.ts";
-import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
+import { LISTENER_TOOL, type ListenerOpArgs, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { createGithubPrReader, createPrReconciler, gitOriginRepoSlug, type PrReconciler } from "./server/pr-reconcile.ts";
 import { jobLandHooks } from "./server/mcp-job-land.ts";
 import { rawView } from "./files/raw.ts";
@@ -101,15 +105,44 @@ import { ensureRuns } from "./server/runs.ts";
 import { serveHealth } from "./server/health.ts";
 import { startEmbed } from "./server/embed.ts";
 
+// A thrown value's field as e?.[k] reads it (an Error's message, name or cause; undefined for anything else).
+const fieldOf = (e: unknown, k: "message" | "name" | "cause"): unknown => (typeof e === "object" && e !== null && k in e ? Reflect.get(e, k) : undefined);
+// pi-durable's Session has two getters its types leave out (session/session.js): failure, the { error } that failed it
+// (undefined while it is well), and failed, which rejects with SessionFailed the moment it fails.
+type SessionInternals = { readonly failure: { readonly error: unknown } | undefined; readonly failed: Promise<never> };
+const withInternals = (h: Harness): Harness & SessionInternals => {
+	if (!("failed" in h) || !(h.failed instanceof Promise) || !("failure" in h)) throw new Error("pi-durable's Harness has no failure/failed getters");
+	return h as Harness & SessionInternals;
+};
+// heal.ts reads members SqliteStorage keeps TypeScript-private (its tables, document read and id counter); at runtime
+// they are plain members, checked here once.
+type HealStorage = Parameters<typeof quarantineDocs>[0];
+const isHealStorage = (s: unknown): s is HealStorage =>
+	typeof s === "object" && s !== null && "schema" in s && typeof s.schema === "object" && "materializeDocument" in s && typeof s.materializeDocument === "function" && "nextId" in s && typeof s.nextId === "number";
+// pi-durable's ids are numbers branded by kind; ids read back from the view, a request or another module's records are
+// plain numbers.
+const entryId = (n: number) => n as EntryId;
+const convId = (n: number) => n as ConversationId;
+// What log.ts reads of a message as the view shows it (server/messages.ts toMessage).
+type ViewMessage = { id: number; role: string; text: string; images?: string[]; at?: number };
+// An input entry's data (server/inputs.ts userInput, files/docs.ts thirdInput write it): what log.ts reads of it.
+type InputData = { text?: string; at?: number; replyTo?: JsonValue; images?: JsonValue[]; by?: string };
+const inputData = (d: JsonValue | undefined): InputData | undefined => {
+	if (!d || typeof d !== "object" || Array.isArray(d)) return undefined;
+	const { text, at, replyTo, images, by } = d;
+	return { text: typeof text === "string" ? text : undefined, at: typeof at === "number" ? at : undefined, replyTo, images: Array.isArray(images) ? images : undefined, by: typeof by === "string" ? by : undefined };
+};
+// The inbox's items in a view (ConversationView.docs holds documents as JSON; pi.inbox is InboxDoc's).
+const isInboxItem = (x: JsonValue): x is InboxItem => typeof x === "object" && x !== null && !Array.isArray(x) && typeof x.id === "number" && typeof x.mode === "string";
 export const PORT = Number(process.env.REXCEL_PORT) || conf("system.port");
 // The Rex session that holds the sheet (REXCEL_SESSION, else config system.rexSession).
 const SHEET = process.env.REXCEL_SESSION || conf("system.rexSession");
-export const SERVER_LABEL = loadedLabel("server") ?? LABELS.server.at(-1);
+export const SERVER_LABEL = loadedLabel("server") ?? LABELS.server[LABELS.server.length - 1];
 // One log server, ever: take PORT before anything starts and exit 3 if taken, so a second copy does nothing.
 // The HTTP handler is attached below.
 const server = createServer();
-await new Promise((resolve) => {
-	server.once("error", (e) => {
+await new Promise<void>((resolve) => {
+	server.once("error", (e: NodeJS.ErrnoException) => {
 		if (e.code !== "EADDRINUSE") throw e;
 		console.log(`log: port ${PORT} is taken (another log server is running); exiting`);
 		process.exit(3);
@@ -160,18 +193,18 @@ if (tailnetEnabled) {
 // The user after an unplanned restart, and the crash-loop brake: after 3 fast unplanned exits in a row, check that every
 // live document replays before opening the Session, and set aside a broken pi.live tail (copied to repair/ first).
 const startedAt = Date.now();
-let settleMs; // how long this run holds before telling the user about the exits before it (startRun: past the last run's length)
+let settleMs: number; // how long this run holds before telling the user about the exits before it (startRun: past the last run's length)
 {
 	const run = startRun(home, startedAt, 15_000);
 	settleMs = run.settleMs;
 	if (run.brake) {
 		const why = run.fastExits >= 3 ? `${run.fastExits} fast exits in a row` : `${run.sameCause.n} exits in a row on the same cause (${run.sameCause.cause})`;
 		console.log(`log: ${why}; checking the live documents before opening the session`);
-		let r;
+		let r: ReturnType<typeof docsCheck> | { error: string };
 		try {
 			r = docsCheck(dbPath, { repair: true, repairDir: `${home}/repair` });
 		} catch (e) {
-			r = { error: String(e?.message ?? e) };
+			r = { error: String(fieldOf(e, "message") ?? e) };
 		}
 		markRun(home, { brake: { fastExits: run.fastExits, sameCause: run.sameCause.n, cause: run.sameCause.cause, ...r } });
 		console.log(`log: documents check: ${JSON.stringify(r)}`);
@@ -190,7 +223,8 @@ const congestionContext = () => {
 	const todoOwners = new Map<string, number | string>();
 	try {
 		for (const t of todos ?? []) {
-			if (t?.id && t.owner != null && t.owner !== "") todoOwners.set(t.id, t.owner);
+			const owner: unknown = t?.owner; // the list's JSON: an owner may be "" there
+			if (t?.id && t.owner != null && owner !== "") todoOwners.set(t.id, t.owner);
 		}
 	} catch {}
 	return { titles, todoOwners, root: root?.id ?? MAIN };
@@ -211,18 +245,20 @@ const listenerSources = {
 };
 const listenerTool = defineTool({
 	...LISTENER_TOOL,
-	subject: (a: any) => ({ action: a?.action ?? "list", ...(a?.name ? { name: a.name } : {}), ...(a?.id != null ? { id: a.id } : {}) }),
-	execute: async (args, api) => ({ output: [{ type: "text", text: await listenerOp({ store: listenerStore, sources: listenerSources }, api.conversationId, args) }] }),
+	subject: (a: ListenerOpArgs | undefined) => ({ action: a?.action ?? "list", ...(a?.name ? { name: a.name } : {}), ...(a?.id != null ? { id: a.id } : {}) }),
+	// args: as the tool's parameters schema has them (ListenerOpArgs, every field optional); listenerOp checks each.
+	execute: async (args: ListenerOpArgs, api) => ({ output: [{ type: "text", text: await listenerOp({ store: listenerStore, sources: listenerSources }, api.conversationId, args) }] }),
 });
-let harnessRef;
+let harnessRef: (Harness & SessionInternals) | undefined;
 let healing = false;
-const tellPush = (line) => { try { push.notify(line, "log-heal"); } catch {} };
-let held;
-const heal = (reason, error) => {
+const tellPush = (line: string) => { try { push.notify(line, "log-heal"); } catch {} };
+let held: (NonNullable<ReturnType<typeof holding>> & { at: number }) | undefined;
+const heal = (reason: string, error: unknown) => {
 	if (healing) return;
 	healing = true;
-	const cause = error?.cause ?? error;
-	const said = `${reason}: ${cause?.name && cause.name !== "Error" ? `${cause.name}: ` : ""}${cause?.message ?? cause}`;
+	const cause = fieldOf(error, "cause") ?? error;
+	const name = fieldOf(cause, "name");
+	const said = `${reason}: ${name && name !== "Error" ? `${name}: ` : ""}${fieldOf(cause, "message") ?? cause}`;
 	// A braked run that fails on its loop's cause again would only come back to it: it stays up (health says failed),
 	// tells the user once, and exits after HOLD_MS to try again, so a loop is a restart every 15 min, not every minute.
 	const h = holding(home, said);
@@ -257,22 +293,22 @@ const models = createModels({ credentials });
 const decide = makeDecisionClassifier(models);
 // Harnesses (harness.ts): direct pi-ai (models.ts piAdapters) and Neon via agy ACP (agy.ts).
 export const harnesses = createHarnessRegistry();
-const mail = mailer({ askOwners: conf("threads.askOwners", home), askMode: conf("threads.askMode", home), conversation: (cid) => harness.conversation(cid, ctx), kind: THIRD, home, ctx, classify: decide });
+const mail = mailer({ askOwners: conf("threads.askOwners", home), askMode: conf("threads.askMode", home), conversation: (cid: ConversationId) => harness.conversation(cid, ctx), kind: THIRD, home, ctx, classify: decide });
 for (const a of piAdapters(home)) harnesses.register(a);
-let neonRunning = async () => true;
+let neonRunning: (thread: unknown) => Promise<boolean> = async () => true;
 harnesses.register(
 	agyAdapter({
 		home,
 		mcpUrl: `http://127.0.0.1:${PORT}/api/mcp`,
 		mcpTokenFile: tokenFile(),
-		isRunning: (thread) => neonRunning(thread),
+		isRunning: (thread: unknown) => neonRunning(thread),
 	}),
 );
 harnesses.installModels(models);
 try {
 	writePlugin({ home, url: `http://127.0.0.1:${PORT}/api/mcp`, tokenFile: tokenFile() });
 } catch (e) {
-	console.log(`log: agy plugin not written: ${e.message}`);
+	console.log(`log: agy plugin not written: ${fieldOf(e, "message")}`);
 }
 recordQuota(models); // Anthropic rate-limit headers onto each request span (quota.ts); before cuttable, so compaction calls count
 const cutSession = cuttable(models); // lets a steer cut only that conversation's streaming answer (steer.ts)
@@ -364,8 +400,8 @@ registry.install(harnesses.extension());
 
 // One environment per thread: REXCEL_THREAD routes `rexcel run` notes back here, LOG_THREAD attributes fkit calls,
 // and exists-gated fkit PATH entries expose `fk` and linked functions when fkit is installed.
-const envs = new Map();
-const envFor = ({ conversationId } = {}) => {
+const envs = new Map<string, NodeExecutionEnv>();
+const envFor = ({ conversationId }: { conversationId?: ConversationId } = {}) => {
 	const key = String(conversationId ?? "");
 	if (!envs.has(key)) {
 		const shellEnv = threadShellEnv({ conversationId: key || undefined });
@@ -379,6 +415,7 @@ const envFor = ({ conversationId } = {}) => {
 };
 const storage = await openNodeSqliteStorage(dbPath);
 // A document that won't replay is quarantined, not a failed Session (heal.ts).
+if (!isHealStorage(storage)) throw new Error("pi-durable's SqliteStorage has no schema, materializeDocument or nextId");
 quarantineDocs(storage, home);
 // Cost (cost.ts): compaction starts at 400k tokens and keeps a 20k verbatim tail; the prompt cache lives 1h.
 const settings = { compaction, stream };
@@ -386,11 +423,11 @@ const settings = { compaction, stream };
 // var, not const: heal() (above) may run before this line and flushes it if it is there.
 // What a span means (who looped, what was billed) is asked of the harness registry; log.sqlite fills in native tool
 // calls for traces recorded before harnesses wrote log.harness.tool spans.
-var tel = await openTelemetry(`${home}/telemetry.sqlite`, { capabilitiesOf: (p) => harnesses.capabilitiesOf(p), billingOf: (x) => harnesses.billingOf(x), logDbPath: dbPath });
-export const harness = await Harness.open(storage, { models, registry, settings, env: envFor, telemetry: tel.telemetry }, ctx);
+var tel = await openTelemetry(`${home}/telemetry.sqlite`, { capabilitiesOf: (p: string) => harnesses.capabilitiesOf(p), billingOf: (x: Parameters<typeof harnesses.billingOf>[0]) => harnesses.billingOf(x), logDbPath: dbPath });
+export const harness = withInternals(await Harness.open(storage, { models, registry, settings, env: envFor, telemetry: tel.telemetry }, ctx));
 harnessRef = harness;
 const cut = conversationCutter(harness, cutSession, ctx);
-neonRunning = async (thread) => (await harness.snapshot(LiveDoc, Number(thread), ctx))?.run !== undefined;
+neonRunning = async (thread) => (await harness.snapshot(LiveDoc, convId(Number(thread)), ctx))?.run !== undefined;
 // The Session's failure, the moment it happens (pi-durable: `failed` rejects then), and a 5 s look at it besides.
 harness.failed.catch((e) => heal("session failed", e));
 setInterval(() => harness.failure && heal("session failed", harness.failure.error), 5000).unref(), mail.start();
@@ -404,17 +441,17 @@ watchWriters(storage, dbPath, (stored, ours) => {
 const root = await harness.root(ctx, { agent: { model: MODELS.Opus } });
 // A thread's open todos for its compaction text (compaction.ts threadTodos): those it owns on the user's one list, and its
 // own plan's.
-const openTodos = async (cid) =>
+const openTodos = async (cid: number) =>
 	threadTodos({
 		cid,
 		rootId: root.id,
 		main: (await harness.snapshot(Todos, root.id, ctx))?.items ?? [],
-		own: Number(cid) === Number(root.id) ? [] : ((await harness.snapshot(Todos, cid, ctx).catch(() => undefined))?.items ?? []),
+		own: Number(cid) === Number(root.id) ? [] : ((await harness.snapshot(Todos, convId(cid), ctx).catch(() => undefined))?.items ?? []),
 	});
 let model = (await root.agent(ctx)).model;
 importOld(home, modelName(model));
 
-const applyModelRef = async (ref: any) => {
+const applyModelRef = async (ref: ModelRef) => {
 	await root.configure({ model: ref }, ctx);
 	model = (await root.agent(ctx)).model;
 	await artifacts.setModel(ref);
@@ -440,7 +477,7 @@ registry.install(failover.extension());
 
 // The message a reply points at, by its id in the view: who said it, and what. list: the conversation it is in (an
 // artifact's thread passes its own).
-const replyTarget = (id, list = messages) => {
+const replyTarget = (id: number | undefined, list: readonly ViewMessage[] = messages) => {
 	const m = list.find((m) => m.id === id);
 	return m && { id, author: m.role === "user" ? "me" : m.role === "event" ? "event" : "log", excerpt: excerpt(m.text) || (m.images?.length ? (m.images.every((s) => /\.(jpe?g|png|gif|webp)$/i.test(s)) ? "[image]" : "[file]") : "") };
 };
@@ -450,15 +487,21 @@ const replyTarget = (id, list = messages) => {
 // One tool call in full, fetched when someone opens it in the view: its arguments and, once it has run, its result.
 // Images come back as data URLs.
 // The server keeps only where each call is (toolEntries), and reads the two entries when asked.
-const entryById = async (id, conv = root) => (await conv.entries({ minEntryId: id, maxEntryId: id }, 1, undefined, ctx)).items[0];
+const entryById = async (n: number | undefined, conv: Conversation = root) => {
+	const id = n === undefined ? undefined : entryId(n);
+	return (await conv.entries({ minEntryId: id, maxEntryId: id }, 1, undefined, ctx)).items[0];
+};
 // A step of log's, or of an open artifact thread's (artifacts.toolWhere: its conversation and entries).
-const toolCall = async (id) => {
+const toolCall = async (id: string) => {
 	const where = toolEntries.get(id) ?? artifacts.toolWhere(id);
 	if (!where) return undefined;
-	const conv = where.conv ?? root;
-	const call = (await entryById(where.call, conv))?.model?.[0]?.content?.find((c) => c.type === "toolCall" && c.id === id);
+	const conv: Conversation = ("conv" in where ? where.conv : undefined) ?? root;
+	// The call's entry is the answer that made it, the result's the tool's result (addEntry; files.ts toolWhere).
+	const callMessage = (await entryById(where.call, conv))?.model?.[0];
+	const call = callMessage?.role === "assistant" ? callMessage.content.find((c): c is ToolCall => c.type === "toolCall" && c.id === id) : undefined;
 	const resultEntry = where.result === undefined ? undefined : await entryById(where.result, conv);
-	const result = resultEntry?.model?.[0];
+	const resultMessage = resultEntry?.model?.[0];
+	const result = resultMessage?.role === "toolResult" ? resultMessage : undefined;
 	if (!call) return undefined;
 	return {
 		id,
@@ -476,8 +519,8 @@ const toolCall = async (id) => {
 };
 const inspectCodemode = createCodemodeInspector(dbPath);
 
-const clients = new Set();
-const broadcast = (event) => {
+const clients = new Set<ServerResponse>();
+const broadcast = (event: object) => {
 	const data = `data: ${JSON.stringify(event)}\n\n`;
 	for (const res of clients) res.write(data);
 };
@@ -485,17 +528,17 @@ const broadcast = (event) => {
 // The whole history (pi's fork-aware entries, compactions in place), oldest first, read once at startup and then
 // followed through the conversation watch. pi 1.5's watch holds only a window of the newest 50-100 entries, so the
 // server keeps the messages itself, keyed by entry id, and only where each tool call is (toolEntries).
-let messages = [];
+let messages: ViewMessage[] = [];
 let lastEntry = 0; // the newest entry folded in
-const toolEntries = new Map(); // tool call id -> { call, result } entry ids
-let lastUsage; // the newest answer's usage, unless a compaction came after it (the startup check below)
-let queue = [];
+const toolEntries = new Map<string, { call: EntryId; result?: EntryId }>(); // tool call id -> { call, result } entry ids
+let lastUsage: Usage | undefined; // the newest answer's usage, unless a compaction came after it (the startup check below)
+let queue: ReturnType<typeof queueOf> = [];
 let queueSig = "";
 let live = { busy: false, text: "", thinking: "" };
 let restarting = false; // /api/restart is exiting
 // Web Push to the Home Screen app, for each new gate (push.ts).
 const push = startPush({ home });
-const addEntry = (entry) => {
+const addEntry = (entry: EntryRecord) => {
 	if (entry.id <= lastEntry) return undefined;
 	lastEntry = entry.id;
 	const message = entry.model?.[0];
@@ -512,11 +555,11 @@ const addEntry = (entry) => {
 	return m;
 };
 // Entries after `after` (to `until`, when given), oldest first.
-const entriesAfter = async (after, until) => {
-	const out = [];
-	let cursor;
+const entriesAfter = async (after: number, until?: EntryId) => {
+	const out: EntryRecord[] = [];
+	let cursor: Cursor | undefined;
 	do {
-		const page = await root.entries({ minEntryId: after + 1, ...(until !== undefined && { maxEntryId: until }), order: "ascending" }, 500, cursor, ctx);
+		const page = await root.entries({ minEntryId: entryId(after + 1), ...(until !== undefined && { maxEntryId: until }), order: "ascending" }, 500, cursor, ctx);
 		out.push(...page.items);
 		cursor = page.next;
 	} while (cursor !== undefined);
@@ -529,11 +572,14 @@ let viewValue = view.value;
 // Inputs sent while log is busy wait in pi.inbox until placed: follow-ups when the run answers, steers after
 // the current tool round (a Steer click also ends the current step at once, see steer()). A follow-up that is not the
 // user's own waits at most threads.promoteAfterSec before it becomes a steer (steer.ts promoteAged).
-const inbox = (value) => (value.docs["pi.inbox"]?.items ?? []).filter((item) => item.mode !== "write");
+const inbox = (value: ConversationView) => {
+	const items = value.docs["pi.inbox"]?.items ?? [];
+	return (Array.isArray(items) ? items : []).filter(isInboxItem).filter((item): item is Exclude<InboxItem, { mode: "write" }> => item.mode !== "write");
+};
 // What waits in a conversation's inbox, as the view shows it (QueuedBubble); an artifact's thread uses it too.
-const queueOf = (value) =>
+const queueOf = (value: ConversationView) =>
 	inbox(value).map((item) => {
-		const data = item.entry?.kind === USER || item.entry?.kind === EVENT || item.entry?.kind === THIRD ? item.entry.data : undefined;
+		const data = item.entry?.kind === USER || item.entry?.kind === EVENT || item.entry?.kind === THIRD ? inputData(item.entry.data) : undefined;
 		return {
 			id: item.id,
 			mode: item.mode,
@@ -541,10 +587,10 @@ const queueOf = (value) =>
 			...(data?.replyTo && { replyTo: data.replyTo }),
 			...(data?.images && { images: data.images }),
 			...(item.entry?.kind === EVENT && { event: true }),
-			...(item.entry?.kind === THIRD && { by: data.by }),
+			...(item.entry?.kind === THIRD && { by: data?.by }),
 		};
 	});
-const update = async (value) => {
+const update = async (value: ConversationView) => {
 	viewValue = value;
 	// A window that starts past what we have (many entries at once) leaves a gap: read it from the history.
 	const gap = value.before !== undefined && value.before > lastEntry ? await entriesAfter(lastEntry, value.before) : [];
@@ -573,7 +619,7 @@ view.start(async (call) => {
 
 // Act on a Steer click: promote a queued follow-up to steer (or keep an already-queued steer in place),
 // then interrupt the run's current step (a running tool call or streaming answer) so it places immediately.
-const steerMain = async (req, itemId, nonce) => {
+const steerMain = async (req: IncomingMessage, itemId: number | string, nonce: unknown) => {
 	const idemp = { scope: "steer", sender: senderScope(req), nonce, payload: { item: itemId }, ctx };
 	const seen = await checkSubmitted(root, idemp);
 	if (seen === "conflict") return "conflict";
@@ -598,8 +644,8 @@ const steerMain = async (req, itemId, nonce) => {
 
 // Stop aborts only the current run, not the conversation: root.abort() would also withdraw the queued inputs, and
 // they stay queued. What had streamed is kept as an aborted answer.
-let runTask;
-let liveValue;
+let runTask: TaskId | undefined;
+let liveValue: Readonly<LiveState> | undefined;
 const stop = async () => {
 	if (runTask !== undefined) await harness.abortTask(runTask, ctx);
 	harnesses.stop(root.id);
@@ -609,6 +655,7 @@ const meshStream = createMeshStream({ home, rootId: root.id });
 
 const liveWatch = await harness.watchDoc(LiveDoc, root.id, ctx);
 liveValue = liveWatch?.value; // the revision at acquisition: a compaction left from before a restart is in it
+if (!liveWatch) throw new Error("the main chat's live document has no watch");
 liveWatch.start(async (call) => {
 	if (call.kind !== "value") return;
 	const { value } = call;
@@ -627,7 +674,7 @@ liveWatch.start(async (call) => {
 await root.commit(async (tx) => void (await tx.doc(Todos, root.id)), ctx);
 const todoSnap = await harness.snapshot(Todos, root.id, ctx);
 // Todos are served as the Todos document holds them.
-const served = (items) => items;
+const served = <T>(items: T): T => items;
 let todos = served(todoSnap?.items ?? []);
 let dismissedReviews: Record<string, number> | undefined = todoSnap?.dismissedReviews;
 let invalidateBoundary: (() => void) | undefined;
@@ -635,6 +682,7 @@ const keepTodos = ownersKeepTodos({ root, ctx, todos: () => todos });
 keepTodos(todos);
 push.todos(todos);
 const todoWatch = await harness.watchDoc(Todos, root.id, ctx);
+if (!todoWatch) throw new Error("the main chat's todo list has no watch");
 todoWatch.start(async (call) => {
 	if (call.kind !== "value") return;
 	const next = served(call.value?.items ?? []);
@@ -651,10 +699,11 @@ harness.resume();
 // resolved within the thread's own messages, and its queue shaped like log's.
 export const artifacts = await startArtifacts({
 	harness, root, ctx, dir, home, toMessage, queueOf, leanSections: liveSections, cut,
-	deliverMail: (id) => mail.deliverNow(id),
-	onStop: (id) => harnesses.stop(id),
+	deliverMail: (id: number) => mail.deliverNow(id),
+	onStop: (id: number) => harnesses.stop(id),
 	onLive: (id, next) => meshStream.pushThinking(id, next.thinking, next.busy),
-	input: async (req, { text: raw, images: srcs, replyTo, via, whenBusy }, thread = [], id) => {
+	// A thread's input as POST /api/send's body has it (JSON), stamped like log's.
+	input: async (req: IncomingMessage, { text: raw, images: srcs, replyTo, via, whenBusy }: { text?: unknown; images?: unknown; replyTo?: number; via?: unknown; whenBusy?: unknown }, thread: readonly ViewMessage[] = [], id: ConversationId) => {
 		const t = typeof raw === "string" ? raw.trim() : "";
 		const images = await imagesFor(srcs, media);
 		const docs = await filesFor(srcs, media);
@@ -667,17 +716,18 @@ export const artifacts = await startArtifacts({
 // A manual compaction (compaction.ts builds its text, as for every other). One at a time, whoever asks (the startup
 // check, POST /api/compact): an ask while one is starting, running or placed (also one left from before a restart) gets
 // that one, { taskId, done, already }.
-let compacting;
+type ManualCompaction = { taskId: Promise<TaskId>; done: Promise<unknown>; already?: true };
+let compacting: ManualCompaction | undefined;
 const manualCompactions = () => (liveValue?.compactions ?? []).filter((c) => c.trigger === "manual");
-const compact = () => {
+const compact = (): ManualCompaction => {
 	if (compacting) return { ...compacting, already: true };
-	const mine = {};
-	mine.taskId = (async () => {
+	let already: true | undefined; // set before the first await below, so before mine is made
+	const taskId = (async () => {
 		const placed = manualCompactions()[0];
-		if (placed) return ((mine.already = true), placed.taskId);
+		if (placed) return ((already = true), placed.taskId);
 		return root.compact(undefined, ctx);
 	})();
-	mine.done = mine.taskId.then((id) => harness.waitForTask(id, ctx)).finally(() => compacting === mine && (compacting = undefined));
+	const mine: ManualCompaction = { ...(already && { already }), taskId, done: taskId.then((id) => harness.waitForTask(id, ctx)).finally(() => compacting === mine && (compacting = undefined)) };
 	mine.done.catch(() => {});
 	compacting = mine;
 	return mine;
@@ -709,7 +759,13 @@ setInterval(runBackup, 3_600_000).unref();
 // Recall (recall.ts): memory and the user's past words near a new message of their ride along with it, in the threads listed in
 // <home>/recall.json.
 const recaller = openRecall({ dbPath, home, classify: decide, scopesOf: scopes });
-const recalled = async (draft, thread) => (draft ? { ...draft, content: withRecall(draft.content, await recaller.recall(draft.entry.data.text, thread)) } : draft);
+// An input (userInput's) with what recall found near its text.
+type Draft = ReturnType<typeof userInput>;
+async function recalled(draft: Draft, thread: number | string): Promise<Draft>;
+async function recalled(draft: Draft | undefined, thread: number | string): Promise<Draft | undefined>;
+async function recalled(draft: Draft | undefined, thread: number | string): Promise<Draft | undefined> {
+	return draft ? { ...draft, content: withRecall(draft.content, await recaller.recall(draft.entry.data.text, thread)) } : draft;
+}
 
 startFlow({ dir, home, harness, ctx });
 
@@ -722,8 +778,8 @@ const jobStore = openStore(home);
 // A job (workers/runner.ts) writes its own record. Its sender chose whether the end wakes anyone (job-notify.ts). A wake is
 // one note to the thread that ran it (its from); the Workers thread hears the rest, or the main chat if either is gone.
 // The view shows it as a grey system line.
-const tellJob = async (job) => {
-	const find = (id) => harness.conversation(Number(id), ctx).catch(() => undefined);
+const tellJob = async (job: RunRecord) => {
+	const find = (id: unknown) => harness.conversation(convId(Number(id)), ctx).catch(() => undefined);
 	await noticeJob(job, {
 		home,
 		quiet: quietNight(job),
@@ -739,15 +795,16 @@ const tellJob = async (job) => {
 	});
 };
 // A todo whose jobs keep failing is marked #ERR, and a success clears it (errorAfter, todos.ts).
-const markTodo = async (job) => {
+const markTodo = async (job: RunRecord) => {
 	const error = errorAfter(todos, job.todo && job.outcome === "FAILED" ? jobStore.all() : [], job);
-	if (error !== undefined) await root.commit(async (tx) => {
+	const todo = job.todo; // errorAfter answers undefined for a job with no todo
+	if (error !== undefined && todo !== undefined) await root.commit(async (tx) => {
 		const doc = await tx.doc(Todos, root.id);
-		doc.items = withError(doc.items ?? [], job.todo, error ?? undefined);
+		doc.items = withError(doc.items ?? [], todo, error ?? undefined);
 	}, ctx);
 };
 const deliverLatentEvent = async (thread: number, text: string, meta?: { requestId?: string }) => {
-	const conv = await harness.conversation(thread, ctx).catch(() => undefined);
+	const conv = await harness.conversation(convId(thread), ctx).catch(() => undefined);
 	if (!conv) throw new Error(`thread ${thread} is gone`);
 	return conv.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp", ...(meta?.requestId ? { requestId: meta.requestId } : {}) }, ctx);
 };
@@ -840,8 +897,8 @@ const usageCongestion = (owner: string | null, fresh: boolean) => {
 const costView = costHistory({
 	home,
 	...(process.env.REXCEL_CLAUDE_PROJECTS && { claude: process.env.REXCEL_CLAUDE_PROJECTS }),
-	tell: async (id, text) => {
-		const conv = await harness.conversation(Number(id), ctx);
+	tell: async (id: number | string, text: string) => {
+		const conv = await harness.conversation(convId(Number(id)), ctx);
 		if (!conv) throw new Error(`no thread ${id}`);
 		return conv.submit({ ...thirdInput(text, "Usage (cost alert)"), whenBusy: "followUp" }, ctx);
 	},
@@ -871,7 +928,7 @@ const usage = usagePlugin({
 	routingShadow: (threadId) => buildShadowRoutingSnapshot({ home, tree: workspaceTree(), ...(threadId !== undefined && { threadId }), quota: quotaReport({ home, prices: NEON_KEY_PRICES, since: undefined, claudeCode: undefined }) }),
 	congestion: (owner, fresh) => usageCongestion(owner, fresh),
 	quota: (since) => quotaReport({ home, prices: NEON_KEY_PRICES, since, ...(since && { claudeCode: claudeCodeCalls({ since }) }) }),
-	report: async () => ({ ...usageReport(readSnapshots(home), await lifetime()), telemetry: await tel.rollup() }),
+	report: async () => ({ ...usageReport(readSnapshots(home), await lifetime()), telemetry: await tel.rollup(undefined /* now: its default */) }),
 	cost: costView,
 	use: (req, res, url) => handleUse(req, res, url, { home, sender }), // how the user uses the view (log_state "use")
 	otel: (req, res, url) => handleOtel(req, res, url, { home }), // the laptops' Claude Code, OTLP logs (log_state "cc-otel")
@@ -923,7 +980,7 @@ sharedList.ids = () => new Set(todos.map((t) => t.id));
 // at once (pending, todos.ts), so every open view sees the tap landed; the Todos thread's next todo write clears it
 //. A card's words don't mark it: a live block can't take a gate off his list. note: what the
 // server adds (an approval it wrote). false when there is no Todos thread (the word goes to the main chat).
-const todoWord = async (id, said, draft, { mark = true, note, idempotency }: any = {}) => {
+const todoWord = async (id: string, said: string, draft: Draft, { mark = true, note, idempotency }: { mark?: boolean; note?: string; idempotency?: Omit<IdempotencyOpts, "ctx"> } = {}) => {
 	signals.deliverGate(id, { choice: said, by: "max" }).catch(() => {});
 	if (mark && todos.some((t) => t.id === id))
 		await root
@@ -935,12 +992,12 @@ const todoWord = async (id, said, draft, { mark = true, note, idempotency }: any
 	const t = todos.find((x) => x.id === id);
 	// A todo owned by a thread goes straight to that thread
 	// thread); one owned by main, or by a thread that's gone, goes to the Todos thread as before.
-	const owner = typeof t?.owner === "number" && t.owner !== TODOS_THREAD && t.owner !== root.id ? await harness.conversation(t.owner, ctx).catch(() => undefined) : undefined;
-	const conv = owner ?? (await harness.conversation(TODOS_THREAD, ctx).catch(() => undefined));
+	const owner = typeof t?.owner === "number" && t.owner !== TODOS_THREAD && t.owner !== root.id ? await harness.conversation(convId(t.owner), ctx).catch(() => undefined) : undefined;
+	const conv = owner ?? (await harness.conversation(convId(TODOS_THREAD), ctx).catch(() => undefined));
 	if (!conv) return false;
 	const about = `${note ? `\n\n${note}` : ""}${t ? `\n\n(The todo as it stands: ${JSON.stringify(t)})\n${owner ? OWNER_ROLE : TODOS_ROLE}` : `\n${owner ? OWNER_ROLE : TODOS_ROLE}`}`;
-	const content = typeof draft.content === "string" ? draft.content + about : [...draft.content, { type: "text", text: about }];
-	const next = { ...draft, content, whenBusy: "followUp" };
+	const content = typeof draft.content === "string" ? draft.content + about : [...draft.content, { type: "text" as const, text: about }];
+	const next = { ...draft, content, whenBusy: "followUp" as const };
 	if (idempotency && (await submitOnce(conv, next, { ...idempotency, ctx })).status === "conflict") return "conflict";
 	if (!idempotency) await conv.submit(next, ctx);
 	return true;
@@ -990,7 +1047,7 @@ const todoBoundary = boundaryView({
 			return true;
 		}
 		const note = `The user started todo ${d.todoId ?? ""} ("${d.text}") from the #todos boundary.${item ? `\n${todoLine(item)}` : ""}`;
-		await conv.submit({ ...(thirdInput(note, "The user (Todos boundary)") as Record<string, unknown>), type: "input", whenBusy: "followUp" } as any, ctx);
+		await conv.submit({ ...thirdInput(note, "The user (Todos boundary)"), type: "input", whenBusy: "followUp" }, ctx);
 		return true;
 	},
 });
@@ -1017,14 +1074,19 @@ startListeners({
 // first reaches $100, or reaches its cap, gets one "Still worth it?" gate, written like a todo write (the list's
 // revision bumped and the item marked changed, so a writer from an older copy is refused rather than dropping it) and
 // pushed like any gate (push.todos). The Todos thread is told once, so it knows how to handle the answer.
+// A gate costGates opened (usage/cost-items.ts): the todo, its cost and its cap.
+type CostGateOpened = { id: string; text: string; usd: number; cap?: number };
+// cost-items.ts's costGates is untyped: its explain parameter's inferred type is its default's, () => undefined, while it
+// calls explain(todoId) for a gate's detail. Its contract, as log.ts calls it (the type its default can't give):
+const openCostGates = costGates as (items: readonly TodoItem[], costs: unknown, now: number, explain: (id: string) => unknown) => { items: TodoItem[]; opened: CostGateOpened[] };
 const costGate = async () => {
 	const costs = (await costView.refresh()).todos ?? {};
-	const explain = (id) => costView.items.explain(id, "todo");
+	const explain = (id: string) => costView.items.explain(id, "todo");
 	if (!costGates(todos, costs, Date.now()).opened.length) return;
-	let opened = [];
+	let opened: CostGateOpened[] = [];
 	await root.commit(async (tx) => {
 		const doc = await tx.doc(Todos, root.id);
-		const r = costGates(doc.items ?? [], costs, Date.now(), explain);
+		const r = openCostGates(doc.items ?? [], costs, Date.now(), explain);
 		if (!r.opened.length) return;
 		const rev = (doc.rev ?? 0) + 1;
 		doc.items = r.items;
@@ -1038,7 +1100,7 @@ const costGate = async () => {
 			`The user answers [todo ${o.id}] Keep going / Cap at $N / Stop. Keep going: remove the gate. Cap at $N: remove it and send cap: N. ` +
 			`Stop: stop its work and close it with an outcome saying so.\n${TODOS_ROLE}`;
 		console.log(`log: ${note.split("\n")[0]}`);
-		const conv = await harness.conversation(TODOS_THREAD, ctx).catch(() => undefined);
+		const conv = await harness.conversation(convId(TODOS_THREAD), ctx).catch(() => undefined);
 		const at = Date.now();
 		await (conv ?? root).submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at } }, whenBusy: "followUp" }, ctx);
 	}
@@ -1051,13 +1113,13 @@ const costGate = async () => {
 
 // ---- Server ----
 
-let closedCache = {};
+let closedCache: { at: number; value?: ReturnType<typeof closedPerDay> } = { at: -Infinity }; // refreshed on first use
 
 // REXCEL_DIST: another build to serve in place of web/dist.
 export const dist = process.env.REXCEL_DIST ?? join(dir, "web", "dist");
 
 // Rebuilt UI: notify open views once per real hash change (never mid-build or on pdfjs copies).
-let build = buildId(dist), reloadTimer;
+let build = buildId(dist), reloadTimer: NodeJS.Timeout | undefined;
 watch(dist, { recursive: true }, () => {
 	clearTimeout(reloadTimer);
 	reloadTimer = setTimeout(() => {
@@ -1071,8 +1133,8 @@ watch(dist, { recursive: true }, () => {
 // Cache only requested assets and encodings. Never compress the entire build at startup.
 let files = new Map();
 
-const serve = async (req, res) => {
-	const url = new URL(req.url, "http://localhost");
+const serve = async (req: IncomingMessage, res: ServerResponse) => {
+	const url = new URL(req.url ?? "", "http://localhost");
 	// origin.ts frontDoor, before any route: what others wrote is served on the embed origin only (a 302 there); a
 	// state-changing request comes from the web view itself (sameOrigin) or carries the local token, or is refused
 	// (another site, a page on the embed origin, a sandboxed frame's "null", a script without the token).
@@ -1134,8 +1196,9 @@ const serve = async (req, res) => {
 			const content = typeof draft.content === "string" ? draft.content : draft.content.map((c) => (c.type === "image" ? { type: "image", mimeType: c.mimeType, bytes: c.data.length } : c));
 			return json(req, res, { content, entry: draft.entry });
 		}
-		const tagged = /^\[todo ([^\]\s]+)\]/.exec(input), said = tagged && input.slice(tagged[0].length).trim(), t0 = Date.now();
+		const tagged = /^\[todo ([^\]\s]+)\]/.exec(input), t0 = Date.now();
 		if (tagged) {
+			const said = input.slice(tagged[0].length).trim();
 			const routed = await todoWord(tagged[1], said, draft, { mark: !!said && !via, idempotency: idemp });
 			if (routed === "conflict") return void res.writeHead(409, { "content-type": "text/plain" }).end("nonce reused with different payload");
 			if (routed) return void (Date.now() - t0 > 400 && console.log(`log: slow todo tap ${tagged[1]}: ${Date.now() - t0} ms`), res.writeHead(204).end());
@@ -1270,7 +1333,7 @@ const serve = async (req, res) => {
 	const star = url.pathname.match(/^\/api\/todos\/([^/]+)\/priority$/);
 	if (star && req.method === "POST") {
 		const id = decodeURIComponent(star[1]);
-		let want;
+		let want: boolean | undefined;
 		try {
 			const b = JSON.parse((await body(req)) || "{}");
 			if (typeof b.priority === "boolean") want = b.priority;
@@ -1280,7 +1343,7 @@ const serve = async (req, res) => {
 		const cur = todos.find((t) => t.id === id);
 		if (!cur) return res.writeHead(404).end();
 		if (cur.status === "done") return res.writeHead(409).end();
-		let out;
+		let out: { changed: false } | { changed: true; prevPriority: boolean; wasSomeday: boolean; item: TodoItem } | undefined;
 		await root.commit(async (tx) => {
 			const doc = await tx.doc(Todos, root.id);
 			const r = withPriority(doc.items ?? [], id, want ?? !(doc.items ?? []).find((t) => t.id === id)?.priority);
@@ -1299,11 +1362,12 @@ const serve = async (req, res) => {
 			const target = ownerId(item.owner, root.id);
 			const note = `The user starred todo ${item.id} ("${item.text}") as priority.${wasSomeday ? " (Unparked from Someday.)" : ""}\n${todoLine(item)}`;
 			try {
-				const conv = await harness.conversation(target, ctx);
+				const conv = target === undefined ? undefined : await harness.conversation(convId(target), ctx);
+				if (!conv) throw new Error(`no thread ${target}`);
 				await conv.submit({ ...thirdInput(note, "The user (Todos star)"), whenBusy: "followUp" }, ctx);
 				notified = true;
 			} catch (e) {
-				console.log("log: priority note failed", e.message);
+				console.log("log: priority note failed", fieldOf(e, "message"));
 			}
 		}
 		return json(req, res, { id, priority: !!item.priority, someday: !!item.someday, notified });
@@ -1367,7 +1431,7 @@ console.log(`log: http://localhost:${PORT}`);
 startEmbed({ media, artifacts });
 
 // One row in the main chat (written, not sent: it doesn't wake log) and one push.
-function tellUser(line, tag = "restarted") {
+function tellUser(line: string, tag = "restarted") {
 	if (!harness.failure)
 		Promise.resolve(root.submit({ type: "write", entry: { kind: EVENT, data: { text: `[event · ${tag}] ${line}`, at: Date.now() } } }, ctx)).catch((e) => console.log("log: note failed", e?.message ?? e));
 	push.notify(line, "log-heal");
@@ -1407,10 +1471,11 @@ setInterval(() => {
 	// Only while the chat is silent too: a long run that is working keeps its queue, as it should.
 	if ((healing && !held) || now - lastActivity < heldMs) return; // a hold keeps watching: the user hears by push
 	for (const item of inbox(viewValue)) {
-		const at = item.entry?.data?.at;
+		const data = inputData(item.entry?.data);
+		const at = data?.at;
 		if (item.entry?.kind !== USER || !at || now - at < heldMs || heldTold.has(item.id)) continue;
 		heldTold.add(item.id);
-		const t = item.entry.data.text ?? "";
+		const t = data?.text ?? "";
 		const why = harness.failure
 			? "log's storage failed and it is restarting; it goes out when log is back"
 			: live.busy

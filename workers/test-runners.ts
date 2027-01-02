@@ -22,7 +22,7 @@ export const endRunners = async (home: string, graceMs = 5_000) => {
 	const deadline = Date.now() + graceMs;
 	for (let pids = runnersOf(home); pids.length; pids = runnersOf(home)) {
 		if (Date.now() > deadline) {
-			const programs = openStore(home).all().filter((j) => !j.end && pids.includes(j.pid)).map((j) => j.pgid);
+			const programs = openStore(home).all().filter((j) => !j.end && j.pid !== undefined && pids.includes(j.pid)).map((j) => j.pgid);
 			for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
 			for (const pgid of programs) if (pgid) reapProcessGroupSync(pgid);
 		}

@@ -24,9 +24,10 @@
 // The view never resizes or re-themes a cel: the Rex app owns sizes, and the view renders at the reported size.
 // Writes are accepted only for blocks placed in the session's windows, never the detached log block, and the macro bar
 // only when asked for by name ({allowMacro: true}). Each write is logged to $REXCEL_HOME/control.log (key names and text lengths, never the text).
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import { query as bbQuery, summary as bbSummary } from "../server/blackboard.ts";
 import { conf } from "../server/config.ts";
@@ -494,7 +495,7 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 		if (b.label === "macro" && !allowMacro) return { error: "the macro bar needs allowMacro" };
 		return { label: b.label };
 	};
-	const record = (block, label, what) => {
+	const record = (block: string, label: string | undefined, what: string) => {
 		const line = `${new Date().toISOString()}\t${block}\t${label}\t${JSON.stringify(String(what).slice(0, 80))}\n`;
 		try {
 			appendFileSync(`${home}/control.log`, line);
@@ -504,7 +505,7 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 	};
 
 	// ---- Keys, as block.event key presses (the terminal encodes them for its current modes) ----
-	const k = (key, { mods = "", text = "", cp = 0 } = {}) => ({
+	const k = (key: string, { mods = "", text = "", cp = 0 } = {}) => ({
 		key,
 		mods,
 		consumed_mods: "",
@@ -513,7 +514,7 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 		composing: false,
 		action: "press",
 	});
-	const KEYS = {
+	const KEYS: Record<string, ReturnType<typeof k>> = {
 		esc: k("escape"),
 		tab: k("tab", { cp: 9 }),
 		shift_tab: k("tab", { mods: "shift", cp: 9 }),
@@ -527,15 +528,19 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 		y: k("key_y", { text: "y", cp: 121 }),
 		n: k("key_n", { text: "n", cp: 110 }),
 	};
-	const press = (block, name) => call("block.event", { block_id: block, event: { type: "key", payload: KEYS[name] } });
+	const press = (block: string, name: string) => call("block.event", { block_id: block, event: { type: "key", payload: KEYS[name] } });
 
 	// ---- Streams: one poller per watched block, shared by its viewers ----
-	const watchers = new Map(); // block -> { clients: Set(res), timer, vt, size, status, n, busy }
-	const sendTo = (res, msg) => res.write(`data: ${JSON.stringify(msg)}\n\n`);
-	const broadcast = (w, msg) => {
+	type Watcher = {
+		block: string; clients: Set<ServerResponse>; n: number; misses: number; busy?: boolean; sizedAt?: number; movedAt?: number; polledAt?: number;
+		size?: { cols: number; rows: number }; vt?: string; status?: ReturnType<typeof rootStatus>; timer?: ReturnType<typeof setInterval>; proc?: ChildProcess;
+	};
+	const watchers = new Map<string, Watcher>(); // block -> { clients: Set(res), timer, vt, size, status, n, busy }
+	const sendTo = (res: ServerResponse, msg: object) => res.write(`data: ${JSON.stringify(msg)}\n\n`);
+	const broadcast = (w: Watcher, msg: object) => {
 		for (const res of w.clients) sendTo(res, { block: w.block, ...msg });
 	};
-	const poll = async (block, w) => {
+	const poll = async (block: string, w: Watcher) => {
 		if (w.busy) return;
 		w.busy = true;
 		try {
@@ -567,31 +572,32 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 			w.busy = false;
 		}
 	};
-	const subscribe = (block, res) => {
+	const subscribe = (block: string, res: ServerResponse) => {
 		let w = watchers.get(block);
 		if (!w) {
 			w = { block, clients: new Set(), n: 0, misses: 0 };
 			watchers.set(block, w);
 			stream(block, w);
 		}
-		w.clients.add(res);
+		const sub = w;
+		sub.clients.add(res);
 		// Instant paint for a later viewer; the first one gets it from the first poll.
-		if (w.vt !== undefined) {
-			if (w.status) sendTo(res, { block, type: "status", status: w.status });
-			sendTo(res, { block, type: "frame", ...w.size, vt: w.vt });
-		} else poll(block, w).catch(() => {});
+		if (sub.vt !== undefined) {
+			if (sub.status) sendTo(res, { block, type: "status", status: sub.status });
+			sendTo(res, { block, type: "frame", ...sub.size, vt: sub.vt });
+		} else poll(block, sub).catch(() => {});
 		return () => {
-			w.clients.delete(res);
-			if (!w.clients.size) {
-				clearInterval(w.timer);
-				w.proc?.kill();
+			sub.clients.delete(res);
+			if (!sub.clients.size) {
+				clearInterval(sub.timer);
+				sub.proc?.kill();
 				watchers.delete(block);
 			}
 		};
 	};
 	// The cel's frames from workers/frames.lua, one `rex do` for as long as anyone watches (~30 fps, read in-process);
 	// if it can't run or dies, polling as before (fast while it moves, else every POLL_MS).
-	const pollEvery = (block, w) => {
+	const pollEvery = (block: string, w: Watcher) => {
 		if (w.timer) return;
 		w.timer = setInterval(() => {
 			if (Date.now() - (w.movedAt ?? 0) > MOVING_MS && Date.now() - (w.polledAt ?? 0) < POLL_MS) return;
@@ -599,7 +605,7 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 			poll(block, w).catch((e) => log("sheet: poll", e));
 		}, FAST_MS);
 	};
-	const stream = (block, w) => {
+	const stream = (block: string, w: Watcher) => {
 		let p;
 		try {
 			p = spawn("rex", ["do", "-s", SESSION, new URL("./frames.lua", import.meta.url).pathname, "--args", JSON.stringify({ block })], { stdio: ["ignore", "pipe", "ignore"] });
@@ -609,7 +615,7 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 		w.proc = p;
 		let buf = "";
 		p.stdout.setEncoding("utf8");
-		p.stdout.on("data", (d) => {
+		p.stdout.on("data", (d: string) => {
 			buf += d;
 			let i;
 			while ((i = buf.indexOf("\n")) >= 0) {
@@ -639,10 +645,10 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 		});
 	};
 
-	const readBody = (req) =>
-		new Promise((resolve) => {
+	const readBody = (req: IncomingMessage) =>
+		new Promise<unknown>((resolve) => {
 			let s = "";
-			req.on("data", (d) => (s += d));
+			req.on("data", (d: Buffer | string) => (s += d));
 			req.on("end", () => {
 				try {
 					resolve(JSON.parse(s || "{}"));
@@ -662,8 +668,14 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 			});
 		});
 
+	// A POST body's fields: an object's own (anything else JSON gives has none; null has none to read, as b.x on it throws).
+	const bodyOf = (v: unknown): Record<string, unknown> => {
+		if (v === null) throw new TypeError("Cannot read properties of null");
+		return typeof v === "object" ? { ...v } : {};
+	};
+	type JsonReply = { json(req: IncomingMessage, res: ServerResponse, value: unknown): void };
 	// Answers true when it handled the request.
-	const handle = async (req, res, url, { json }) => {
+	const handle = async (req: IncomingMessage, res: ServerResponse, url: URL, { json }: JsonReply): Promise<boolean> => {
 		if (url.pathname === "/api/blackboard") {
 			const limit = Number(url.searchParams.get("limit") ?? 60);
 			const topic = url.searchParams.get("topic") ?? undefined;
@@ -732,7 +744,7 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 			return true;
 		}
 		if (url.pathname === "/api/sheet/land" && req.method === "POST") {
-			const b = await readBody(req);
+			const b = bodyOf(await readBody(req));
 			const id = typeof b.job === "string" ? b.job.trim() : "";
 			if (!JOB_ID.test(id)) return json(req, res, { error: "invalid job id" }), true;
 			record(id, id, "land");
@@ -888,13 +900,13 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 		const sz = url.pathname.match(/^\/api\/cel\/(block:[0-9a-f-]{36})\/size$/);
 		if (sz && req.method === "POST") {
 			const block = sz[1];
-			const b = await readBody(req);
+			const b = bodyOf(await readBody(req));
 			const cols = Math.trunc(Number(b.cols)), rows = Math.trunc(Number(b.rows));
 			if (!(cols >= 10 && cols <= 500 && rows >= 4 && rows <= 300)) return json(req, res, { error: "cols 10-500, rows 4-300" }), true;
 			const ok = await writable(block, false);
 			if (ok.error) return json(req, res, { error: ok.error }), true;
 			const out = await rex(["do", "-s", SESSION, new URL("./resize.lua", import.meta.url).pathname, "--args", JSON.stringify({ block, cols, rows })]);
-			let now = {};
+			let now: { cols?: unknown; rows?: unknown } = {};
 			try {
 				now = JSON.parse(String(out ?? "").split("\n").filter((l) => l.startsWith("{")).at(-1) ?? "{}");
 			} catch {}
@@ -903,7 +915,7 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 		const m = url.pathname.match(/^\/api\/cel\/(block:[0-9a-f-]{36})\/(write|key)$/);
 		if (m && req.method === "POST") {
 			const [, block, action] = m;
-			const b = await readBody(req);
+			const b = bodyOf(await readBody(req));
 			const ok = await writable(block, b.allowMacro === true);
 			if (ok.error) return json(req, res, { error: ok.error }), true;
 			if (action === "write") {
@@ -918,9 +930,9 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 					return json(req, res, { error: "write failed" }), true;
 				}
 			} else {
-				if (!KEYS[b.key]) return json(req, res, { error: `unknown key ${b.key}` }), true;
+				if (!KEYS[String(b.key)]) return json(req, res, { error: `unknown key ${b.key}` }), true;
 				record(block, ok.label, `<${b.key}>`);
-				if (!(await press(block, b.key))) return json(req, res, { error: "key failed" }), true;
+				if (!(await press(block, String(b.key)))) return json(req, res, { error: "key failed" }), true;
 			}
 			for (const w of [watchers.get(block)]) if (w) setTimeout(() => poll(block, w).catch(() => {}), 80);
 			json(req, res, { ok: true });
@@ -928,6 +940,9 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 		}
 		return false;
 	};
+	// As others call it: callers off the HTTP server (the tests) may hand bare stubs for req and res to a route that reads
+	// neither (json takes them as they are), so the method's parameters are the wider ones.
+	const http: { handle(req: Pick<IncomingMessage, "method">, res: object, url: URL, opts: JsonReply): Promise<boolean> } = { handle };
 
-	return { handle, sheet, keys: Object.keys(KEYS) };
+	return { handle: http.handle, sheet, keys: Object.keys(KEYS) };
 };

@@ -962,7 +962,7 @@ export const startListeners = ({
 
 export const LISTENER_TOOL = {
 	name: "listener",
-	callers: ["tools"],
+	callers: ["tools"] as const,
 	description:
 		"Listeners: watch an outside stream, or wake yourself, and get a note in this thread for each event. A software listener only " +
 		"on the user's words for it; daily wakes as your own goals need (Usage watches the cost). op list; op remove / pause / resume / test {id or name}: test shows what a source would report now and fires nothing. " +

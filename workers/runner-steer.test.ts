@@ -378,7 +378,7 @@ inHome("a sweeper holding an obsolete record and old launch generation cannot mo
 	await quiet(home, job.id);
 	const store = openStore(home);
 	assert.deepEqual(beginRunResume(job.id, home, 1), { ok: true, attempt: 2 });
-	const queued = { ...store.read(job.id), outcome: "queued", end: undefined, closed: undefined, pid: undefined, terminalAttempt: undefined };
+	const queued = { ...store.read(job.id)!, outcome: "queued", end: undefined, closed: undefined, pid: undefined, terminalAttempt: undefined };
 	assert.equal(commitRunContinuation(job.id, 2, home, () => store.write(queued)), true);
 	const before = readRun(job.id, home);
 	const path = join(home, "jobs", `${job.id}.json`);

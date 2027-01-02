@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { readSession, sessionsSince } from "../usage/claudecode.ts";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import type { JobLike } from "./jobs-shared.ts";
 
 export { PRICES, price } from "../usage/claudecode.ts";
 
@@ -25,31 +26,33 @@ export { PRICES, price } from "../usage/claudecode.ts";
 //       textAt, endedAt (the times of that text and that turn end) }
 // Claude Code records a long typed message wrapped in <pasted_content id="N"> tags (unread, the
 // formula would never match and its result go unheard); the words inside are the message.
-const collapse = (s) =>
+const collapse = (s: unknown) =>
 	String(s ?? "")
 		.replace(/<\/?pasted_content(?:\s[^>]*)?>/g, " ")
 		.replace(/\s+/g, " ")
 		.trim();
-const messageWords = (formula) =>
+const messageWords = (formula: unknown) =>
 	collapse(
 		String(formula ?? "")
 			.replace(/^>\s*/, "")
 			.replace(/^\/clear\s*\|\s*/, ""),
 	).slice(0, 60);
-const textOf = (content) =>
+// A transcript entry's field, by its path (the JSON is read, not trusted).
+const at = (v: unknown, ...path: string[]): unknown => path.reduce<unknown>((o, k) => (typeof o === "object" && o !== null ? Reflect.get(o, k) : undefined), v);
+const textOf = (content: unknown): string =>
 	typeof content === "string"
 		? content
 		: Array.isArray(content)
 			? content
-					.filter((b) => b?.type === "text" && typeof b.text === "string")
-					.map((b) => b.text)
+					.map((b: unknown) => (at(b, "type") === "text" ? at(b, "text") : undefined))
+					.filter((t) => typeof t === "string")
 					.join("\n")
 			: "";
 const MARK_LINE = /^(?:DONE|VERIFIED|FAILED):/;
 // A verdict opening the final text instead, bold or not, "**FAILED.** PLAN.md . has 9 factual errors." (
 // the PLAN-check: its verdict led its reply, which ended on a remark): read as "FAILED: PLAN.md ... errors.".
 const LEAD_MARK = /^\**(DONE|VERIFIED|FAILED)\**[.:]\**\s*(.*)$/;
-export const markOf = (text) => {
+export const markOf = (text: unknown) => {
 	const lines = String(text ?? "")
 		.split("\n")
 		.map((l) => l.trim())
@@ -62,32 +65,34 @@ export const markOf = (text) => {
 	return lines.findLast((l) => MARK_LINE.test(l) && !/^(?:VERIFIED|DONE): or FAILED:/.test(l))?.slice(0, 400);
 };
 // One session file, read whole: what follows the last typed prompt starting with `words` sent in [from, until].
-const turnAfter = (path, words, from, until, others) => {
-	let lines;
+const turnAfter = (path: string, words: string, from: number, until: number, others: string[]) => {
+	let lines: string[];
 	try {
 		lines = readFileSync(path, "utf8").split("\n");
 	} catch {
 		return undefined;
 	}
 	let found = false;
-	let text;
-	let textAt;
+	let text: string | undefined;
+	let textAt: number | undefined;
 	let ended = false;
-	let endedAt;
+	let endedAt: number | undefined;
 	for (const line of lines) {
 		const user = line.includes('"type":"user"');
 		const assistant = line.includes('"type":"assistant"');
 		const turnEnd = line.includes('"turn_duration"');
 		if (!user && !assistant && !turnEnd) continue;
-		let j;
+		let j: unknown;
 		try {
 			j = JSON.parse(line);
 		} catch {
 			continue;
 		}
-		const at = Date.parse(j.timestamp);
-		if (at > until) break;
-		if (j.type === "user" && !j.isMeta && typeof j.message?.content === "string" && at >= from && collapse(j.message.content).startsWith(words)) {
+		const type = at(j, "type");
+		const content = at(j, "message", "content");
+		const when = Date.parse(String(at(j, "timestamp")));
+		if (when > until) break;
+		if (type === "user" && !at(j, "isMeta") && typeof content === "string" && when >= from && collapse(content).startsWith(words)) {
 			found = true;
 			text = undefined;
 			textAt = undefined;
@@ -96,18 +101,18 @@ const turnAfter = (path, words, from, until, others) => {
 			continue;
 		}
 		if (!found) continue;
-		if (j.type === "user" && !j.isMeta && typeof j.message?.content === "string" && others.some((w) => collapse(j.message.content).startsWith(w))) break;
-		if (j.type === "assistant") {
-			const t = textOf(j.message?.content);
+		if (type === "user" && !at(j, "isMeta") && typeof content === "string" && others.some((w) => collapse(content).startsWith(w))) break;
+		if (type === "assistant") {
+			const t = textOf(content);
 			if (t.trim()) {
 				text = t;
-				textAt = at;
+				textAt = when;
 				ended = false;
 				endedAt = undefined;
 			}
-		} else if (j.type === "system" && j.subtype === "turn_duration" && text !== undefined) {
+		} else if (type === "system" && at(j, "subtype") === "turn_duration" && text !== undefined) {
 			ended = true;
-			endedAt = at;
+			endedAt = when;
 		}
 	}
 	return found ? { text, mark: markOf(text), ended, textAt, endedAt } : undefined;
@@ -119,16 +124,16 @@ const turnAfter = (path, words, from, until, others) => {
 // noticed it, a poll or more after the engine may have delivered it: a minute's slack before that. A job with no set
 // time (adopted at the watcher's first read) keeps the old minute before its start.
 export const SET_SLACK = 60_000;
-export const resultFrom = (job) => {
+export const resultFrom = (job: JobLike) => {
 	if (job.set) return job.setBy === "macros" ? job.set - SET_SLACK : job.set;
 	return job.start ? job.start - SET_SLACK : undefined;
 };
-export const transcriptResult = (job, { root = join(homedir(), ".claude", "projects"), until = Infinity, others = [] } = {}) => {
+export const transcriptResult = (job: JobLike, { root = join(homedir(), ".claude", "projects"), until = Infinity, others = [] }: { root?: string; until?: number; others?: string[] } = {}) => {
 	const from = resultFrom(job);
 	if (job.kind !== "agent" || !job.block || !from) return undefined;
 	const words = messageWords(job.formula);
 	if (!words) return undefined;
-	let best;
+	let best: { path: string; at: number } | undefined;
 	for (const f of sessionsSince(root, from)) {
 		const s = readSession(f.path);
 		if (!s?.blocks.has(job.block)) continue;

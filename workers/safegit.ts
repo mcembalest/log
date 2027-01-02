@@ -160,12 +160,27 @@
 //                                                                                                       copied by readIn; a revert's writes
 //                                                                                                       are the job's container's, not the Mac's
 //   replan/migrate.sh                       the user's repos (one-off, by hand)    their own                 hardened git()
-import { spawnSync } from "node:child_process";
+import { type SpawnSyncOptions, type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
+import { type Dirent, type Stats, closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { logHome, worktreeRoot } from "../server/places.ts";
+
+// Results here are a value or { why } (refused, naming what). Exclusive<A | B> names every other member's keys as
+// absent on each member, so `r.buf`, `r.gone`… read (and narrow) on any of them; failed() narrows to the { why } one.
+type Why = { why: string };
+type KeysOf<T> = T extends unknown ? keyof T : never;
+type Exclusive<T, K extends PropertyKey = KeysOf<T>> = T extends unknown ? T & { [P in Exclude<K, keyof T>]?: undefined } : never;
+const failed = <T extends object>(r: T): r is Extract<T, Why> => "why" in r && !!r.why;
+// [relative path, why] pairs: what nestedGit() and gitlinks() found.
+type Finding = [path: string, why: string];
+// A walk's result: what it found, or why it could not tell.
+type Walk = Exclusive<{ found: Finding[] } | Why>;
+type NestedGitOpts = { limit?: number; own?: boolean };
+// A thrown value's .code and .message (fs, child_process and these helpers throw Errors), as e.code / e.message read them.
+const errCode = (e: unknown): unknown => (typeof e === "object" && e !== null && "code" in e ? e.code : undefined);
+const errMessage = (e: unknown): unknown => (typeof e === "object" && e !== null && "message" in e ? e.message : undefined);
 
 // The environment of every call: replace refs and grafts off, no system config, never a prompt; and none of the GIT_*
 // variables that redirect a repo, its objects or its config (GIT_DIR, GIT_OBJECT_DIRECTORY, GIT_CONFIG_PARAMETERS…)
@@ -181,8 +196,8 @@ export const SAFE_ENV = Object.freeze({
 	GIT_ATTR_NOSYSTEM: "1",
 	GIT_TERMINAL_PROMPT: "0",
 });
-export const safeEnv = (extra = {}) => {
-	const env = {};
+export const safeEnv = (extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv => {
+	const env: NodeJS.ProcessEnv = {};
 	for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_") || /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)$/.test(k)) env[k] = v;
 	return { ...env, ...SAFE_ENV, ...extra };
 };
@@ -263,14 +278,14 @@ export const writableRoots = (home = homedir()) =>
 		join(logHome(), "usage"),
 		join(logHome(), "shell", "scratch"),
 	].map((p) => real(resolve(p)));
-const under = (p, root) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
+const under = (p: string, root: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
 // The data repo p is in ({ root, rel }: rel "/"-separated, "" at the top), by real path; else undefined.
-export const dataRootOf = (p, home = homedir()) => {
+export const dataRootOf = (p: string, home = homedir()) => {
 	const r = real(resolve(p));
 	for (const d of dataRoots(home).map((x) => real(resolve(x)))) if (under(r, d)) return { root: d, rel: r === d ? "" : r.slice(d.length + 1).split(sep).join("/") };
 };
 // Whether p (by real path) is in a folder some container writes.
-export const inWritable = (p, home = homedir()) => {
+export const inWritable = (p: string, home = homedir()) => {
 	const r = real(resolve(p));
 	return writableRoots(home).some((w) => under(r, w));
 };
@@ -278,24 +293,24 @@ export const inWritable = (p, home = homedir()) => {
 // The names the Mac's disk (APFS, case-insensitive, normalisation-insensitive; and HFS+'s ignorable code points, which
 // git's own core.protectHFS check strips) opens as .git or .gitmodules.
 const IGNORABLE = /[​-‏‪-‮⁪-⁯﻿]/g;
-const gitName = (n) => n.normalize("NFC").replace(IGNORABLE, "").toLowerCase();
+const gitName = (n: string) => n.normalize("NFC").replace(IGNORABLE, "").toLowerCase();
 // Whether the Mac's disk opens the name n as .git, .gitmodules or .gitattributes (never mounted, never committed).
-export const isGitName = (n) => [".git", ".gitmodules", ".gitattributes"].includes(gitName(String(n)));
+export const isGitName = (n: unknown) => [".git", ".gitmodules", ".gitattributes"].includes(gitName(String(n)));
 // What below root makes a git there read a config the container wrote: [relative path, why] pairs, or { why } when the
 // walk itself fails (an unreadable folder could hide one; more than limit entries is too many to check).
 //   own: root's own top .git is the Mac's (a data repo); false for a folder inside a repo.
-export const nestedGit = (root, { limit = 400_000, own = true } = {}) => {
-	const found = [];
+export const nestedGit = (root: string, { limit = 400_000, own = true }: NestedGitOpts = {}): Walk => {
+	const found: Finding[] = [];
 	let seen = 0;
 	const stack = [""];
-	while (stack.length) {
-		const rel = stack.pop();
-		let ents;
+	let rel: string | undefined;
+	while ((rel = stack.pop()) !== undefined) {
+		let ents: Dirent[];
 		try {
 			ents = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
 		} catch (e) {
-			if (!rel && e.code === "ENOENT") return { found };
-			return { why: `cannot read ${rel || root} (${e.code ?? e.message}), so cannot tell it holds no nested repo` };
+			if (!rel && errCode(e) === "ENOENT") return { found };
+			return { why: `cannot read ${rel || root} (${errCode(e) ?? errMessage(e)}), so cannot tell it holds no nested repo` };
 		}
 		for (const e of ents) {
 			if (++seen > limit) return { why: `more than ${limit} entries below ${root}: too many to check for a nested repo` };
@@ -312,21 +327,21 @@ export const nestedGit = (root, { limit = 400_000, own = true } = {}) => {
 	return { found };
 };
 // Gitlinks and .gitmodules in a repo's index and HEAD: [path, why] pairs, or { why } when they can't be read.
-const hardGit = (root, args) =>
+const hardGit = (root: string, args: readonly string[]) =>
 	spawnSync("git", [...HARD_FLAGS, "-C", root, ...args], { encoding: "utf8", env: { ...hardEnv(), GIT_CEILING_DIRECTORIES: dirname(root) }, cwd: "/", timeout: 60_000, maxBuffer: 256 << 20 });
-const linksIn = (out, where) => {
-	const found = [];
+const linksIn = (out: string, where: string): Finding[] => {
+	const found: Finding[] = [];
 	for (const ent of out.split("\0")) {
 		const tab = ent.indexOf("\t");
 		if (tab < 0) continue;
 		const [mode] = ent.slice(0, tab).split(" ");
 		const path = ent.slice(tab + 1);
 		if (mode === "160000") found.push([path, `a gitlink in ${where}`]);
-		else if (gitName(path.split("/").pop()) === ".gitmodules") found.push([path, `a .gitmodules in ${where}`]);
+		else if (gitName(path.split("/").pop() ?? "") === ".gitmodules") found.push([path, `a .gitmodules in ${where}`]);
 	}
 	return found;
 };
-export const gitlinks = (root) => {
+export const gitlinks = (root: string): Walk => {
 	const idx = hardGit(root, ["ls-files", "-s", "-z"]);
 	if (idx.status !== 0) return { why: `cannot read the index of ${root}: ${(idx.stderr ?? "").trim() || idx.error?.message}` };
 	const found = linksIn(idx.stdout, "the index");
@@ -339,7 +354,7 @@ export const gitlinks = (root) => {
 };
 // undefined when the Mac's git may run over root, else why not (naming what was found). root: a repo's top (its own .git
 // a real folder, the Mac's). Every folder below is walked.
-export const treeWhy = (root, opts = {}) => {
+export const treeWhy = (root: string, opts: NestedGitOpts = {}) => {
 	const top = resolve(root);
 	try {
 		if (!lstatSync(join(top, ".git")).isDirectory()) return `${top}/.git is not a folder: the Mac runs git only in a repo whose .git it made`;
@@ -347,12 +362,12 @@ export const treeWhy = (root, opts = {}) => {
 		return `${top} has no .git of its own`;
 	}
 	const walk = nestedGit(top, opts);
-	if (walk.why) return `refused: ${walk.why}`;
+	if (failed(walk)) return `refused: ${walk.why}`;
 	const links = gitlinks(top);
-	if (links.why) return `refused: ${links.why}`;
+	if (failed(links)) return `refused: ${links.why}`;
 	return refusal(top, [...walk.found, ...links.found]);
 };
-const refusal = (top, all) =>
+const refusal = (top: string, all: readonly Finding[]) =>
 	!all.length
 		? undefined
 		: `refused: ${top} has ${all.slice(0, 6).map(([p, w]) => `${w} (${p})`).join("; ")}${all.length > 6 ? `; and ${all.length - 6} more` : ""}. ` +
@@ -365,17 +380,17 @@ const refusal = (top, all) =>
 // not refused here: git looks inside a gitlink only when a .git is in its folder, which outside the walked parts only the
 // Mac can make (and status, diff and log here take --ignore-submodules=all, which beats a .gitmodules). A checkout that
 // is itself in a writable root is a data repo (treeWhy) or refused.
-export const checkoutWhy = (repo, home = homedir()) => {
+export const checkoutWhy = (repo: string, home = homedir()) => {
 	const top = real(resolve(repo));
 	if (dataRoots(home).some((d) => real(resolve(d)) === top)) return treeWhy(top);
 	const roots = writableRoots(home);
 	const w = roots.find((r) => under(top, r));
 	if (w) return `refused: ${top} is in ${w}, which a container writes; the Mac runs no git there (BRIEF-safegit-4)`;
-	const found = [];
+	const found: Finding[] = [];
 	for (const part of roots.filter((r) => under(r, top))) {
 		const n = nestedGit(part, { own: false });
-		if (n.why) return `refused: ${n.why}`;
-		found.push(...n.found.map(([p, why]) => [`${part.slice(top.length + 1)}/${p}`, why]));
+		if (failed(n)) return `refused: ${n.why}`;
+		found.push(...n.found.map(([p, why]): Finding => [`${part.slice(top.length + 1)}/${p}`, why]));
 	}
 	return refusal(top, found);
 };
@@ -384,7 +399,7 @@ export const checkoutWhy = (repo, home = homedir()) => {
 // open does). undefined when it may run, else why not: a repo found at or below a writable root is the container's,
 // except a data repo's top, whose .git is the Mac's (a nested repo below it is found first, on the way up). Git that
 // reads the work tree (add, status, diff, commit) runs treeWhy on the whole tree instead.
-export const repoGuard = (cwd, home = homedir()) => {
+export const repoGuard = (cwd: string, home = homedir()) => {
 	let d = real(resolve(cwd));
 	for (;;) {
 		let hit = false;
@@ -448,19 +463,19 @@ export const stageGuard = (root = stageRoot(), extra = [], home = homedir()) => 
 	if (hit) return `refused: the git staging tree ${r} is in or holds ${hit}, which a container writes (BRIEF-safegit-5: it must be the Mac's alone)`;
 };
 // GIT_CONFIG_GLOBAL for staged git: a Mac-only file with identity and core.excludesFile, read from ~/.gitconfig alone.
-const cfgQuote = (v) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+const cfgQuote = (v: string) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 export const stageConfig = (root = stageRoot()) => {
-	const want = new Map();
+	const want = new Map<string, string>();
 	const ident = IDENTITY();
 	for (let i = 1; i < ident.length; i += 2) {
 		const eq = ident[i].indexOf("=");
 		const v = ident[i].slice(eq + 1);
 		if (!/[\n\r\0]/.test(v)) want.set(ident[i].slice(0, eq), v);
 	}
-	const sec = (s) => [...want].filter(([k]) => k.startsWith(`${s}.`)).map(([k, v]) => `\t${k.slice(s.length + 1)} = ${cfgQuote(v)}\n`).join("");
+	const sec = (s: string) => [...want].filter(([k]) => k.startsWith(`${s}.`)).map(([k, v]) => `\t${k.slice(s.length + 1)} = ${cfgQuote(v)}\n`).join("");
 	const body = `# Written by workers/safegit.ts stageConfig (BRIEF-safegit-5): identity and excludesFile only.\n[user]\n${sec("user")}[core]\n${sec("core")}`;
 	const p = join(root, "gitconfig");
-	let have;
+	let have: string | undefined;
 	try {
 		have = readFileSync(p, "utf8");
 	} catch {}
@@ -472,12 +487,12 @@ export const stageConfig = (root = stageRoot()) => {
 	return p;
 };
 // The staging folder of a repo: <root>/<name>-<hash of its path>.
-const stageOf = (repo, root) => join(root, `${repo.split(sep).pop().replace(/[^\w.-]/g, "_")}-${createHash("sha256").update(repo).digest("hex").slice(0, 10)}`);
+const stageOf = (repo: string, root: string) => join(root, `${(repo.split(sep).pop() ?? "").replace(/[^\w.-]/g, "_")}-${createHash("sha256").update(repo).digest("hex").slice(0, 10)}`);
 // The repo's own git dir, which only the Mac writes: a real folder, not in a container-writable place (except a data
 // repo's top .git, a read-only mount), not sealed.
-const gitDirOf = (repo, home) => {
+const gitDirOf = (repo: string, home: string): Exclusive<{ gd: string } | Why> => {
 	const gd = join(repo, ".git");
-	let st;
+	let st: Stats;
 	try {
 		st = lstatSync(gd);
 	} catch {
@@ -493,9 +508,9 @@ const gitDirOf = (repo, home) => {
 	}
 	return { gd };
 };
-const blobId = (buf, algo) => createHash(algo).update(`blob ${buf.length}\0`).update(buf).digest("hex");
+const blobId = (buf: Buffer, algo: string) => createHash(algo).update(`blob ${buf.length}\0`).update(buf).digest("hex");
 // rel split into checked parts, or { why }.
-const relParts = (rel) => {
+const relParts = (rel: unknown): Exclusive<{ parts: string[] } | Why> => {
 	if (typeof rel !== "string" || !rel || rel.startsWith("/") || /[\0\r\n]/.test(rel)) return { why: `${JSON.stringify(rel)}: not a path inside the repo` };
 	const parts = rel.split("/").filter((c) => c !== "" && c !== ".");
 	if (!parts.length || parts.includes("..")) return { why: `${rel}: not a path inside the repo` };
@@ -503,18 +518,18 @@ const relParts = (rel) => {
 	if (bad) return { why: `${rel}: ${bad} is never copied into git's view (a .git, .gitmodules or .gitattributes is the container's word)` };
 	return { parts };
 };
-const keyOf = (st) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.mode}`;
+const keyOf = (st: Stats) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.mode}`;
 // Each folder on the path from repo down to parts[0..n-1]: lstat, a real folder. [dev:ino…] or { why } / { gone }.
-const chain = (repo, parts) => {
-	const ids = [];
+const chain = (repo: string, parts: readonly string[]): Exclusive<{ ids: string[] } | { gone: true } | Why> => {
+	const ids: string[] = [];
 	for (let i = 1; i < parts.length; i++) {
 		const p = join(repo, ...parts.slice(0, i));
-		let st;
+		let st: Stats;
 		try {
 			st = lstatSync(p);
 		} catch (e) {
-			if (e.code === "ENOENT" || e.code === "ENOTDIR") return { gone: true };
-			return { why: `${p}: ${e.code ?? e.message}` };
+			if (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR") return { gone: true };
+			return { why: `${p}: ${errCode(e) ?? errMessage(e)}` };
 		}
 		if (st.isSymbolicLink()) return { why: `${p} is a symlink: never followed` };
 		if (!st.isDirectory()) return { gone: true };
@@ -524,27 +539,36 @@ const chain = (repo, parts) => {
 };
 // Read repo/rel by the rules above: { buf, exec, key } (a regular file), { link } (a symlink, only when links: its text),
 // { gone } (not there), or { why }.
-export const readIn = (repo, rel, { links = false, max = STAGE_MAX_FILE } = {}) => {
+type FileRead = { buf: Buffer; exec: boolean; key: string };
+type LinkRead = { link: string; key: string };
+type Gone = { gone: true };
+type ReadKeys = KeysOf<FileRead | LinkRead | Gone | Why>;
+export type ReadIn = Exclusive<FileRead | LinkRead | Gone | Why, ReadKeys>;
+type ReadInOpts = { links?: boolean; max?: number };
+// Without links, never a symlink's { link }.
+export function readIn(repo: string, rel: string, opts?: ReadInOpts & { links?: false }): Exclusive<FileRead | Gone | Why, ReadKeys>;
+export function readIn(repo: string, rel: string, opts?: ReadInOpts): ReadIn;
+export function readIn(repo: string, rel: string, { links = false, max = STAGE_MAX_FILE }: ReadInOpts = {}): ReadIn {
 	const rp = relParts(rel);
-	if (rp.why) return rp;
+	if (failed(rp)) return rp;
 	const { parts } = rp;
 	const full = join(repo, ...parts);
 	const before = chain(repo, parts);
 	if (!before.ids) return before;
-	let st0;
+	let st0: Stats;
 	try {
 		st0 = lstatSync(full);
 	} catch (e) {
-		if (e.code === "ENOENT" || e.code === "ENOTDIR") return { gone: true };
-		return { why: `${full}: ${e.code ?? e.message}` };
+		if (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR") return { gone: true };
+		return { why: `${full}: ${errCode(e) ?? errMessage(e)}` };
 	}
 	if (st0.isSymbolicLink()) {
 		if (!links) return { why: `${rel} is a symlink: refused (only a regular file is copied)` };
-		let link;
+		let link: string;
 		try {
 			link = readlinkSync(full);
 		} catch (e) {
-			return { why: `${full}: ${e.code ?? e.message}` };
+			return { why: `${full}: ${errCode(e) ?? errMessage(e)}` };
 		}
 		const st1 = lstatSync(full, { throwIfNoEntry: false });
 		const after = chain(repo, parts);
@@ -553,19 +577,19 @@ export const readIn = (repo, rel, { links = false, max = STAGE_MAX_FILE } = {}) 
 	}
 	if (st0.isDirectory()) return { why: `${rel} is a folder: refused (name the files)` };
 	if (!st0.isFile()) return { why: `${rel} is not a regular file (a fifo, socket or device): refused` };
-	let fd;
+	let fd: number;
 	try {
 		fd = openSync(full, fsc.O_RDONLY | fsc.O_NOFOLLOW | (fsc.O_NONBLOCK ?? 0));
 	} catch (e) {
-		if (e.code === "ELOOP" || e.code === "EMLINK") return { why: `${rel} is a symlink: refused (O_NOFOLLOW)` };
-		if (e.code === "ENOENT") return { gone: true };
-		return { why: `${full}: ${e.code ?? e.message}` };
+		if (errCode(e) === "ELOOP" || errCode(e) === "EMLINK") return { why: `${rel} is a symlink: refused (O_NOFOLLOW)` };
+		if (errCode(e) === "ENOENT") return { gone: true };
+		return { why: `${full}: ${errCode(e) ?? errMessage(e)}` };
 	}
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile()) return { why: `${rel} is not a regular file: refused` };
 		if (st.size > max) return { why: `${rel} is ${st.size} bytes, more than the ${max} a staged copy takes` };
-		const chunks = [];
+		const chunks: Buffer[] = [];
 		let total = 0;
 		const b = Buffer.allocUnsafe(1 << 20);
 		for (;;) {
@@ -583,9 +607,9 @@ export const readIn = (repo, rel, { links = false, max = STAGE_MAX_FILE } = {}) 
 	} finally {
 		closeSync(fd);
 	}
-};
+}
 // The stage side (the Mac's alone): make the folders down to rel (a file in the way goes), then put what().
-const stagePut = (tree, rel, put) => {
+const stagePut = (tree: string, rel: string, put: (p: string) => void) => {
 	const parts = rel.split("/").filter((c) => c && c !== ".");
 	let d = tree;
 	for (const c of parts.slice(0, -1)) {
@@ -599,7 +623,7 @@ const stagePut = (tree, rel, put) => {
 	if (st && (st.isDirectory() || st.isSymbolicLink())) rmSync(p, { recursive: true, force: true });
 	put(p);
 };
-const stageWrite = (tree, rel, buf, exec) =>
+const stageWrite = (tree: string, rel: string, buf: Buffer, exec: boolean) =>
 	stagePut(tree, rel, (p) => {
 		const st = lstatSync(p, { throwIfNoEntry: false });
 		const mode = exec ? 0o755 : 0o644;
@@ -607,19 +631,20 @@ const stageWrite = (tree, rel, buf, exec) =>
 		writeFileSync(`${p}.safegit-tmp`, buf, { mode });
 		renameSync(`${p}.safegit-tmp`, p);
 	});
-const stageLink = (tree, rel, link) =>
+const stageLink = (tree: string, rel: string, link: string) =>
 	stagePut(tree, rel, (p) => {
 		const st = lstatSync(p, { throwIfNoEntry: false });
 		if (st?.isSymbolicLink() && readlinkSync(p) === link) return;
 		rmSync(p, { force: true });
 		symlinkSync(link, p);
 	});
-const stageDrop = (tree, rel) => rmSync(join(tree, ...rel.split("/").filter((c) => c && c !== ".")), { recursive: true, force: true });
+const stageDrop = (tree: string, rel: string) => rmSync(join(tree, ...rel.split("/").filter((c) => c && c !== ".")), { recursive: true, force: true });
 // Index entries (from the Mac-only index): [{ mode, sha, path }] or { why }.
-const indexOf = (run) => {
+type Entry = { mode: string; sha: string; path: string };
+const indexOf = (run: StageRun): Exclusive<{ entries: (Entry & { stage: string })[] } | Why> => {
 	const r = run(["ls-files", "-s", "-z"]);
 	if (r.status !== 0) return { why: `cannot read the index: ${(r.stderr ?? "").trim() || r.error?.message}` };
-	const out = [];
+	const out: (Entry & { stage: string })[] = [];
 	for (const rec of r.stdout.split("\0")) {
 		if (!rec) continue;
 		const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(rec);
@@ -628,20 +653,20 @@ const indexOf = (run) => {
 	}
 	return { entries: out };
 };
-const badEntries = (entries, where) =>
-	entries.flatMap((e) => {
+const badEntries = (entries: readonly Entry[], where: string) =>
+	entries.flatMap((e): Finding[] => {
 		if (e.mode === "160000") return [[e.path, `a gitlink in ${where}`]];
-		const n = gitName(e.path.split("/").pop());
+		const n = gitName(e.path.split("/").pop() ?? "");
 		return n === ".gitmodules" || n === ".gitattributes" ? [[e.path, `a ${n} in ${where}`]] : [];
 	});
-const linksWhy = (run, top) => {
+const linksWhy = (run: StageRun, top: string) => {
 	const ix = indexOf(run);
-	if (ix.why) return `refused: ${ix.why}`;
+	if (failed(ix)) return `refused: ${ix.why}`;
 	const found = badEntries(ix.entries, "the index");
 	if (run(["rev-parse", "-q", "--verify", "HEAD^{tree}"]).status === 0) {
 		const h = run(["ls-tree", "-r", "-z", "--full-tree", "HEAD"]);
 		if (h.status !== 0) return `refused: cannot read HEAD: ${(h.stderr ?? "").trim()}`;
-		found.push(...badEntries(h.stdout.split("\0").filter(Boolean).map((l) => {
+		found.push(...badEntries(h.stdout.split("\0").filter(Boolean).map((l): Entry => {
 			const tab = l.indexOf("\t");
 			const [mode, , sha] = l.slice(0, tab).split(" ");
 			return { mode, sha, path: l.slice(tab + 1) };
@@ -649,56 +674,56 @@ const linksWhy = (run, top) => {
 	}
 	return found.length ? stageRefusal(top, found) : undefined;
 };
-const stageRefusal = (top, all) =>
+const stageRefusal = (top: string, all: readonly Finding[]) =>
 	`refused: ${top} has ${all.slice(0, 6).map(([p, w]) => `${w} (${p})`).join("; ")}${all.length > 6 ? `; and ${all.length - 6} more` : ""}. ` +
 	"A submodule or attributes entry would have git read what the container wrote (BRIEF-safegit-5); the user removes it from the index (git rm --cached) and commits.";
 // Writing calls (a copy, or a commit) take the stage's lock: in this process a queue (stagedGitAsync), across processes
 // (the server, backup) a mkdir lock, stale after 10 minutes. History-only calls (log, show, rev-parse,
 // merge-base, bundle, diff --cached…) read only the Mac's .git and take none.
-const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const tryLock = (dir) => {
+const sleepMs = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const tryLock = (dir: string): (() => void) | undefined => {
 	const l = join(dir, "lock");
 	try {
 		mkdirSync(l);
 		return () => rmSync(l, { recursive: true, force: true });
 	} catch (e) {
-		if (e.code !== "EEXIST") throw e;
+		if (errCode(e) !== "EEXIST") throw e;
 		const st = lstatSync(l, { throwIfNoEntry: false });
 		if (st && Date.now() - st.mtimeMs > 600_000) rmSync(l, { recursive: true, force: true });
 		return undefined;
 	}
 };
 const LOCK_WAIT = 60_000;
-const lockSync = (dir) => {
+const lockSync = (dir: string) => {
 	for (const t = Date.now(); Date.now() - t < LOCK_WAIT; sleepMs(50)) {
 		const u = tryLock(dir);
 		if (u) return u;
 	}
 	throw new Error(`the git staging tree ${dir} is locked (${join(dir, "lock")})`);
 };
-const lockAsync = async (dir) => {
+const lockAsync = async (dir: string) => {
 	for (const t = Date.now(); Date.now() - t < LOCK_WAIT; await new Promise((ok) => setTimeout(ok, 50))) {
 		const u = tryLock(dir);
 		if (u) return u;
 	}
 	throw new Error(`the git staging tree ${dir} is locked (${join(dir, "lock")})`);
 };
-const queues = new Map(); // stage dir -> the tail of this process's writing calls on it
-const held = new Set(); // stage dirs a writing call in this process holds
-const lastKeys = new Map(); // stage tree -> Map(rel -> data lstat key), for status/diff syncs in this process
+const queues = new Map<string, Promise<void>>(); // stage dir -> the tail of this process's writing calls on it
+const held = new Set<string>(); // stage dirs a writing call in this process holds
+const lastKeys = new Map<string, Map<string, string>>(); // stage tree -> Map(rel -> data lstat key), for status/diff syncs in this process
 // Every regular file (and symlink, fifo…) below repo but .git: [rel], or { why }. No link followed, no .git entered.
-const walkData = (repo, limit = STAGE_MAX_WALK) => {
-	const out = [];
+const walkData = (repo: string, limit = STAGE_MAX_WALK): Exclusive<{ files: string[] } | Why> => {
+	const out: string[] = [];
 	let seen = 0;
 	const stack = [""];
-	while (stack.length) {
-		const rel = stack.pop();
+	let rel: string | undefined;
+	while ((rel = stack.pop()) !== undefined) {
 		let ents;
 		try {
 			ents = readdirSync(rel ? join(repo, rel) : repo, { withFileTypes: true });
 		} catch (e) {
-			if (rel && (e.code === "ENOENT" || e.code === "ENOTDIR")) continue; // gone since
-			return { why: `cannot read ${rel || repo} (${e.code ?? e.message})` };
+			if (rel && (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR")) continue; // gone since
+			return { why: `cannot read ${rel || repo} (${errCode(e) ?? errMessage(e)})` };
 		}
 		for (const e of ents) {
 			if (++seen > limit) return { why: `more than ${limit} entries below ${repo}` };
@@ -711,15 +736,15 @@ const walkData = (repo, limit = STAGE_MAX_WALK) => {
 	return { files: out };
 };
 // Everything in the stage tree that is not in keep (a Set of rel paths; their parent folders are kept): removed.
-const pruneStage = (tree, keep) => {
+const pruneStage = (tree: string, keep: ReadonlySet<string>) => {
 	const dirs = new Set([""]);
 	for (const k of keep) {
 		const p = k.split("/");
 		for (let i = 1; i < p.length; i++) dirs.add(p.slice(0, i).join("/"));
 	}
 	const stack = [""];
-	while (stack.length) {
-		const rel = stack.pop();
+	let rel: string | undefined;
+	while ((rel = stack.pop()) !== undefined) {
 		for (const e of readdirSync(rel ? join(tree, rel) : tree, { withFileTypes: true })) {
 			const r = rel ? `${rel}/${e.name}` : e.name;
 			if (e.isDirectory() && dirs.has(r)) stack.push(r);
@@ -745,34 +770,78 @@ const pruneStage = (tree, keep) => {
 //     the objects stay, harmless).
 // The prepare-commit-msg trailer hook isn't carried over: core.hooksPath=/dev/null kept it from ever running on a staged
 // commit (it names jobs, and the log shell's commits are not a job's).
+// A staged call's context (stageCtx): the repo, its git dir (gd: the stage's own for a data repo, whose own .git is src),
+// the staging tree, git's argv and env (env: syncIn points a writing call's new objects at a folder of their own; base
+// is the env before that).
+type RunOpts = Omit<SpawnSyncOptions, "encoding">;
+interface StageRun {
+	(a: readonly string[], o?: RunOpts): SpawnSyncReturns<string>;
+	(a: readonly string[], o: SpawnSyncOptions): SpawnSyncReturns<string | Buffer>;
+}
+interface StageCtx {
+	repo: string;
+	gd: string;
+	src: string;
+	data: boolean;
+	dir: string;
+	tree: string;
+	env: NodeJS.ProcessEnv;
+	base: NodeJS.ProcessEnv;
+	argv: (a: readonly string[]) => string[];
+	run: StageRun;
+	writes: boolean;
+	locks: boolean;
+}
+// stageCopy's result: the context plus what was copied (rel -> blob id), for stageFinish.
+type Prep = StageCtx & { copied: Map<string, string>; verify?: "index"; note?: string };
+// What syncIn copied: HEAD's text and the index's hash; for a writing call also every ref's sha and the call's own
+// object folder (WriteSnap: what syncOut carries back).
+type Snap = { head: string; index: string; refs?: Map<string, string>; fresh?: string };
+type WriteSnap = Snap & { refs: Map<string, string>; fresh: string };
+const isWriteSnap = (s: Snap | undefined): s is WriteSnap => !!s?.refs && !!s.fresh;
+// stagedGit's result, as spawnSync's (stdout a Buffer only for encoding "buffer"); why when refused.
+export type StagedResult<Out = string> = { status: number; stdout: Out; stderr: string; why?: string };
+// stagedGit's options (see stagedGit).
+export type StageOpts = {
+	copy?: "none" | "named" | "tracked" | "all";
+	paths?: readonly string[];
+	verify?: "index";
+	expect?: ReadonlyMap<string, string>;
+	timeout?: number;
+	maxBuffer?: number;
+	input?: string;
+	home?: string;
+	root?: string;
+	data?: boolean;
+};
 const LOOSE_DIR = /^[0-9a-f]{2}$/;
 const LOOSE = /^[0-9a-f]{38}(?:[0-9a-f]{24})?$/;
 const PACK_FILE = /^pack-(?:[0-9a-f]{40}|[0-9a-f]{64})\.(pack|rev|idx)$/;
 const REF_TEXT = /^(?:([0-9a-f]{40}|[0-9a-f]{64})|ref: (refs\/[^\s]+))\n?$/;
 const REF_PART = /^[\w.+@-]+$/;
 // A regular file at p, opened without following a symlink: its bytes, null if not there; throws if not plain.
-const plainBytes = (p, max = STAGE_MAX_FILE * 16) => {
-	let fd;
+const plainBytes = (p: string, max = STAGE_MAX_FILE * 16): Buffer | null => {
+	let fd: number;
 	try {
 		fd = openSync(p, fsc.O_RDONLY | fsc.O_NOFOLLOW | (fsc.O_NONBLOCK ?? 0));
 	} catch (e) {
-		if (e.code === "ENOENT") return null;
-		throw new Error(`${p}: ${e.code === "ELOOP" ? "a symlink (refused)" : e.code ?? e.message}`);
+		if (errCode(e) === "ENOENT") return null;
+		throw new Error(`${p}: ${errCode(e) === "ELOOP" ? "a symlink (refused)" : errCode(e) ?? errMessage(e)}`);
 	}
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile()) throw new Error(`${p} is not a regular file`);
 		if (st.size > max) throw new Error(`${p} is ${st.size} bytes, more than ${max}`);
-		const chunks = [];
+		const chunks: Buffer[] = [];
 		const b = Buffer.allocUnsafe(1 << 20);
-		for (let n; (n = readSync(fd, b, 0, b.length, null)); ) chunks.push(Buffer.from(b.subarray(0, n)));
+		for (let n: number; (n = readSync(fd, b, 0, b.length, null)); ) chunks.push(Buffer.from(b.subarray(0, n)));
 		return Buffer.concat(chunks);
 	} finally {
 		closeSync(fd);
 	}
 };
 // Copy the regular file src to dst (no symlink followed at src; written to a temp name beside dst, then renamed).
-const copyPlain = (src, dst, mode = 0o444) => {
+const copyPlain = (src: string, dst: string, mode = 0o444) => {
 	const fd = openSync(src, fsc.O_RDONLY | fsc.O_NOFOLLOW | (fsc.O_NONBLOCK ?? 0));
 	const tmp = `${dst}.safegit-${process.pid}-${Math.random().toString(36).slice(2)}`;
 	try {
@@ -780,7 +849,7 @@ const copyPlain = (src, dst, mode = 0o444) => {
 		const out = openSync(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL, mode);
 		try {
 			const b = Buffer.allocUnsafe(1 << 20);
-			for (let n; (n = readSync(fd, b, 0, b.length, null)); ) for (let o = 0; o < n; ) o += writeSync(out, b, o, n - o);
+			for (let n: number; (n = readSync(fd, b, 0, b.length, null)); ) for (let o = 0; o < n; ) o += writeSync(out, b, o, n - o);
 		} finally {
 			closeSync(out);
 		}
@@ -793,7 +862,7 @@ const copyPlain = (src, dst, mode = 0o444) => {
 	}
 };
 // A folder that must be a real folder (no symlink): its entries, or [] when it isn't there.
-const realDirents = (p) => {
+const realDirents = (p: string) => {
 	const st = lstatSync(p, { throwIfNoEntry: false });
 	if (!st) return [];
 	if (!st.isDirectory()) throw new Error(`${p} is not a real folder`);
@@ -804,11 +873,11 @@ const realDirents = (p) => {
 // instead of copy (dst's side of the stage's own new objects). mirror: dst ends with exactly src's objects (one src
 // lacks, e.g. pruned by a gc there, goes: git writes no object it finds already, so the stage must never hold one the
 // data repo lacks, or a commit would leave the data repo without it).
-const syncObjects = (srcGd, dstGd, { srcObjects = join(srcGd, "objects"), move = false, mirror = false } = {}) => {
+const syncObjects = (srcObjects: string, dstGd: string, { move = false, mirror = false }: { move?: boolean; mirror?: boolean } = {}) => {
 	const doo = join(dstGd, "objects");
 	mkdirSync(join(doo, "pack"), { recursive: true });
 	let n = 0;
-	const srcDirs = new Set();
+	const srcDirs = new Set<string>();
 	for (const e of realDirents(srcObjects)) {
 		if (!e.isDirectory() || !(LOOSE_DIR.test(e.name) || e.name === "pack")) continue;
 		srcDirs.add(e.name);
@@ -820,11 +889,11 @@ const syncObjects = (srcGd, dstGd, { srcObjects = join(srcGd, "objects"), move =
 		if (mirror) {
 			const names = new Set(all.map((f) => f.name));
 			// A pack's .idx first, so git never sees an .idx whose .pack is gone.
-			for (const h of [...have].sort((a, b) => b.endsWith(".idx") - a.endsWith(".idx"))) if (!names.has(h)) rmSync(join(dd, h), { force: true });
+			for (const h of [...have].sort((a, b) => Number(b.endsWith(".idx")) - Number(a.endsWith(".idx")))) if (!names.has(h)) rmSync(join(dd, h), { force: true });
 		}
 		const ents = all.filter((f) => !have.has(f.name));
 		// A pack's .idx last: git finds a pack by its .idx, so the .pack is there by then.
-		ents.sort((a, b) => a.name.endsWith(".idx") - b.name.endsWith(".idx"));
+		ents.sort((a, b) => Number(a.name.endsWith(".idx")) - Number(b.name.endsWith(".idx")));
 		for (const f of ents) {
 			if (e.name === "pack" && f.name.endsWith(".idx") && !have.has(f.name.replace(/\.idx$/, ".pack")) && !existsSync(join(dd, f.name.replace(/\.idx$/, ".pack")))) continue;
 			if (move) renameSync(join(sd, f.name), join(dd, f.name));
@@ -838,11 +907,11 @@ const syncObjects = (srcGd, dstGd, { srcObjects = join(srcGd, "objects"), move =
 };
 // Every loose ref below gd/refs: Map(name -> text). A name that isn't a plain ref, or text that isn't a sha or a
 // symbolic ref, refuses (throws).
-const looseRefs = (gd) => {
-	const out = new Map();
+const looseRefs = (gd: string) => {
+	const out = new Map<string, string>();
 	const stack = ["refs"];
-	while (stack.length) {
-		const rel = stack.pop();
+	let rel: string | undefined;
+	while ((rel = stack.pop()) !== undefined) {
 		for (const e of realDirents(join(gd, rel))) {
 			const r = `${rel}/${e.name}`;
 			if (!REF_PART.test(e.name) || e.name.endsWith(".lock") || e.name.startsWith(".")) {
@@ -861,7 +930,7 @@ const looseRefs = (gd) => {
 	return out;
 };
 // The sha a ref has in gd, read by fs (loose, else packed-refs): or null.
-const refIn = (gd, name) => {
+const refIn = (gd: string, name: string): string | null => {
 	const loose = plainBytes(join(gd, ...name.split("/")), 4096)?.toString("utf8");
 	if (loose != null) return REF_TEXT.exec(loose)?.[1] ?? null;
 	const packed = plainBytes(join(gd, "packed-refs"))?.toString("utf8") ?? "";
@@ -872,7 +941,7 @@ const refIn = (gd, name) => {
 	return null;
 };
 // The stage git dir's own config: the only repo config staged git reads.
-const syncConfig = (dstGd, sha256) => {
+const syncConfig = (dstGd: string, sha256: boolean) => {
 	const darwin = process.platform === "darwin";
 	const body =
 		"# Written by workers/safegit.ts syncConfig (BRIEF-safegit-7): a data repo's staged git dir. Nothing here comes from the data repo.\n" +
@@ -886,8 +955,8 @@ const syncConfig = (dstGd, sha256) => {
 		renameSync(`${p}.tmp`, p);
 	}
 };
-const bytesHash = (b) => (b == null ? "-" : createHash("sha256").update(b).digest("hex"));
-const writeIfChanged = (p, b) => {
+const bytesHash = (b: Buffer | null) => (b == null ? "-" : createHash("sha256").update(b).digest("hex"));
+const writeIfChanged = (p: string, b: Buffer | null) => {
 	if (b == null) return rmSync(p, { force: true });
 	const have = plainBytes(p);
 	if (have && have.equals(b)) return;
@@ -895,7 +964,7 @@ const writeIfChanged = (p, b) => {
 	renameSync(`${p}.safegit-tmp`, p);
 };
 // Copy the data repo's git state into the stage git dir. Returns { snap } (what was copied, for syncOut) or { why }.
-export const syncIn = (ctx) => {
+export const syncIn = (ctx: StageCtx): Exclusive<{ snap: Snap } | Why> => {
 	const { src, gd } = ctx;
 	try {
 		for (const no of ["reftable", "commondir"])
@@ -908,7 +977,7 @@ export const syncIn = (ctx) => {
 		const shas = [head.toString("utf8"), ...refs.values(), packed?.toString("utf8").slice(0, 200) ?? ""].join("\n");
 		const sha256 = /(^|[^0-9a-f])[0-9a-f]{64}([^0-9a-f]|$)/.test(shas);
 		syncConfig(gd, sha256);
-		syncObjects(src, gd, { mirror: true });
+		syncObjects(join(src, "objects"), gd, { mirror: true });
 		// The refs: mirrored exactly (one the data repo dropped goes here too).
 		const have = looseRefs(gd);
 		for (const [name, text] of refs) writeIfChanged(join(gd, ...name.split("/")), (mkdirSync(dirname(join(gd, ...name.split("/"))), { recursive: true }), Buffer.from(text)));
@@ -918,7 +987,7 @@ export const syncIn = (ctx) => {
 		writeIfChanged(join(gd, "HEAD"), head);
 		const index = plainBytes(join(src, "index"));
 		writeIfChanged(join(gd, "index"), index);
-		const snap = { head: head.toString("utf8"), index: bytesHash(index) };
+		const snap: Snap = { head: head.toString("utf8"), index: bytesHash(index) };
 		if (ctx.writes) {
 			snap.refs = refMap(ctx.run);
 			// What the call writes goes to an object folder of its own (the stage's objects an alternate), so syncOut
@@ -929,22 +998,27 @@ export const syncIn = (ctx) => {
 		}
 		return { snap };
 	} catch (e) {
-		return { why: `refused: syncing ${src} into the staging git dir failed: ${e.message}` };
+		return { why: `refused: syncing ${src} into the staging git dir failed: ${errMessage(e)}` };
 	}
 };
-const refMap = (run) => {
+const refMap = (run: StageRun) => {
 	const r = run(["for-each-ref", "--format=%(refname) %(objectname)"]);
 	if (r.status !== 0) throw new Error(`for-each-ref: ${(r.stderr ?? "").trim()}`);
-	return new Map(r.stdout.split("\n").filter(Boolean).map((l) => l.split(" ")));
+	return new Map(
+		r.stdout.split("\n").filter(Boolean).map((l): [string, string] => {
+			const [name, sha] = l.split(" ");
+			return [name, sha];
+		}),
+	);
 };
 // git's lock protocol on the data repo: <p>.lock O_EXCL, check, write, rename. check() returns why not, or undefined.
-const lockedWrite = (p, bytes, check) => {
+const lockedWrite = (p: string, bytes: Buffer, check: () => string | undefined): string | undefined => {
 	const lock = `${p}.lock`;
-	let fd;
+	let fd: number | undefined;
 	try {
 		fd = openSync(lock, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, 0o644);
 	} catch (e) {
-		return e.code === "EEXIST" ? `${lock} exists (another git is writing it)` : `${lock}: ${e.code ?? e.message}`;
+		return errCode(e) === "EEXIST" ? `${lock} exists (another git is writing it)` : `${lock}: ${errCode(e) ?? errMessage(e)}`;
 	}
 	try {
 		const why = check();
@@ -954,25 +1028,25 @@ const lockedWrite = (p, bytes, check) => {
 		fd = undefined;
 		renameSync(lock, p);
 	} catch (e) {
-		return `${p}: ${e.message}`;
+		return `${p}: ${errMessage(e)}`;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
 		rmSync(lock, { force: true });
 	}
 };
 // The call's own object folder goes (syncOut, or a call that stopped before it).
-const endSync = (ctx, snap) => {
+const endSync = (ctx: StageCtx, snap: Snap | undefined) => {
 	if (snap?.fresh) rmSync(snap.fresh, { recursive: true, force: true });
 	if (ctx.base) ctx.env = ctx.base;
 };
 // After a writing call: what git changed in the stage git dir goes back to the data repo's .git. res: the call's result.
-export const syncOut = (ctx, snap, res) => {
+export const syncOut = <O>(ctx: StageCtx, snap: WriteSnap, res: StagedResult<O>): StagedResult<O> => {
 	const { src, gd } = ctx;
-	const fails = [];
+	const fails: unknown[] = [];
 	try {
 		// 1. The objects the call wrote (its own folder): into the data repo, then into the stage's.
-		syncObjects(null, src, { srcObjects: snap.fresh });
-		syncObjects(null, gd, { srcObjects: snap.fresh, move: true });
+		syncObjects(snap.fresh, src);
+		syncObjects(snap.fresh, gd, { move: true });
 		// 2. The index.
 		const index = plainBytes(join(gd, "index"));
 		if (bytesHash(index) !== snap.index && index) {
@@ -1000,7 +1074,7 @@ export const syncOut = (ctx, snap, res) => {
 			if (why) fails.push(why);
 		}
 	} catch (e) {
-		fails.push(e.message);
+		fails.push(errMessage(e));
 	}
 	endSync(ctx, snap);
 	if (!fails.length) return res;
@@ -1016,11 +1090,13 @@ export const syncOut = (ctx, snap, res) => {
 //   paths, verify ("index": after the run, the index holds exactly the copied blobs, else they are reset and it fails),
 //   timeout, maxBuffer, input, home (for the writable roots), root (the staging root).
 // Returns { status, stdout, stderr, note? } as spawnSync, or { status: 1, why, stdout: "", stderr: why } when refused.
-export const stagedGit = (repoIn, args, opts = {}) => {
+export function stagedGit(repoIn: string, args: readonly string[], opts: StageOpts & { encoding: "buffer" }): StagedResult<string | Buffer>;
+export function stagedGit(repoIn: string, args: readonly string[], opts?: StageOpts): StagedResult;
+export function stagedGit(repoIn: string, args: readonly string[], opts: StageOpts & { encoding?: "buffer" } = {}): StagedResult<string | Buffer> {
 	const ctx = stageCtx(repoIn, args, opts);
-	if (ctx.why) return refused(ctx.why);
+	if (failed(ctx)) return refused(ctx.why);
 	let unlock = () => {};
-	let sync;
+	let sync: SyncIn | undefined;
 	try {
 		if (ctx.locks) {
 			if (held.has(ctx.dir)) return refused(`refused: the git staging tree ${ctx.dir} is busy with another call in this process`);
@@ -1030,29 +1106,31 @@ export const stagedGit = (repoIn, args, opts = {}) => {
 		sync = ctx.data ? syncIn(ctx) : {};
 		if (sync.why) return refused(sync.why);
 		const prep = stageCopy(ctx, opts);
-		if (prep.why) return refused(prep.why);
+		if (failed(prep)) return refused(prep.why);
 		// encoding "buffer" (a blob's bytes for a revert): stdout a Buffer, stderr still text.
 		const r = ctx.run(args, { timeout: opts.timeout ?? 120_000, maxBuffer: opts.maxBuffer ?? 256 << 20, input: opts.input, ...(opts.encoding && { encoding: opts.encoding }) });
 		const err = Buffer.isBuffer(r.stderr) ? r.stderr.toString("utf8") : r.stderr;
 		const res = stageFinish(prep, { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: (err ?? "") || (r.error ? r.error.message : "") });
-		return ctx.data && ctx.writes ? syncOut(ctx, sync.snap, res) : res;
+		// A data repo's writing call: syncIn took a WriteSnap (it returns one or { why }).
+		return ctx.data && ctx.writes && isWriteSnap(sync.snap) ? syncOut(ctx, sync.snap, res) : res;
 	} catch (e) {
-		return refused(`refused: ${e.message}`);
+		return refused(`refused: ${errMessage(e)}`);
 	} finally {
 		endSync(ctx, sync?.snap);
 		if (ctx.locks) held.delete(ctx.dir);
 		unlock();
 	}
-};
-const refused = (why) => ({ status: 1, why, stdout: "", stderr: why });
+}
+type SyncIn = Exclusive<{ snap: Snap } | Why | Record<never, never>>;
+const refused = (why: string) => ({ status: 1, why, stdout: "", stderr: why });
 // The same, git itself run by execFile (the copy and checks are synchronous, git is not): a Promise of the same shape.
-export const stagedGitAsync = async (repoIn, args, opts = {}) => {
+export const stagedGitAsync = async (repoIn: string, args: readonly string[], opts: StageOpts = {}): Promise<StagedResult> => {
 	const ctx = stageCtx(repoIn, args, opts);
-	if (ctx.why) return refused(ctx.why);
+	if (failed(ctx)) return refused(ctx.why);
 	if (!ctx.locks) return stageRunAsync(ctx, args, opts);
 	const prev = queues.get(ctx.dir) ?? Promise.resolve();
-	let done;
-	const mine = new Promise((ok) => (done = ok));
+	let done = () => {}; // set by the executor below, which runs at once
+	const mine = new Promise<void>((ok) => (done = ok));
 	queues.set(ctx.dir, mine);
 	await prev;
 	let unlock = () => {};
@@ -1061,7 +1139,7 @@ export const stagedGitAsync = async (repoIn, args, opts = {}) => {
 		held.add(ctx.dir);
 		return await stageRunAsync(ctx, args, opts);
 	} catch (e) {
-		return refused(`refused: ${e.message}`);
+		return refused(`refused: ${errMessage(e)}`);
 	} finally {
 		held.delete(ctx.dir);
 		unlock();
@@ -1069,42 +1147,42 @@ export const stagedGitAsync = async (repoIn, args, opts = {}) => {
 		if (queues.get(ctx.dir) === mine) queues.delete(ctx.dir);
 	}
 };
-const stageRunAsync = async (ctx, args, opts) => {
-	let sync;
+const stageRunAsync = async (ctx: StageCtx, args: readonly string[], opts: StageOpts): Promise<StagedResult> => {
+	let sync: SyncIn | undefined;
 	try {
 		sync = ctx.data ? syncIn(ctx) : {};
 		if (sync.why) return refused(sync.why);
 		const prep = stageCopy(ctx, opts);
-		if (prep.why) return refused(prep.why);
+		if (failed(prep)) return refused(prep.why);
 		const { execFile } = await import("node:child_process");
-		const r = await new Promise((done) =>
+		const r = await new Promise<StagedResult>((done) =>
 			execFile("git", ctx.argv(args), { cwd: ctx.tree, env: ctx.env, timeout: opts.timeout ?? 120_000, maxBuffer: opts.maxBuffer ?? 256 << 20, encoding: "utf8" }, (e, stdout, stderr) =>
 				done({ status: e ? (typeof e.code === "number" ? e.code : 1) : 0, stdout: stdout ?? "", stderr: (stderr ?? "") || (e && typeof e.code !== "number" ? e.message : "") }),
 			),
 		);
 		const res = stageFinish(prep, r);
-		return ctx.data && ctx.writes ? syncOut(ctx, sync.snap, res) : res;
+		return ctx.data && ctx.writes && isWriteSnap(sync.snap) ? syncOut(ctx, sync.snap, res) : res;
 	} catch (e) {
-		return refused(`refused: ${e.message}`);
+		return refused(`refused: ${errMessage(e)}`);
 	} finally {
 		endSync(ctx, sync?.snap);
 	}
 };
 // The context of a call: the guard, the repo's own git dir, the staging tree, git's argv and env. { why } if refused.
-const stageCtx = (repoIn, args, opts) => {
+const stageCtx = (repoIn: string, args: readonly string[], opts: StageOpts): StageCtx | Why => {
 	const home = opts.home ?? homedir();
 	const root = opts.root ?? stageRoot();
 	const g = stageGuard(root, [], home);
 	if (g) return { why: g };
 	const repo = real(resolve(repoIn));
 	const gdr = gitDirOf(repo, home);
-	if (gdr.why) return { why: `refused: ${gdr.why}` };
+	if (failed(gdr)) return { why: `refused: ${gdr.why}` };
 	const dir = stageOf(repo, root);
 	const tree = join(dir, "tree");
 	try {
 		mkdirSync(tree, { recursive: true, mode: 0o700 });
 	} catch (e) {
-		return { why: `refused: cannot make the staging tree ${tree}: ${e.message}` };
+		return { why: `refused: cannot make the staging tree ${tree}: ${errMessage(e)}` };
 	}
 	const env = safeEnv({ GIT_CONFIG_GLOBAL: stageConfig(root) });
 	// A data repo's git dir is the stage's own (syncIn/syncOut); ~/Code/log's (no container writes any
@@ -1112,17 +1190,21 @@ const stageCtx = (repoIn, args, opts) => {
 	// opts.data: run as a data repo anyway (scripts/memory-rows.ts over the old memory repo, no longer a data root).
 	const data = opts.data === true || dataRoots(home).some((d) => real(resolve(d)) === repo);
 	const gd = data ? join(dir, "git") : gdr.gd;
-	const argv = (a) => [...HARD_FLAGS, "-c", "core.attributesFile=/dev/null", "-c", "advice.graftFileDeprecated=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", `--git-dir=${gd}`, `--work-tree=${tree}`, ...a];
-	const run = (a, o = {}) => spawnSync("git", argv(a), { cwd: tree, env: ctx.env, encoding: "utf8", maxBuffer: 256 << 20, timeout: 120_000, ...o });
+	const argv = (a: readonly string[]) => [...HARD_FLAGS, "-c", "core.attributesFile=/dev/null", "-c", "advice.graftFileDeprecated=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", `--git-dir=${gd}`, `--work-tree=${tree}`, ...a];
+	function run(a: readonly string[], o?: RunOpts): SpawnSyncReturns<string>;
+	function run(a: readonly string[], o: SpawnSyncOptions): SpawnSyncReturns<string | Buffer>;
+	function run(a: readonly string[], o: SpawnSyncOptions = {}) {
+		return spawnSync("git", argv(a), { cwd: tree, env: ctx.env, encoding: "utf8", maxBuffer: 256 << 20, timeout: 120_000, ...o });
+	}
 	const writes = (opts.copy ?? "none") !== "none" || ["commit", "add", "reset", "rm", "mv", "status", "update-index"].includes(args[0]);
-	const ctx = { repo, gd, src: gdr.gd, data, dir, tree, env, base: env, argv, run, writes, locks: writes || data };
+	const ctx: StageCtx = { repo, gd, src: gdr.gd, data, dir, tree, env, base: env, argv, run, writes, locks: writes || data };
 	return ctx;
 };
 // The index and HEAD check, kept 5 s for history-only calls while the index, HEAD and refs are as they were.
-const linksSeen = new Map();
-const linksCached = (ctx) => {
+const linksSeen = new Map<string, { key: string; at: number; why: string | undefined }>();
+const linksCached = (ctx: StageCtx) => {
 	if (ctx.writes) return linksWhy(ctx.run, ctx.repo);
-	const st = (p) => {
+	const st = (p: string) => {
 		const x = lstatSync(join(ctx.gd, p), { throwIfNoEntry: false });
 		return x ? `${x.ino}:${x.size}:${x.mtimeMs}` : "-";
 	};
@@ -1139,22 +1221,22 @@ const linksCached = (ctx) => {
 	return why;
 };
 // Copies what opts.copy asks for into the staging tree (the call holds the stage's lock when it copies). { why } if refused.
-const stageCopy = (ctx, opts) => {
+const stageCopy = (ctx: StageCtx, opts: StageOpts): Prep | Why => {
 	const { repo, tree, run } = ctx;
-	const fail = (why) => ({ why });
+	const fail = (why: string): Why => ({ why });
 	try {
 		const lw = linksCached(ctx);
 		if (lw) return fail(lw);
 		const copy = opts.copy ?? "none";
-		const copied = new Map(); // rel -> blob id
+		const copied = new Map<string, string>(); // rel -> blob id
 		const algo = copy !== "none" && run(["rev-parse", "--show-object-format"]).stdout?.trim() === "sha256" ? "sha256" : "sha1";
-		let note;
+		let note: string | undefined;
 		if (copy === "named") {
 			for (const rel of opts.paths ?? []) {
 				const rp = relParts(rel);
-				if (rp.why) return fail(`refused: ${rp.why}`);
+				if (failed(rp)) return fail(`refused: ${rp.why}`);
 				const r = readIn(repo, rel);
-				if (r.why) return fail(`refused: ${r.why}`);
+				if (failed(r)) return fail(`refused: ${r.why}`);
 				// Opts.expect (rel -> a treeHashes key, "-" for gone): the copy must be what was hashed.
 				if (opts.expect?.has(rel) && opts.expect.get(rel) !== (r.gone ? "-" : fileKey(r))) return fail(`refused: ${rel} changed since it was hashed (${r.gone ? "gone now" : "other bytes now"})`);
 				const clean = rp.parts.join("/");
@@ -1166,13 +1248,13 @@ const stageCopy = (ctx, opts) => {
 			}
 		} else if (copy === "tracked" || copy === "all") {
 			const ix = indexOf(run);
-			if (ix.why) return fail(`refused: ${ix.why}`);
-			const keys = lastKeys.get(tree) ?? new Map();
-			const keep = new Set();
+			if (failed(ix)) return fail(`refused: ${ix.why}`);
+			const keys = lastKeys.get(tree) ?? new Map<string, string>();
+			const keep = new Set<string>();
 			for (const e of ix.entries) {
 				if (keep.has(e.path)) continue; // a conflicted path's stages
 				const r = readIn(repo, e.path, { links: e.mode === "120000" });
-				if (r.why) {
+				if (failed(r)) {
 					if (copy === "tracked") return fail(`refused: ${r.why}`);
 					keys.delete(e.path);
 					stageDrop(tree, e.path);
@@ -1193,7 +1275,7 @@ const stageCopy = (ctx, opts) => {
 			}
 			if (copy === "all") {
 				const w = walkData(repo);
-				if (w.why) return fail(`refused: ${w.why}`);
+				if (failed(w)) return fail(`refused: ${w.why}`);
 				let n = 0;
 				for (const f of w.files) {
 					if (keep.has(f)) continue;
@@ -1201,7 +1283,7 @@ const stageCopy = (ctx, opts) => {
 						note = `(safegit: more than ${STAGE_MAX_UNTRACKED} untracked files; the rest are not shown)`;
 						break;
 					}
-					const base = gitName(f.split("/").pop());
+					const base = gitName(f.split("/").pop() ?? "");
 					if (base === ".gitignore") {
 						const r = readIn(repo, f, { max: 1 << 20 });
 						if (r.buf) stageWrite(tree, f, r.buf, false);
@@ -1215,17 +1297,17 @@ const stageCopy = (ctx, opts) => {
 		} else if (copy !== "none") return fail(`stagedGit: copy ${copy}?`);
 		return { ...ctx, copied, verify: opts.verify, note };
 	} catch (e) {
-		return fail(`refused: staging ${repo} failed: ${e.message}`);
+		return fail(`refused: staging ${repo} failed: ${errMessage(e)}`);
 	}
 };
-const stageFinish = (prep, res) => {
+const stageFinish = <O>(prep: Prep, res: StagedResult<O>): StagedResult<O> => {
 	const out = { ...res };
 	if (prep.note) out.stderr = `${out.stderr}${out.stderr ? "\n" : ""}${prep.note}`;
 	if (!prep.writes) return out;
 	// After any run: still no gitlink, .gitmodules or .gitattributes in the index (nothing in the stage can make one;
 	// this is the second lock on the door). One an add made is taken back out.
 	const lw = linksWhy(prep.run, prep.repo);
-	const wrong = [];
+	const wrong: string[] = [];
 	if (prep.verify === "index" && prep.copied.size) {
 		const ix = indexOf(prep.run);
 		const at = new Map((ix.entries ?? []).map((e) => [e.path, e.sha]));
@@ -1260,7 +1342,7 @@ const stageFinish = (prep, res) => {
 // landTargetWhy: why the Mac's git may not check out, merge or reset into repo's work tree (a data repo, or any tree a
 // container writes, or a contained job's folders), or undefined. landJob and makeWorktree refuse such a repo first, and
 // the mount lint (workers/mountlint-check.ts) calls this on every tree a container mounts read-write.
-export const landTargetWhy = (repo, home = homedir()) => {
+export const landTargetWhy = (repo: string | null | undefined, home = homedir()) => {
 	if (!repo) return "no repo";
 	const d = dataRootOf(repo, home);
 	if (d) return `${d.root} is a data repo (a tree the log shell and data-repo jobs write): no Mac git checks out, merges or resets there; its jobs commit through stagedGit (BRIEF-safegit-9)`;
@@ -1277,14 +1359,14 @@ export const landTargetWhy = (repo, home = homedir()) => {
 // symlink, never entered); a fifo, socket or device "o"; a file that changed or went while it was read "?" (landData
 // refuses to commit then). A folder that goes mid-walk refuses the walk. A name
 // the Mac's disk opens as .git, .gitmodules or .gitattributes is "g" (never entered, never committed). { files } or { why }.
-const fileKey = (x) => `f${x.exec ? "x" : ""}:${createHash("sha256").update(x.buf).digest("hex")}`;
-export const treeHashes = (root, rel = "", { limit = STAGE_MAX_WALK } = {}) => {
-	const files = new Map();
+const fileKey = (x: FileRead) => `f${x.exec ? "x" : ""}:${createHash("sha256").update(x.buf).digest("hex")}`;
+export const treeHashes = (root: string, rel = "", { limit = STAGE_MAX_WALK }: { limit?: number } = {}): Exclusive<{ files: Map<string, string> } | Why> => {
+	const files = new Map<string, string>();
 	let seen = 0;
 	const stack = [rel];
-	while (stack.length) {
-		const d = stack.pop();
-		let ents;
+	let d: string | undefined;
+	while ((d = stack.pop()) !== undefined) {
+		let ents: Dirent[];
 		try {
 			// Every folder down to d a real one (a symlink swapped in: refused, never listed through).
 			const c = d ? chain(root, [...d.split("/"), "x"]) : { ids: [] };
@@ -1293,8 +1375,8 @@ export const treeHashes = (root, rel = "", { limit = STAGE_MAX_WALK } = {}) => {
 			if (c.gone) return { why: d === rel ? `${join(root, d)} is not a folder` : `${d} went while it was read` };
 			ents = readdirSync(d ? join(root, ...d.split("/")) : root, { withFileTypes: true });
 		} catch (e) {
-			if (d !== rel && (e.code === "ENOENT" || e.code === "ENOTDIR")) continue;
-			return { why: `cannot read ${join(root, d)} (${e.code ?? e.message})` };
+			if (d !== rel && (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR")) continue;
+			return { why: `cannot read ${join(root, d)} (${errCode(e) ?? errMessage(e)})` };
 		}
 		for (const e of ents) {
 			if (++seen > limit) return { why: `more than ${limit} entries below ${join(root, rel)}` };
@@ -1318,9 +1400,9 @@ export const treeHashes = (root, rel = "", { limit = STAGE_MAX_WALK } = {}) => {
 };
 // What changed between two treeHashes maps: { commit: [path] (regular files added, changed or gone), left: [[path, why]] (a
 // symlink, a .git name, something not a regular file: never committed) }.
-export const changedPaths = (before, after) => {
-	const commit = [];
-	const left = [];
+export const changedPaths = (before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>) => {
+	const commit: string[] = [];
+	const left: Finding[] = [];
 	for (const p of new Set([...before.keys(), ...after.keys()])) {
 		const a = before.get(p);
 		const b = after.get(p);
@@ -1336,12 +1418,13 @@ export const changedPaths = (before, after) => {
 // One commit of rels (paths relative to the data repo's top, regular files or gone) in the data repo, through stagedGit:
 // add (their bytes copied into the staging tree, the index checked to hold exactly them), then a commit of just those
 // paths (--only), message as given. A path already as HEAD has it is skipped. { ok, commit, paths } | { ok: false, why }.
-const nulSpecs = (paths) => paths.map((p) => `:(literal)${p}\0`).join("");
+const nulSpecs = (paths: readonly string[]) => paths.map((p) => `:(literal)${p}\0`).join("");
 //   opts.expect: Map(rel -> treeHashes key, "-" gone): each copy must match it, else nothing is committed.
-export const dataCommit = (repoIn, rels, message, opts = {}) => {
+export type DataCommit = Exclusive<{ ok: true; commit?: string; paths: string[] } | { ok: false; why: string }>;
+export const dataCommit = (repoIn: string, rels: readonly string[], message: string, opts: StageOpts = {}): DataCommit => {
 	const repo = real(resolve(repoIn));
-	const run = (args, o) => stagedGit(repo, args, { ...opts, ...o });
-	const fail = (r, what) => ({ ok: false, why: `${what}: ${(r.why ?? r.stderr ?? "").trim().split("\n").slice(-1)[0] || `exit ${r.status}`}` });
+	const run = (args: readonly string[], o: StageOpts) => stagedGit(repo, args, { ...opts, ...o });
+	const fail = (r: StagedResult, what: string): DataCommit => ({ ok: false, why: `${what}: ${(r.why ?? r.stderr ?? "").trim().split("\n").slice(-1)[0] || `exit ${r.status}`}` });
 	if (!rels.length) return { ok: true, paths: [] };
 	const ls = run(["ls-files", "-z"], { copy: "none" });
 	if (ls.status !== 0) return fail(ls, "reading the index");
@@ -1368,7 +1451,7 @@ export const dataCommit = (repoIn, rels, message, opts = {}) => {
 
 // The user's identity, read once from ~/.gitconfig alone (a Mac file), passed back as -c: the land's rebase commits with
 // it. And core.excludesFile (a Mac path), so a status in main's checkout still ignores what ~/.gitconfig ignores.
-let identity;
+let identity: string[] | undefined;
 const IDENTITY = () => {
 	if (identity) return identity;
 	identity = [];
@@ -1385,7 +1468,7 @@ const IDENTITY = () => {
 // <home>/contained/). git() refuses one ({ ok: false }, err naming it) unless opts.unsealed (makeJobRepo, at set time,
 // before any container exists). The one way in is fetchFromJob's upload-pack, whose GIT_OBJECT_DIRECTORY is the job's
 // objects/ (the pack protocol into a Mac-made repo, every object hashed).
-const real = (p) => {
+const real = (p: string): string => {
 	try {
 		return realpathSync(p);
 	} catch {
@@ -1395,7 +1478,7 @@ const real = (p) => {
 	}
 };
 export const sealedRoots = () => [worktreeRoot(), join(logHome(), "contained")].map((p) => real(resolve(p)));
-export const sealed = (p) => {
+export const sealed = (p: unknown) => {
 	if (!p) return false;
 	const r = real(resolve(String(p)));
 	return sealedRoots().some((root) => r === root || r.startsWith(root.endsWith(sep) ? root : root + sep));
@@ -1405,12 +1488,13 @@ export const sealed = (p) => {
 // attribute (a .gitattributes a job committed) naming one then runs nothing (an empty clean/smudge/process is skipped;
 // an empty textconv or diff command fails the call instead of running). Merge drivers: only rebases run merges, in
 // clean repos, whose config is empty. Cached per repo for the process.
-const scrubbed = new Map();
-const scrub = (cwd, env) => {
+const scrubbed = new Map<string, string[]>();
+const scrub = (cwd: string, env: NodeJS.ProcessEnv) => {
 	const key = `${real(resolve(cwd))}\0${env.GIT_DIR ?? ""}`;
-	if (scrubbed.has(key)) return scrubbed.get(key);
+	const hit = scrubbed.get(key); // always an array: set below
+	if (hit) return hit;
 	const r = spawnSync("git", ["-C", cwd, ...SAFE_FLAGS, "config", "--name-only", "--get-regexp", "^(filter|diff)\\."], { encoding: "utf8", env, timeout: 10_000 });
-	const out = [];
+	const out: string[] = [];
 	for (const name of new Set((r.stdout ?? "").split("\n").map((l) => l.trim()).filter(Boolean))) {
 		const m = /^(filter|diff)\.(.+)\.([^.]+)$/.exec(name);
 		if (!m) continue;
@@ -1425,7 +1509,10 @@ const scrub = (cwd, env) => {
 
 const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 // git -C cwd args: { ok, out (trimmed), raw, err }. opts: env (added to the safe env), input, timeout, maxBuffer.
-export const git = (cwd, args, opts = {}) => {
+// git()'s options: env (added to the safe env), input, timeout, maxBuffer; unsealed (makeJobRepo only, see sealed()).
+export type GitOpts = { env?: Record<string, string | undefined>; input?: string | Buffer; timeout?: number; maxBuffer?: number; unsealed?: boolean };
+export type GitResult = { ok: boolean; out: string; raw: string; err: string };
+export const git = (cwd: string, args: readonly string[], opts: GitOpts = {}): GitResult => {
 	const env = safeEnv(opts.env);
 	if (!opts.unsealed) {
 		const bad = [cwd, env.GIT_DIR, env.GIT_WORK_TREE, env.GIT_INDEX_FILE, env.GIT_OBJECT_DIRECTORY, env.GIT_COMMON_DIR].find((p) => p && sealed(p));
@@ -1442,7 +1529,7 @@ export const git = (cwd, args, opts = {}) => {
 	return { ok: r.status === 0, out: raw.trim(), raw, err: (r.stderr ?? "").trim() || (r.error ? String(r.error.message) : "") };
 };
 // The same, null on failure.
-export const gitOut = (cwd, args, opts) => {
+export const gitOut = (cwd: string, args: readonly string[], opts?: GitOpts) => {
 	const r = git(cwd, args, opts);
 	return r.ok ? r.out : null;
 };
@@ -1459,7 +1546,7 @@ export const gitOut = (cwd, args, opts) => {
 //     .gitignore is read, so nothing the job committed decides what is ignored. Empty folders are clean, as in git.
 // [] clean, [paths] dirty (sorted), null unreadable (no tip in clean, the worktree not a plain folder).
 const UNTRACKED_OK = new Set(["node_modules", "dist", "dist-ssr", "dist-runtime", ".wrangler", ".DS_Store"]);
-export const worktreeDirty = (clean, worktree, tip) => {
+export const worktreeDirty = (clean: string | null | undefined, worktree: string | null | undefined, tip: string | null | undefined): string[] | null => {
 	if (!clean || !tip || !SHA_RE.test(tip) || !worktree) return null;
 	try {
 		if (!lstatSync(worktree).isDirectory()) return null;
@@ -1469,8 +1556,8 @@ export const worktreeDirty = (clean, worktree, tip) => {
 	const fmt = gitOut(clean, ["rev-parse", "--show-object-format"]) || "sha1";
 	const ls = git(clean, ["ls-tree", "-r", "-z", "--full-tree", tip], { timeout: 60_000 });
 	if (!ls.ok) return null;
-	const tree = new Map(); // path -> { mode, oid }
-	const dirsWithTracked = new Set(); // every leading folder of a tracked path
+	const tree = new Map<string, { mode: string; oid: string }>();
+	const dirsWithTracked = new Set<string>(); // every leading folder of a tracked path
 	for (const ent of ls.raw.split("\0")) {
 		if (!ent) continue;
 		const tab = ent.indexOf("\t");
@@ -1479,11 +1566,11 @@ export const worktreeDirty = (clean, worktree, tip) => {
 		tree.set(path, { mode, oid });
 		for (let i = path.indexOf("/"); i > 0; i = path.indexOf("/", i + 1)) dirsWithTracked.add(path.slice(0, i));
 	}
-	const dirty = new Set();
-	const seen = new Set();
-	const blobId = (buf) => createHash(fmt === "sha256" ? "sha256" : "sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
-	const fileId = (p) => {
-		let fd;
+	const dirty = new Set<string>();
+	const seen = new Set<string>();
+	const blobId = (buf: Buffer) => createHash(fmt === "sha256" ? "sha256" : "sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
+	const fileId = (p: string) => {
+		let fd: number | undefined;
 		try {
 			fd = openSync(p, fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK);
 			const st = fstatSync(fd);
@@ -1505,8 +1592,8 @@ export const worktreeDirty = (clean, worktree, tip) => {
 			if (fd !== undefined) closeSync(fd);
 		}
 	};
-	const walk = (dir, rel, ignored) => {
-		let ents;
+	const walk = (dir: string, rel: string, ignored: boolean): void => {
+		let ents: Dirent[];
 		try {
 			ents = readdirSync(dir, { withFileTypes: true });
 		} catch {
@@ -1517,7 +1604,7 @@ export const worktreeDirty = (clean, worktree, tip) => {
 			if (e.name === ".git") continue;
 			const r = rel ? `${rel}/${e.name}` : e.name;
 			const p = join(dir, e.name);
-			let st;
+			let st: Stats;
 			try {
 				st = lstatSync(p);
 			} catch {
@@ -1541,7 +1628,7 @@ export const worktreeDirty = (clean, worktree, tip) => {
 			}
 			seen.add(r);
 			if (st.isSymbolicLink()) {
-				let target;
+				let target: Buffer;
 				try {
 					target = readlinkSync(p, { encoding: "buffer" });
 				} catch {
@@ -1564,7 +1651,7 @@ export const worktreeDirty = (clean, worktree, tip) => {
 };
 // The same against a tip fresh() fetches first from src (a repo path, or { gitDir } for a contained job's own git dir),
 // into a clean repo that goes after. format: the object format when src is a job's.
-export const dirtyAgainst = (src, worktree, tip, { format } = {}) => {
+export const dirtyAgainst = (src: FetchSrc, worktree: string | null | undefined, tip: string | null | undefined, { format }: { format?: string } = {}) => {
 	if (!tip || !SHA_RE.test(tip)) return null;
 	const c = fresh(src, [tip], { format });
 	try {
@@ -1574,30 +1661,30 @@ export const dirtyAgainst = (src, worktree, tip, { format } = {}) => {
 	}
 };
 // The repo's .git, from the repo's own checkout (a folder the Mac owns; never a container's .git file).
-export const commonDir = (repo) => {
+export const commonDir = (repo: string) => {
 	const r = git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 	return r.ok && r.out ? r.out : null;
 };
 // A ref's sha, read without peeling (no object is read, so no replace or forged object can change it). null if none.
-export const refSha = (repo, ref, opts) => {
+export const refSha = (repo: string, ref: string, opts?: GitOpts) => {
 	const r = git(repo, ["rev-parse", "--verify", "-q", "--end-of-options", ref], opts);
 	return r.ok && SHA_RE.test(r.out) ? r.out : null;
 };
 // The branch checked out in the repo's main checkout (its HEAD, in the common .git: read-only to every container).
-export const mainBranch = (repo) => gitOut(repo, ["symbolic-ref", "--short", "HEAD"]);
+export const mainBranch = (repo: string) => gitOut(repo, ["symbolic-ref", "--short", "HEAD"]);
 
 // What a container could have planted that redirects a read: every replace ref, a grafts file, an alternates
 // entry, a shallow file. [] when clean; else each entry named ("refs/replace/<sha>", "info/grafts: <first line>", …).
-export const poison = (repo) => {
+export const poison = (repo: string) => {
 	const common = commonDir(repo);
 	if (!common) return [`${repo}: not a git repo`];
-	const out = [];
+	const out: string[] = [];
 	const reps = git(repo, ["for-each-ref", "--format=%(refname)", "refs/replace/"]);
 	if (!reps.ok) out.push(`refs/replace: unreadable (${reps.err.split("\n")[0]})`);
 	for (const r of reps.out.split("\n").filter(Boolean)) out.push(r);
 	// A loose file for-each-ref skipped (a malformed name) still counts.
-	const walk = (d, rel) => {
-		let ents = [];
+	const walk = (d: string, rel: string): void => {
+		let ents: Dirent[] = [];
 		try {
 			ents = readdirSync(d, { withFileTypes: true });
 		} catch {
@@ -1610,7 +1697,7 @@ export const poison = (repo) => {
 		}
 	};
 	walk(join(common, "refs", "replace"), "refs/replace");
-	const lines = (p) => {
+	const lines = (p: string) => {
 		try {
 			return readFileSync(p, "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
 		} catch {
@@ -1634,7 +1721,7 @@ export const poison = (repo) => {
 	}
 	return out;
 };
-export const poisonWhy = (what, repo, entries) =>
+export const poisonWhy = (what: string, repo: string, entries: readonly string[]) =>
 	`${what}: refused: ${repo}'s .git has ${entries.slice(0, 6).join("; ")}${entries.length > 6 ? `; and ${entries.length - 6} more` : ""}. ` +
 	`A replace ref, grafts file or alternates entry redirects what git reads, and a contained job can write the .git: the user removes it (after looking at who made it) before anything is landed or deployed.`;
 
@@ -1644,7 +1731,11 @@ export const poisonWhy = (what, repo, entries) =>
 // src: a repo path (the Mac's own), or { gitDir } (a contained job's own git dir: fetchFromJob); format: the object
 // format when src is a job's (its repo's).
 // unsealed: dir is a job's own git dir being made (makeJobRepo, before any container exists).
-export const fresh = (src, shas, { dir, bare = true, prefix = "log-clean-", format, unsealed } = {}) => {
+// Where fresh() fetches from: a repo path, or a contained job's own git dir.
+export type FetchSrc = string | { gitDir: string };
+export type Fetched = Exclusive<{ ok: true } | { ok: false; err: string }>;
+type FreshOpts = { dir?: string; bare?: boolean; prefix?: string; format?: string; unsealed?: boolean };
+export const fresh = (src: FetchSrc, shas: readonly string[], { dir, bare = true, prefix = "log-clean-", format, unsealed }: FreshOpts = {}): Fetched & { dir: string } => {
 	const d = dir ?? mkdtempSync(join(tmpdir(), prefix));
 	const fmt = (typeof src === "string" && gitOut(src, ["rev-parse", "--show-object-format"])) || format || "sha1";
 	const init = spawnSync("git", ["init", "-q", ...(bare ? ["--bare"] : []), `--object-format=${fmt}`, "--template=", resolve(d)], { encoding: "utf8", cwd: "/", env: safeEnv() });
@@ -1654,14 +1745,14 @@ export const fresh = (src, shas, { dir, bare = true, prefix = "log-clean-", form
 // More shas from src into a repo fresh() made, the same way: { ok, err }.
 // src as for fresh(): a repo path, or { gitDir } for a contained job's own git dir (fetchFromJob).
 // A job's git dir is never read at set time: unsealed (makeJobRepo) fetches from a repo only.
-export const fetchShas = (dir, src, shas, opts = {}) => {
+export const fetchShas = (dir: string, src: FetchSrc, shas: readonly string[], opts: { unsealed?: boolean } = {}): Fetched => {
 	if (src && typeof src === "object") {
 		if (opts.unsealed) return { ok: false, err: "a job's git dir is never read while another job's git dir is made (BRIEF-safegit-6)" };
 		return fetchFromJob(dir, src.gitDir, shas, opts);
 	}
 	return fetchPack(dir, resolve(src), shas, UPLOAD_PACK, src, opts);
 };
-const fetchPack = (dir, from, shas, uploadPack, name, { unsealed } = {}) => {
+const fetchPack = (dir: string, from: string, shas: readonly string[], uploadPack: string, name: string, { unsealed }: { unsealed?: boolean } = {}): Fetched => {
 	const want = [...new Set(shas.filter(Boolean))];
 	if (!want.length || want.some((s) => !SHA_RE.test(s))) return { ok: false, err: "fresh: no sha, or not a full sha" };
 	const f = git(dir, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", `--upload-pack=${uploadPack}`, from, ...want.map((s) => `+${s}:refs/pinned/${s}`)], { timeout: 600_000, unsealed });
@@ -1674,14 +1765,14 @@ const fetchPack = (dir, from, shas, uploadPack, name, { unsealed } = {}) => {
 // and commit-graph: never a forged view here (index-pack hashes every object and checks the wanted history arrived
 // whole), but a fetch that fails. With it, a forged commit-graph in the source is simply not read.
 const UPLOAD_PACK = ["env", ...Object.entries(SAFE_ENV).map(([k, v]) => `${k}=${v}`), "git", ...SAFE_FLAGS, "upload-pack"].join(" ");
-const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
-export const drop = (dir) => {
+const shq = (s: string) => `'${String(s).replaceAll("'", "'\\''")}'`;
+export const drop = (dir: string | null | undefined) => {
 	if (dir) rmSync(dir, { recursive: true, force: true });
 };
 
 // Run git in repo (the Mac's main checkout: its own .git, refs, index and work tree) reading objects only from the
 // clean repo at dir: GIT_OBJECT_DIRECTORY is dir's, and no alternates. What it checks out is what fresh() hashed.
-export const fromClean = (repo, dir, args, opts = {}) => {
+export const fromClean = (repo: string, dir: string, args: readonly string[], opts: GitOpts = {}) => {
 	const objects = git(dir, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
 	if (!objects.ok || !objects.out) return { ok: false, out: "", raw: "", err: `no objects folder in ${dir}` };
 	return git(repo, args, { ...opts, env: { ...(opts.env ?? {}), GIT_OBJECT_DIRECTORY: objects.out } });
@@ -1703,9 +1794,9 @@ export const fromClean = (repo, dir, args, opts = {}) => {
 //   rmJobDir: rmSync, which unlinks a symlink and never descends one, after the container is gone.
 
 // The job's own git dir under a home.
-export const jobGitDir = (home, id) => join(home, "contained", String(id), "git");
+export const jobGitDir = (home: string, id: string | number) => join(home, "contained", String(id), "git");
 
-const linkFree = (root, rel) => {
+const linkFree = (root: string, rel: string) => {
 	let p = root;
 	for (const part of rel.split("/")) {
 		if (!part || part === "." || part === "..") return null;
@@ -1719,8 +1810,8 @@ const linkFree = (root, rel) => {
 	return p;
 };
 // A small regular file, opened without following a symlink (O_NOFOLLOW) or blocking on a fifo: its text, or null.
-const readPlain = (p, max = 1 << 20) => {
-	let fd;
+const readPlain = (p: string, max = 1 << 20) => {
+	let fd: number | undefined;
 	try {
 		fd = openSync(p, fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK);
 		const st = fstatSync(fd);
@@ -1736,7 +1827,7 @@ const readPlain = (p, max = 1 << 20) => {
 };
 // A ref's sha in a job's git dir (refs/heads/job/<id>), read by fs only: the loose file, else its packed-refs line. No
 // symbolic ref, no symlink anywhere on the path, nothing but a full sha. null if none.
-export const jobRef = (gitDir, ref) => {
+export const jobRef = (gitDir: string | null | undefined, ref: string) => {
 	if (!gitDir || !/^refs\/[\w./+-]+$/.test(ref) || ref.split("/").some((x) => !x || x === "." || x === ".." || x.endsWith(".lock"))) return null;
 	const loose = linkFree(gitDir, ref);
 	if (loose) {
@@ -1755,10 +1846,10 @@ export const jobRef = (gitDir, ref) => {
 // What in a job's git dir would make fetchFromJob read outside the job's objects: objects/ not a plain folder, an
 // alternates or http-alternates entry, a symlink in objects/, objects/pack or objects/info, or in a loose objects/xx
 // folder. [] when none, else each named.
-export const jobPoison = (gitDir) => {
-	const out = [];
+export const jobPoison = (gitDir: string | null | undefined) => {
+	const out: string[] = [];
 	const objects = join(gitDir ?? "", "objects");
-	let st;
+	let st: Stats;
 	try {
 		st = lstatSync(objects);
 	} catch {
@@ -1766,8 +1857,8 @@ export const jobPoison = (gitDir) => {
 	}
 	if (st.isSymbolicLink()) return [`objects: a symlink (to ${safeReadlink(objects)})`];
 	if (!st.isDirectory()) return [`objects: not a folder`];
-	const scan = (d, rel, depth) => {
-		let ents = [];
+	const scan = (d: string, rel: string, depth: number): void => {
+		let ents: Dirent[] = [];
 		try {
 			ents = readdirSync(d, { withFileTypes: true });
 		} catch {
@@ -1790,25 +1881,25 @@ export const jobPoison = (gitDir) => {
 	}
 	return [...new Set(out)];
 };
-const isLink = (p) => {
+const isLink = (p: string) => {
 	try {
 		return lstatSync(p).isSymbolicLink();
 	} catch {
 		return false;
 	}
 };
-const safeReadlink = (p) => {
+const safeReadlink = (p: string) => {
 	try {
 		return readlinkSync(p);
 	} catch {
 		return "?";
 	}
 };
-export const jobPoisonWhy = (what, gitDir, entries) =>
+export const jobPoisonWhy = (what: string, gitDir: string, entries: readonly string[]) =>
 	`${what}: refused: the job's git dir ${gitDir} has ${entries.slice(0, 6).join("; ")}${entries.length > 6 ? `; and ${entries.length - 6} more` : ""}. ` +
 	`Its objects are read only from its own objects/ folder; an alternates entry or a symlink there points the read at a folder the container chose. The user looks at it; the job is kept.`;
 // Shas from a job's git dir into dir (a repo the Mac made: fresh()), by the pack protocol from a shim: { ok, err }.
-export const fetchFromJob = (dir, gitDir, shas, opts = {}) => {
+export const fetchFromJob = (dir: string, gitDir: string, shas: readonly string[], opts: { unsealed?: boolean } = {}): Fetched => {
 	const bad = jobPoison(gitDir);
 	if (bad.length) return { ok: false, err: jobPoisonWhy("fetch", gitDir, bad) };
 	const shim = mkdtempSync(join(tmpdir(), "log-jobshim-"));
@@ -1830,12 +1921,12 @@ export const fetchFromJob = (dir, gitDir, shas, opts = {}) => {
 	}
 };
 // Remove a job's git dir (or its worktree): rmSync never follows a symlink, it unlinks it. { ok, err }.
-export const rmJobDir = (p) => {
+export const rmJobDir = (p: string | null | undefined) => {
 	if (!p) return { ok: true };
 	try {
 		rmSync(p, { recursive: true, force: true });
 		return { ok: true };
 	} catch (e) {
-		return { ok: false, err: String(e.message) };
+		return { ok: false, err: String(errMessage(e)) };
 	}
 };
