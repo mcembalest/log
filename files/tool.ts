@@ -22,7 +22,7 @@ import {
 import { applyEdits, askingMessage, deleteIn, flagNotes, flagUp, idOf, isRoom, listText, maxAsked, mustChange, nameOf, noTodo, resolveTargetInfo, roomActIn, roomArg, roomCreateIn, roomOf, syncRooms, thingOf, version, withTodoLines } from "./folders.ts";
 import { BINARY, canonicalPath, fileInfo, ingestSoon, OUTSIDE, writable, writeThrough } from "./filebacked.ts";
 import { droppedNotes, notesGuard, type DroppedNotes } from "./notes.ts";
-import { mailbox, post } from "../harness/mail.ts";
+import { mailAdmission, mailbox, post, type MailAdmission } from "../harness/mail.ts";
 import { checkRefs, refsLine } from "../harness/refs.ts";
 import { ORGANS } from "../server/organs.ts";
 import { organAliases, resolveAddress } from "./address.ts";
@@ -452,14 +452,35 @@ export interface TellToolArgs {
 }
 
 type PinnedTellTarget = { id: number; title: string; requestId?: string };
-// Where a tell went, and how far the receiver got: `pending` is submitted but not yet reviewed; only Pi's `done` record
-// (the receiver's turn answered with the tell in context) is `reviewed`.
-export type TellDelivery = "queued_followUp" | "queued_steer" | "placed" | "mailbox" | "submitted" | "unanswered";
-export type TellHandling = "pending" | "reviewed" | "unanswered";
+// Where a tell went, and how far the receiver's Pi record got (TellHandling below). No receipt claims the receiver
+// reviewed, acted on or resolved a tell: Pi records placement and turn completion, not substance.
+export type TellDelivery = "queued_followUp" | "queued_steer" | "placed" | "mailbox" | "submitted" | "withdrawn";
+// Pi's `done` means the receiver's turn finished with the tell in context (`turn_completed`), not that it was acted on
+// or resolved; `unanswered` keeps a placed entry (the turn ended without an answer); `withdrawn` never reached the
+// transcript; `unknown` is a record we cannot read.
+export type TellHandling = "pending" | "turn_completed" | "unanswered" | "withdrawn" | "unknown";
+// The parts of Pi's SubmissionRecord a receipt reports: status, the transcript entry if placed, and the reason.
+export type SubmissionView = { status?: string; entry?: number | string; reason?: string };
 
 // Pi's Submission exposes its record through `status(context)` (an async method), not a `status` field: reading
 // `sub.status` as a string saw a function, so a busy target's queued follow-up was reported as placed. Unknown shapes
 // return undefined, and the caller only claims "queued" on an explicit "queued".
+export const submissionRecord = async (sub: unknown, context: unknown): Promise<SubmissionView | undefined> => {
+	const s = sub as { status?: unknown } | null | undefined;
+	const raw: any = typeof s?.status === "function" ? await (s.status as (ctx: unknown) => Promise<unknown>).call(s, context) : s;
+	return viewOf(raw);
+};
+const viewOf = (raw: any): SubmissionView | undefined => {
+	if (!raw || typeof raw !== "object") return undefined;
+	const entry = raw.entry ?? raw.entryId;
+	const view: SubmissionView = {
+		...(typeof raw.status === "string" ? { status: raw.status } : {}),
+		...((typeof entry === "number" && Number.isFinite(entry)) || (typeof entry === "string" && entry) ? { entry } : {}),
+		...(typeof raw.reason === "string" && raw.reason ? { reason: raw.reason } : {}),
+	};
+	return view.status || view.entry !== undefined ? view : undefined;
+};
+
 export const submissionStatus = async (sub: unknown, context: unknown): Promise<string | undefined> => {
 	const s = sub as { status?: unknown } | null | undefined;
 	if (typeof s?.status === "function") {
@@ -470,6 +491,14 @@ export const submissionStatus = async (sub: unknown, context: unknown): Promise<
 };
 
 // Whether a letter with this exact id still waits in the target's mailbox; an unreadable store reads as no letter.
+// The mailbox's admission record for this exact letter id (kept after drain); an unreadable store reads as none.
+const admittedLetter = (id: number, requestId: string, home: string): MailAdmission | undefined => {
+	try {
+		return mailAdmission(id, requestId, home);
+	} catch {
+		return undefined;
+	}
+};
 const pendingLetter = (id: number, requestId: string, home: string): boolean => {
 	try {
 		return mailbox(id, home).some((l: any) => l?.id === requestId);
@@ -531,18 +560,39 @@ export const executeTell = async (
 		}
 		return { output: [{ type: "text" as const, text }] };
 	};
-	// A receipt from Pi's record. Only `done` says the receiver answered with the tell in context ("reviewed"); queued
-	// and placed are submitted-not-yet-reviewed, and an `unanswered` record never claims delivery.
-	const fromRecord = (status: string | undefined, fallback: "queued" | "placed" | "submitted") => {
-		const s = status === "queued" || status === "placed" || status === "done" || status === "unanswered" ? status : fallback;
+	// A receipt from Pi's full record. queued/placed are submitted-pending; `done` is only "turn completed"; an
+	// `unanswered` record with an entry is placed (durably in the transcript) and is never called withdrawn; only one
+	// without an entry is withdrawn. Anything else is unknown, never queued or placed.
+	const entryNote = (rec: SubmissionView | undefined) => (rec?.entry !== undefined ? ` Entry ${rec.entry}.` : "");
+	const recExtra = (rec: SubmissionView | undefined) => ({
+		...(rec?.entry !== undefined ? { entry: rec.entry } : {}),
+		...(rec?.reason ? { reason: rec.reason } : {}),
+	});
+	const fromRecord = (rec: SubmissionView | undefined) => {
+		const s = rec?.status;
+		const x = recExtra(rec);
 		if (s === "queued") {
-			if (steer) return finish("queued_steer", "pending", `Steered ${label} mid-turn (delivery: queued steer; handling: pending next tool-round boundary).`);
-			return finish("queued_followUp", "pending", `Queued follow-up for ${label} (delivery: queued followUp, no mid-turn interrupt; handling: pending until the current turn finishes, or its next tool call after threads.promoteAfterSec).`);
+			if (steer) return finish("queued_steer", "pending", `Steered ${label} mid-turn (delivery: queued steer; handling: pending next tool-round boundary).`, x);
+			return finish("queued_followUp", "pending", `Queued follow-up for ${label} (delivery: queued followUp, no mid-turn interrupt; handling: pending until the current turn finishes, or its next tool call after threads.promoteAfterSec).`, x);
 		}
-		if (s === "placed") return finish("placed", "pending", `Delivered to ${label} now (delivery: placed/wake; handling: pending).`);
-		if (s === "done") return finish("placed", "reviewed", `Delivered to ${label} earlier (delivery: placed; handling: reviewed — the receiver's turn answered with it in context).`);
-		if (s === "unanswered") return finish("unanswered", "unanswered", `Tell to ${label} was admitted but settled unanswered (delivery: withdrawn; handling: not reviewed). Resend if it still matters.`);
-		return finish("submitted", "pending", `Submitted to ${label} (delivery: submitted, placement unconfirmed; handling: pending).`);
+		if (s === "placed") return finish("placed", "pending", `Delivered to ${label} now (delivery: placed/wake; handling: pending).${entryNote(rec)}`, x);
+		if (s === "done")
+			return finish("placed", "turn_completed", `Delivered to ${label} earlier (delivery: placed; handling: turn completed — the receiver's turn finished with it in context; that does not mean it was acted on or resolved).${entryNote(rec)}`, x);
+		if (s === "unanswered" && rec?.entry !== undefined)
+			return finish("placed", "unanswered", `Placed in ${label}'s transcript as entry ${rec.entry} (delivery: placed; handling: unanswered${rec.reason ? ` — reason: ${rec.reason}` : ""}). The entry is durably there; no resend needed.`, x);
+		if (s === "unanswered")
+			return finish("withdrawn", "withdrawn", `Tell to ${label} was withdrawn before placement (delivery: withdrawn${rec?.reason ? `, reason: ${rec.reason}` : ""}; handling: none). It is not in the target's transcript; resend if it still matters.`, x);
+		if (s) return finish("submitted", "unknown", `Submitted to ${label} (delivery: submitted; Pi status "${s}" unrecognized; handling: unknown).${entryNote(rec)}`, x);
+		return finish("submitted", "unknown", `Submitted to ${label} (delivery: submitted, placement unconfirmed; handling: unknown).`, x);
+	};
+	// Pi's request-id domain for this target: the committed record for `rid`, or undefined (also when unreadable).
+	const piRecord = async (rid: string): Promise<SubmissionView | undefined> => {
+		if (typeof conv.commit !== "function") return undefined;
+		try {
+			return viewOf(await conv.commit((tx: any) => tx.submissionByRequest(conv.id ?? id, rid), context));
+		} catch {
+			return undefined;
+		}
 	};
 	// Idle targets get mail: fyi is passive (never wakes the target; it rides the next natural wake), anything else is
 	// deferred (delivered at the next wake, or by the bounded sweep when triage finds it needs one).
@@ -556,8 +606,27 @@ export const executeTell = async (
 					? "passive fyi: never wakes the target, it rides the next natural wake"
 					: "deferred: delivered at the next wake, or by the bounded mail sweep if triage finds it needs one") +
 				"; pass now: true to wake immediately).",
-			{ mailbox: mailMode },
+			{ mailbox: mailMode, ...(replayed ? { replayed: true } : {}) },
 		);
+	// A replayed tell whose letter the mailbox already drained: report the mail delivery's own Pi record.
+	const drained = async (deliveryRequestId: string | undefined) => {
+		const rec = deliveryRequestId ? await piRecord(deliveryRequestId) : undefined;
+		const s = rec?.status;
+		const handling: TellHandling =
+			s === "queued" || s === "placed" ? "pending" : s === "done" ? "turn_completed" : s === "unanswered" ? (rec?.entry !== undefined ? "unanswered" : "withdrawn") : "unknown";
+		const how =
+			handling === "pending" ? "pending"
+			: handling === "turn_completed" ? "turn completed — the receiver's turn finished with it in context; that does not mean it was acted on or resolved"
+			: handling === "unanswered" ? `unanswered${rec?.reason ? ` — reason: ${rec.reason}` : ""}, entry durably in the transcript`
+			: handling === "withdrawn" ? `withdrawn${rec?.reason ? ` — reason: ${rec.reason}` : ""}; not in the target's transcript`
+			: "unknown — the mail delivery's Pi record is unreadable";
+		return finish(
+			"mailbox",
+			handling,
+			`Already mailed to ${label} and delivered with its mail (delivery: mailbox, drained${s ? `, Pi ${s}` : ""}; handling: ${how}). Not sent again.${entryNote(rec)}`,
+			{ mailbox: mailMode, replayed: true, drained: true, ...(deliveryRequestId ? { deliveryRequestId } : {}), ...recExtra(rec) },
+		);
+	};
 	const entryData = draft.entry.data as Record<string, unknown>;
 	Object.assign(entryData, {
 		from: as,
@@ -572,13 +641,21 @@ export const executeTell = async (
 	if (wakeNow) {
 		const sub = await conv.submit({ ...draft, whenBusy, ...(requestId ? { requestId } : {}) } as any, context);
 		// Pi returns the existing submission for a replayed requestId, so a crash/replay reports its real state.
-		return fromRecord(await submissionStatus(sub, context), "submitted");
+		return fromRecord(await submissionRecord(sub, context));
 	}
-	// Crash/replay of a routine tell that already went to the mailbox: answering from the mailbox (or the memoized
-	// outcome once the letter was delivered) keeps a retry from also queueing a follow-up or re-posting a read letter.
+	// Crash/replay of a routine tell. Evidence, in order: the memo (written after post), the mailbox's own admission
+	// record (written with the letter, kept after drain — covers a crash between post and memo), the pending letter, and
+	// Pi's request-id domain for this requestId (an earlier direct admission). Any hit answers without a second send.
 	if (requestId) {
 		const memoMailed = typeof api.memo === "function" ? ((await api.memo("tell.mailed", context)) as { requestId?: string } | undefined) : undefined;
-		if (memoMailed?.requestId === requestId || pendingLetter(id, requestId, home)) return mailed(true);
+		const admission = admittedLetter(id, requestId, home);
+		if (admission?.deliveredAt !== undefined) return drained(admission.deliveryRequestId);
+		if (memoMailed?.requestId === requestId || admission || pendingLetter(id, requestId, home)) {
+			if (memoMailed?.requestId !== requestId && typeof api.memo === "function") await api.memo("tell.mailed", { requestId }, context);
+			return mailed(true);
+		}
+		const direct = await piRecord(requestId);
+		if (direct) return fromRecord(direct);
 	}
 	// Routine tells queue as followUp on a busy thread (no mid-turn context shift) and mail on idle;
 	// only explicit steer: true interrupts a busy target mid-turn. whenIdle: "reject" means a routine tell never starts a
@@ -601,7 +678,7 @@ export const executeTell = async (
 		return mailed(!res.posted && res.reason === "same_id");
 	}
 	// Admission on a busy target queues; a replayed requestId may already be placed, answered or withdrawn.
-	return fromRecord(await submissionStatus(sub, context), "queued");
+	return fromRecord(await submissionRecord(sub, context));
 };
 
 export const tellTool = defineTool({

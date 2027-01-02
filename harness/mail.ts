@@ -173,6 +173,8 @@ const duplicateOf = (
 ): { id: string; reason: "same_id" | "dedup_pending" | "dedup_cooldown" } | undefined => {
 	const same = id ? box.find((l) => l.id === id) : undefined;
 	if (same) return { id: String(same.id), reason: "same_id" };
+	// An exact-id letter admitted earlier and already drained is still the same letter: a retry never re-posts it.
+	if (id && admissionIn(db, key, id)) return { id, reason: "same_id" };
 	if (!dedupKey) return undefined;
 	const pending = box.find((l) => dedupKeyOf(l) === dedupKey);
 	if (pending) return { id: String(pending.id ?? ""), reason: "dedup_pending" };
@@ -185,6 +187,27 @@ const duplicateOf = (
 	}
 	return undefined;
 };
+
+// Admission evidence for exact-id letters (a tell's requestId): written in the same transaction that inserts the
+// letter, kept when the letter is drained (updated with the batch's delivery requestId), and pruned only after
+// ADMIT_TTL. A sender that crashed after post() but before recording it can ask on replay whether the letter was
+// admitted, and where it went, even after the mailbox emptied.
+const ADMIT = "mail-admit";
+const ADMIT_TTL = 14 * 24 * 3_600_000;
+export type MailAdmission = { cid: string; id: string; at: number; bbId?: number; deliveredAt?: number; deliveryRequestId?: string };
+const admitKey = (key: string, id: string) => `${key}\u0000${id}`;
+const admissionIn = (db: any, key: string, id: string): MailAdmission | undefined => {
+	const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(ADMIT, admitKey(key, id)) as { value: string } | undefined;
+	if (!row) return undefined;
+	try {
+		const v = JSON.parse(row.value);
+		return v && typeof v === "object" ? (v as MailAdmission) : undefined;
+	} catch {
+		return undefined;
+	}
+};
+export const mailAdmission = (cid: number | string, id: string, home?: string): MailAdmission | undefined =>
+	admissionIn(stateDb(home), String(cid), id);
 
 // Test seam: runs between post()'s early read-only duplicate check and its write transaction, where a concurrent post
 // (another connection or process) can land. Never set outside tests.
@@ -240,6 +263,11 @@ export const post = (cid: number | string, letter: any, home?: string): PostResu
 		const bbId = givenBbId || publishInTx(db, cid, letter, at, home);
 		const entry = { ...rest, at, id: existingId ?? randomUUID(), ...(dedupKey ? { dedupKey } : {}), ...(bbId ? { bbId } : {}) };
 		db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(STORE, key, JSON.stringify([...cur, entry]), now);
+		if (existingId) {
+			db.prepare("DELETE FROM log_state WHERE store = ? AND at < ?").run(ADMIT, now - ADMIT_TTL);
+			const admission: MailAdmission = { cid: key, id: existingId, at: now, ...(bbId ? { bbId } : {}) };
+			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(ADMIT, admitKey(key, existingId), JSON.stringify(admission), now);
+		}
 		if (dedupKey && cooldownMs > 0) {
 			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
 				DEDUP,
@@ -386,6 +414,14 @@ const ackBatch = async (cid: number | string, batchId: string, batch: any[], hom
 				receipt: { requestId, admittedAt: now } }, home);
 		}
 		const rest = box.filter((l) => l?.batchId !== batchId);
+		// Drained letters keep their admission evidence, now pointing at the delivery's Pi requestId.
+		for (const l of box) {
+			if (l?.batchId !== batchId || typeof l?.id !== "string") continue;
+			const prior = admissionIn(db, key, l.id);
+			if (!prior) continue;
+			const next: MailAdmission = { ...prior, deliveredAt: now, deliveryRequestId: `mail:${batchId}` };
+			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(ADMIT, admitKey(key, l.id), JSON.stringify(next), now);
+		}
 		if (rest.length) {
 			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
 				STORE,
@@ -421,6 +457,7 @@ export const flushMailbox = async ({
 	format = letters,
 	askAt,
 	expect,
+	alreadyIn,
 }: {
 	cid: number | string;
 	home?: string;
@@ -428,6 +465,9 @@ export const flushMailbox = async ({
 	format?: (box: any[]) => string;
 	askAt?: number;
 	expect?: { fingerprint: string; gate: GateResult };
+	// Letter ids the target conversation already holds under their own Pi requestId (e.g. a tell replayed as a direct
+	// submit after it was mailed): those letters are acknowledged without a second delivery.
+	alreadyIn?: (cid: number | string, batch: any[]) => Promise<Iterable<string>> | Iterable<string>;
 }): Promise<number> => {
 	const lockKey = `${home ?? ""}::${String(cid)}`;
 	const prev = inFlight.get(lockKey);
@@ -442,7 +482,9 @@ export const flushMailbox = async ({
 			if (!claimed || claimed === "stale" || !claimed.batch.length) break;
 			const requestId = `mail:${claimed.batchId}`;
 			try {
-				await deliver(cid, format(claimed.batch), claimed.batch, requestId);
+				const present = alreadyIn ? new Set(await alreadyIn(cid, claimed.batch)) : undefined;
+				const fresh = present?.size ? claimed.batch.filter((l) => !present.has(String(l?.id ?? ""))) : claimed.batch;
+				if (fresh.length) await deliver(cid, format(fresh), fresh, requestId);
 			} catch (error) {
 				if (askAt !== undefined) await failedWake(String(cid), askAt, home);
 				throw error;
@@ -538,7 +580,7 @@ const triageMailbox = async (
 
 // Bounded delivery for actionable mail (maxAge = 6 h); Bradley-plugged fyi/reports stay in the Layer 1 blackboard
 // and ride the thread's next natural wake (user message, ask, job note, daily round) with zero Layer 4 cold wake.
-export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), classify = undefined, localClassify = undefined, maxAge = 6 * 3_600_000, now = Date.now() }: any) => {
+export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), classify = undefined, localClassify = undefined, maxAge = 6 * 3_600_000, now = Date.now(), alreadyIn = undefined }: any) => {
 	for (const [cid, raw] of entries(STORE, home)) {
 		const box = letterBox(raw);
 		if (exclude.has(cid) || !box.length) continue;
@@ -579,6 +621,7 @@ export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), cl
 				deliver,
 				format: (got) => `[mail · waited over ${Math.round(maxAge / 3_600_000)} h]\n${letters(got)}`,
 				expect: { fingerprint, gate },
+				alreadyIn,
 			});
 		} catch (e: any) {
 			console.error(`log: old mail for ${cid} not delivered; retained in mailbox:`, e?.message ?? e);
@@ -593,11 +636,12 @@ export const letters = (box: any[]): string =>
 		: `${box.length} messages from other threads, read now:\n\n${box.map((l: any, i: number) => `${i + 1}. ${l.text}`).join("\n\n")}`;
 
 // deliver(cid, text, box, requestId): durably submits the mail into the thread's running work (a steer). home: log's folder.
-export const mailHook = ({ deliver, home }: { deliver: (cid: number | string, text: string, box: any[], requestId: string) => unknown; home?: string }) =>
+type AlreadyIn = (cid: number | string, batch: any[]) => Promise<Iterable<string>> | Iterable<string>;
+export const mailHook = ({ deliver, home, alreadyIn }: { deliver: (cid: number | string, text: string, box: any[], requestId: string) => unknown; home?: string; alreadyIn?: AlreadyIn }) =>
 	hook(GenerationTask, {
 		beforeRequest: async (_request, api) => {
 			try {
-				await flushMailbox({ cid: api.conversationId, home, deliver });
+				await flushMailbox({ cid: api.conversationId, home, deliver, alreadyIn });
 			} catch (e: any) {
 				console.error(`log: mail for ${api.conversationId} not delivered; retained in mailbox:`, e?.message ?? e);
 			}
@@ -638,16 +682,29 @@ export const mailer = ({ conversation, kind, home, ctx, classify = undefined, as
 			ctx,
 		);
 	};
+	// Pi's request-id domain, rechecked at drain time: a letter whose own id (a tell's requestId) the target already
+	// admitted as a direct submission is not delivered again inside a mail batch.
+	const alreadyIn: AlreadyIn = async (cid, batch) => {
+		const ids = [...new Set(batch.map((l: any) => l?.id).filter((id: unknown): id is string => typeof id === "string" && id.length > 0))];
+		if (!ids.length) return [];
+		const conv = await conversation(Number(cid));
+		if (!conv || typeof conv.commit !== "function") return [];
+		return conv.commit(async (tx: any) => {
+			const found: string[] = [];
+			for (const id of ids) if (await tx.submissionByRequest(conv.id, id)) found.push(id);
+			return found;
+		}, ctx);
+	};
 	const owners = new Set<string>(String(askOwners).split(",").filter(Boolean));
 	const enabled = owners.size > 0 && (askMode === "canary" || askMode === "shadow");
 	let legacyAt = Date.now() + 10 * minute;
 	let active = 0;
 	const sweep = async (now = Date.now()) => {
-		if (!enabled) return sweepMail({ deliver, home, classify, now });
+		if (!enabled) return sweepMail({ deliver, home, classify, now, alreadyIn });
 		const tasks: Promise<unknown>[] = [];
 		if (now >= legacyAt) {
 			legacyAt = now + 10 * minute;
-			tasks.push(sweepMail({ deliver, home, classify, now, exclude: askMode === "canary" ? owners : undefined }));
+			tasks.push(sweepMail({ deliver, home, classify, now, alreadyIn, exclude: askMode === "canary" ? owners : undefined }));
 		}
 		const due = [...owners].map(cid => {
 			const first = oldestAsk(mailbox(cid, home));
@@ -659,7 +716,7 @@ export const mailer = ({ conversation, kind, home, ctx, classify = undefined, as
 			if (active >= 4) break;
 			if (inFlight.has(`${home ?? ""}::${cid}`)) continue;
 			active++;
-			const task = flushMailbox({ cid, home, deliver, askAt: now })
+			const task = flushMailbox({ cid, home, deliver, askAt: now, alreadyIn })
 				.catch((e) => console.error(`log: mail for ${cid} retained:`, e?.message ?? e))
 				.finally(() => { active--; });
 			tasks.push(task);
@@ -669,6 +726,6 @@ export const mailer = ({ conversation, kind, home, ctx, classify = undefined, as
 		await Promise.all(tasks);
 	};
 	const tick = () => sweep().catch((e) => console.log("log: mail sweep failed", e?.message ?? e));
-	const deliverNow = (cid: number | string) => flushMailbox({ cid, home, deliver });
-	return { hook: mailHook({ home, deliver }), sweep, deliverNow, start: () => setInterval(tick, enabled ? minute : 10 * minute).unref() };
+	const deliverNow = (cid: number | string) => flushMailbox({ cid, home, deliver, alreadyIn });
+	return { hook: mailHook({ home, deliver, alreadyIn }), sweep, deliverNow, start: () => setInterval(tick, enabled ? minute : 10 * minute).unref() };
 };

@@ -9,7 +9,7 @@ import { createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { DatabaseSync } from "node:sqlite";
 import { markRead, query as queryBlackboard } from "../server/blackboard.ts";
-import { __mailTestHooks, flushMailbox, mailbox, mailer, onMailChange, pendingMail, post, sweepMail } from "./mail.ts";
+import { __mailTestHooks, flushMailbox, mailAdmission, mailbox, mailer, onMailChange, pendingMail, post, sweepMail } from "./mail.ts";
 import { set as setState, stateDb } from "../server/state.ts";
 
 const openHarness = async (dbPath: string) =>
@@ -861,6 +861,63 @@ test("sweep: an old malformed {} entry beside a fresh ask does not make the ask 
 		setState("mail", "805", [{ text: "legacy ask", data: { kind: "ask" } }], home);
 		await sweepMail({ home, deliver, now: Date.now() });
 		assert.ok(delivered.some((d) => d.startsWith("805:")));
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+// ---- W2: exact-id admission evidence is committed with the letter, kept across drain, and pruned only after TTL ----
+
+test("admission evidence: written with the letter, kept (with the delivery requestId) after drain, refuses re-posts, pruned after 14 days", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-admit-"));
+	try {
+		const cid = 901;
+		// A suppressed concurrent post writes no admission of its own, and the winner's evidence is intact.
+		assert.equal(post(cid, { id: "tell:1:a", text: "a", data: { kind: "report" } }, home).posted, true);
+		const a0 = mailAdmission(cid, "tell:1:a", home);
+		assert.equal(a0?.id, "tell:1:a");
+		assert.equal(a0?.bbId, mailbox(cid, home)[0].bbId);
+		assert.equal(a0?.deliveredAt, undefined);
+		// Letters without an exact id (UUID-stamped) keep no evidence.
+		post(cid, { text: "anon", data: { kind: "fyi" } }, home);
+		assert.equal(mailAdmission(cid, mailbox(cid, home)[1].id, home), undefined);
+
+		const ids: string[] = [];
+		await flushMailbox({ cid, home, deliver: async (_c, _t, _b, rid) => void ids.push(rid) });
+		assert.equal(mailbox(cid, home).length, 0);
+		const a1 = mailAdmission(cid, "tell:1:a", home);
+		assert.ok(a1?.deliveredAt);
+		assert.equal(a1?.deliveryRequestId, ids[0]);
+		assert.deepEqual(post(cid, { id: "tell:1:a", text: "a", data: { kind: "report" } }, home), { posted: false, id: "tell:1:a", reason: "same_id" });
+		assert.equal(mailbox(cid, home).length, 0, "a drained exact-id letter is never re-posted");
+		assert.equal(mailAdmission(902, "tell:1:a", home), undefined, "evidence is per receiver");
+
+		// Aged past the TTL, the evidence is pruned by the next exact-id post.
+		stateDb(home).prepare("UPDATE log_state SET at = ? WHERE store = 'mail-admit'").run(Date.now() - 15 * 24 * HOUR);
+		post(cid, { id: "tell:1:b", text: "b", data: { kind: "report" } }, home);
+		assert.equal(mailAdmission(cid, "tell:1:a", home), undefined);
+		assert.ok(mailAdmission(cid, "tell:1:b", home));
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("flushMailbox alreadyIn: letters Pi already holds are acknowledged without delivery; an all-present batch submits nothing", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-already-"));
+	try {
+		const cid = 903;
+		post(cid, { id: "tell:1:x", text: "x", data: { kind: "report" } }, home);
+		post(cid, { id: "tell:1:y", text: "y", data: { kind: "report" } }, home);
+		const sent: string[][] = [];
+		const n = await flushMailbox({ cid, home, deliver: async (_c, _t, box) => void sent.push(box.map((l) => l.text)), alreadyIn: async () => ["tell:1:x"] });
+		assert.equal(n, 2);
+		assert.deepEqual(sent, [["y"]]);
+		assert.equal(mailbox(cid, home).length, 0);
+
+		post(cid, { id: "tell:1:z", text: "z", data: { kind: "report" } }, home);
+		await flushMailbox({ cid, home, deliver: async () => assert.fail("nothing to deliver"), alreadyIn: () => ["tell:1:z"] });
+		assert.equal(mailbox(cid, home).length, 0);
+		assert.ok(mailAdmission(cid, "tell:1:z", home)?.deliveredAt, "acknowledged as delivered");
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

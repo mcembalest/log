@@ -5,14 +5,14 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as BG } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Artifact, ArtifactIndex, type ArtifactDoc, type ArtifactIndexDoc } from "./docs.ts";
 import { resolveTarget, resolveTargetInfo, Room, type ArtifactIndexView } from "./folders.ts";
 import { artifactExtension, artifactTool, executeTell, submissionStatus, tellStep, tellTool } from "./tool.ts";
 import { userInput } from "../server/inputs.ts";
 import { harnessText } from "../harness/prompt.ts";
-import { flushMailbox, mailbox } from "../harness/mail.ts";
+import { flushMailbox, mailAdmission, mailbox, mailer, post } from "../harness/mail.ts";
 import { Todos } from "../todos/todos.ts";
 
 const IX: ArtifactIndexView = {
@@ -514,7 +514,7 @@ test("regression (real Pi): now: true reports queued_followUp for a running targ
 
 // A target whose submit returns a Pi-shaped Submission with a chosen record status (e.g. a replayed requestId that
 // Pi already placed, answered or withdrew), or rejects idle input like Pi.
-const recordApi = (opts: { status?: string | undefined; busy: boolean; callId?: string; memo?: Map<string, unknown>; shape?: "method" | "none" }) => {
+const recordApi = (opts: { status?: string | undefined; record?: Record<string, unknown>; busy: boolean; callId?: string; memo?: Map<string, unknown>; shape?: "method" | "none" }) => {
 	const submits: any[] = [];
 	const details: any[] = [];
 	const memo = opts.memo ?? new Map<string, unknown>();
@@ -528,7 +528,7 @@ const recordApi = (opts: { status?: string | undefined; busy: boolean; callId?: 
 				if (!opts.busy && draft.whenIdle === "reject") throw Object.assign(new Error(`Conversation ${id} is idle`), { name: "ConversationIdle" });
 				submits.push(draft);
 				if (opts.shape === "none") return { id: "sub-x" };
-				return { id: "sub-x", status: async () => (opts.status === undefined ? undefined : { status: opts.status }) };
+				return { id: "sub-x", status: async () => opts.record ?? (opts.status === undefined ? undefined : { status: opts.status }) };
 			},
 		}),
 		memo: async (...args: unknown[]) => {
@@ -546,40 +546,56 @@ const recordApi = (opts: { status?: string | undefined; busy: boolean; callId?: 
 };
 const text = (r: { output: { text: string }[] }) => r.output[0].text;
 
-test("receipts: queued and placed are submitted-pending, only Pi's done is reviewed, unanswered never claims delivery", async () => {
-	// now: true, replay of a submission Pi already answered: reviewed (and says so), never "placed now".
-	const done = recordApi({ status: "done", busy: false });
+test("receipts: queued and placed are submitted-pending, Pi done is only turn-completed, unanswered keeps its entry, unknown never claims queued/placed", async () => {
+	// Pi done: the receiver's turn completed with it in context — not "reviewed", not resolved.
+	const done = recordApi({ record: { status: "done", entry: 21, answer: 22 }, busy: false });
 	const r1 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, done.api, {});
-	assert.match(text(r1), /handling: reviewed/);
-	assert.doesNotMatch(text(r1), /Delivered to .* now|handling: pending/);
-	assert.deepEqual(done.details[0], { tell: { id: 25243, title: "UI", delivery: "placed", handling: "reviewed" } });
+	assert.match(text(r1), /handling: turn completed — the receiver's turn finished with it in context; that does not mean it was acted on or resolved\)\. Entry 21\./);
+	assert.doesNotMatch(text(r1), /reviewed|Delivered to .* now|handling: pending/);
+	assert.deepEqual(done.details[0], { tell: { id: 25243, title: "UI", delivery: "placed", handling: "turn_completed", entry: 21 } });
 
-	// placed: in the receiver's context, not yet reviewed.
-	const placed = recordApi({ status: "placed", busy: false });
+	// placed: in the receiver's context, not yet answered.
+	const placed = recordApi({ record: { status: "placed", entry: 9 }, busy: false });
 	const r2 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, placed.api, {});
-	assert.match(text(r2), /delivery: placed\/wake; handling: pending/);
-	assert.doesNotMatch(text(r2), /reviewed|read|incorporated/);
-	assert.equal(placed.details[0].tell.handling, "pending");
+	assert.match(text(r2), /delivery: placed\/wake; handling: pending\)\. Entry 9\./);
+	assert.doesNotMatch(text(r2), /reviewed|turn completed|incorporated/);
+	assert.deepEqual(placed.details[0], { tell: { id: 25243, title: "UI", delivery: "placed", handling: "pending", entry: 9 } });
 
 	// queued: submitted but not in context yet.
 	const queued = recordApi({ status: "queued", busy: true });
 	const r3 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, queued.api, {});
 	assert.match(text(r3), /delivery: queued followUp/);
-	assert.doesNotMatch(text(r3), /reviewed|placed|Delivered/);
+	assert.doesNotMatch(text(r3), /reviewed|placed|Delivered|turn completed/);
 
-	// unanswered (withdrawn/aborted while queued): never reported as delivered or reviewed.
-	const un = recordApi({ status: "unanswered", busy: false });
-	const r4 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, un.api, {});
-	assert.match(text(r4), /settled unanswered .*not reviewed/);
-	assert.doesNotMatch(text(r4), /Delivered|handling: reviewed|handling: pending/);
-	assert.deepEqual(un.details[0], { tell: { id: 25243, title: "UI", delivery: "unanswered", handling: "unanswered" } });
+	// unanswered WITH an entry (e.g. no_model, entry or entryId): placed and durable, never "withdrawn" or "resend".
+	for (const record of [{ status: "unanswered", reason: "no_model", entry: 13 }, { status: "unanswered", reason: "no_model", entryId: 13 }]) {
+		const un = recordApi({ record, busy: false });
+		const r4 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, un.api, {});
+		assert.match(text(r4), /^Placed in 25243 \("UI"\)'s transcript as entry 13 \(delivery: placed; handling: unanswered — reason: no_model\)\. The entry is durably there; no resend needed\.$/);
+		assert.doesNotMatch(text(r4), /withdrawn|[Rr]esend if/);
+		assert.deepEqual(un.details[0], { tell: { id: 25243, title: "UI", delivery: "placed", handling: "unanswered", entry: 13, reason: "no_model" } });
+	}
 
-	// Unknown record shape: no guess of "placed".
+	// unanswered WITHOUT an entry: a true withdrawal.
+	const wd = recordApi({ record: { status: "unanswered", reason: "aborted" }, busy: false });
+	const r5 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, wd.api, {});
+	assert.match(text(r5), /withdrawn before placement \(delivery: withdrawn, reason: aborted; handling: none\)\. It is not in the target's transcript; resend if it still matters\./);
+	assert.deepEqual(wd.details[0], { tell: { id: 25243, title: "UI", delivery: "withdrawn", handling: "withdrawn", reason: "aborted" } });
+
+	// Unrecognized status values and unreadable shapes: submitted/unknown, never queued or placed.
+	for (const record of [{ status: "stale" }, { status: "weird", entry: 4 }, { status: "QUEUED" }]) {
+		const unk = recordApi({ record, busy: false });
+		const r6 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, unk.api, {});
+		assert.match(text(r6), new RegExp(`delivery: submitted; Pi status "${record.status}" unrecognized; handling: unknown`));
+		assert.doesNotMatch(text(r6), /placed|queued|Delivered|turn completed/);
+		assert.equal(unk.details[0].tell.delivery, "submitted");
+		assert.equal(unk.details[0].tell.handling, "unknown");
+	}
 	for (const shape of ["method", "none"] as const) {
 		const unk = recordApi({ status: undefined, busy: false, shape });
-		const r5 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, unk.api, {});
-		assert.match(text(r5), /delivery: submitted, placement unconfirmed; handling: pending/);
-		assert.doesNotMatch(text(r5), /placed\/wake|reviewed/);
+		const r7 = await executeTell({ to: "ui", text: "x", kind: "ask", now: true }, unk.api, {});
+		assert.match(text(r7), /delivery: submitted, placement unconfirmed; handling: unknown/);
+		assert.doesNotMatch(text(r7), /placed\/wake|queued|turn completed/);
 	}
 });
 
@@ -593,19 +609,21 @@ test("receipts: a routine tell's replay reports Pi's real state (placed/done) in
 	const doneSteer = recordApi({ status: "done", busy: true });
 	const r2 = await executeTell({ to: "ui", text: "stop", kind: "ask", steer: true }, doneSteer.api, {});
 	assert.equal(doneSteer.submits[0].whenBusy, "steer");
-	assert.match(text(r2), /handling: reviewed/);
-	assert.doesNotMatch(text(r2), /Steered .* mid-turn/);
+	assert.match(text(r2), /handling: turn completed/);
+	assert.doesNotMatch(text(r2), /Steered .* mid-turn|reviewed/);
 	assert.equal(doneSteer.details[0].tell.steer, undefined, "steer: true is only reported for a queued steer");
 
-	// Fresh admission on a busy target: queued steer (pending), never reviewed.
+	// Fresh admission on a busy target: queued steer (pending).
 	const q = recordApi({ status: "queued", busy: true });
 	const r3 = await executeTell({ to: "ui", text: "stop", kind: "ask", steer: true }, q.api, {});
 	assert.match(text(r3), /delivery: queued steer; handling: pending/);
 	assert.deepEqual(q.details[0], { tell: { id: 25243, title: "UI", delivery: "queued_steer", handling: "pending", steer: true } });
 
-	// A plain status-less return from a successful whenIdle: "reject" admission still means queued (the target was busy).
+	// A status-less return is unknown even after a successful whenIdle: "reject" admission: never claimed queued.
 	const bare = recordApi({ busy: true, shape: "none" });
-	assert.match(text(await executeTell({ to: "ui", text: "routine", kind: "fyi" }, bare.api, {})), /delivery: queued followUp/);
+	const r4 = await executeTell({ to: "ui", text: "routine", kind: "fyi" }, bare.api, {});
+	assert.match(text(r4), /delivery: submitted, placement unconfirmed; handling: unknown/);
+	assert.doesNotMatch(text(r4), /queued|placed/);
 });
 
 test("receipts: mailbox delivery distinguishes passive fyi from deferred ask/report, and a steer never mails as a steer", async (t) => {
@@ -681,4 +699,164 @@ test("no-wake guard: every routine tell (fyi, report, ask, steer) is submitted w
 	const w = recordApi({ status: "placed", busy: false });
 	await executeTell({ to: "ui", text: "m", kind: "ask", now: true }, w.api, {});
 	assert.equal(w.submits[0].whenIdle, undefined);
+});
+
+// ---- W2 defect 1: post -> crash before the tell.mailed memo -> real Pi drain -> reopen -> replay ----
+
+// A real Pi harness with no model configured: an idle input is placed as a durable entry and its run settles
+// `unanswered` with reason `no_model` (exactly what a drained mail batch does in Astra's fixture).
+const noModelPi = async (home: string) => {
+	const harness = await Harness.open(await openNodeSqliteStorage(join(home, "log.sqlite")), { models: createModels({}), registry: createRegistry() }, BG);
+	const root = await harness.root(BG);
+	return { harness, root };
+};
+const sendingApi = (index: ArtifactIndexView, root: number, harness: any, callId: string, memo: Map<string, unknown> | undefined, crashOnMailed = false) => ({
+	conversationId: root,
+	callId,
+	snapshot: async (doc: unknown) => (doc === ArtifactIndex ? index : doc === Todos ? { items: [] } : undefined),
+	conversation: (id: number, c: any) => harness.conversation(id as any, c),
+	details: async () => {},
+	...(memo && {
+		memo: async (...args: unknown[]) => {
+			const name = String(args[0]);
+			if (memo.has(name)) return memo.get(name);
+			if (args.length >= 3 && args[1] !== undefined) {
+				if (crashOnMailed && name === "tell.mailed") throw new Error("crash before tell.mailed memo");
+				memo.set(name, args[1]);
+				return args[1];
+			}
+			return undefined;
+		},
+	}),
+});
+// Every visible transcript entry and queued inbox item of `conv` that carries `needle`.
+const visibleWith = async (harness: any, conv: any, needle: string) => {
+	const page = await conv.entries({}, 200, undefined, BG);
+	const inbox = (await harness.snapshot(InboxDoc, conv.id, BG))?.items ?? [];
+	return [...page.items, ...inbox].filter((e: any) => JSON.stringify(e).includes(needle));
+};
+
+test("combined failure (real Pi): post -> crash before tell.mailed -> drain through Pi -> reopen -> replay yields one entry and a truthful receipt", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-tell-combined-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	let { harness, root } = await noModelPi(home);
+	const target = await harness.createConversation({ ownership: { kind: "ownerless" } }, BG);
+	const index: ArtifactIndexView = { root: root.id, rooms: [{ id: root.id, title: "Main chat", home: null }, { id: target.id, title: "Probe", home: root.id }], items: [] };
+	const memo = new Map<string, unknown>(); // survives the crash, as pi-durable memos do; tell.mailed never lands in it
+	const needle = "mail probe zero";
+	const requestId = `tell:${root.id}:mailProbe0`;
+
+	// 1. post() lands, then the process dies before api.memo("tell.mailed") runs.
+	await assert.rejects(
+		() => executeTell({ to: target.id, text: needle, kind: "report" }, sendingApi(index, root.id, harness, "mailProbe0", memo, true), BG, { home, aliases: {} }),
+		/crash before tell.mailed memo/,
+	);
+	assert.equal(memo.has("tell.mailed"), false);
+	assert.equal(mailbox(target.id, home).length, 1);
+	assert.equal(mailAdmission(target.id, requestId, home)?.deliveredAt, undefined, "admission evidence committed with the letter");
+
+	// 2. The mailbox drains into the target through real Pi.
+	const m = mailer({ conversation: (cid: number) => harness.conversation(cid as any, BG), kind: "log.third", home, ctx: BG });
+	assert.equal(await m.deliverNow(target.id), 1);
+	await target.waitForIdle(BG);
+	assert.equal(mailbox(target.id, home).length, 0);
+	const admission = mailAdmission(target.id, requestId, home);
+	assert.ok(admission?.deliveredAt, "admission evidence survives the drain");
+	assert.match(String(admission?.deliveryRequestId), /^mail:/);
+	assert.equal((await visibleWith(harness, target, needle)).length, 1);
+
+	// 3. Reopen (fresh harness over the same SQLite) and replay the same call.
+	await harness.close(BG);
+	({ harness, root } = await noModelPi(home));
+	t.after(() => harness.close(BG));
+	const reopened = await harness.conversation(target.id as any, BG);
+	const replay = await executeTell({ to: target.id, text: needle, kind: "report" }, sendingApi(index, root.id, harness, "mailProbe0", memo), BG, { home, aliases: {} });
+	await reopened!.waitForIdle(BG);
+	const seen = await visibleWith(harness, reopened, needle);
+	assert.equal(seen.length, 1, "no duplicate entry for the replayed tell");
+	assert.equal(mailbox(target.id, home).length, 0, "no re-posted letter");
+	const delivered = await reopened!.commit((tx: any) => tx.submissionByRequest(target.id, admission!.deliveryRequestId), BG);
+	assert.equal(delivered.status, "unanswered");
+	assert.equal(delivered.reason, "no_model");
+	assert.equal(seen[0].id, delivered.entry);
+	assert.equal(
+		text(replay),
+		`Already mailed to ${target.id} ("Probe") and delivered with its mail (delivery: mailbox, drained, Pi unanswered; handling: unanswered — reason: no_model, entry durably in the transcript). Not sent again. Entry ${delivered.entry}.`,
+	);
+
+	// Replaying again with no memo at all (a host without memo) is answered from the same evidence.
+	const again = await executeTell({ to: target.id, text: needle, kind: "report" }, sendingApi(index, root.id, harness, "mailProbe0", undefined), BG, { home, aliases: {} });
+	assert.match(text(again), /^Already mailed to .* Not sent again\./);
+	assert.equal((await visibleWith(harness, reopened, needle)).length, 1);
+	// And post() itself refuses the drained id (exact-retry key) for any other caller.
+	assert.deepEqual(post(target.id, { id: requestId, text: needle, data: { kind: "report" } }, home), { posted: false, id: requestId, reason: "same_id" });
+	assert.equal(mailbox(target.id, home).length, 0);
+});
+
+test("drain rechecks Pi's request-id domain: a letter whose tell requestId Pi already admitted directly is not delivered twice", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-tell-domain-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const { harness } = await noModelPi(home);
+	t.after(() => harness.close(BG));
+	const target = await harness.createConversation({ ownership: { kind: "ownerless" } }, BG);
+	const rid = "tell:1:directFirst";
+	const needle = "domain probe";
+	// The same tell is in the mailbox AND was admitted to Pi directly under its own requestId.
+	post(target.id, { id: rid, text: needle, data: { kind: "report", text: needle } }, home);
+	post(target.id, { id: "tell:1:other", text: "other letter", data: { kind: "report", text: "other letter" } }, home);
+	await target.submit({ ...userInput(needle), requestId: rid } as any, BG);
+	await target.waitForIdle(BG);
+	assert.equal((await visibleWith(harness, target, needle)).length, 1);
+
+	const m = mailer({ conversation: (cid: number) => harness.conversation(cid as any, BG), kind: "log.third", home, ctx: BG });
+	await m.deliverNow(target.id);
+	await target.waitForIdle(BG);
+	assert.equal((await visibleWith(harness, target, needle)).length, 1, "the directly admitted tell is not re-delivered by the drain");
+	assert.equal((await visibleWith(harness, target, "other letter")).length, 1, "other letters in the batch still deliver");
+	assert.equal(mailbox(target.id, home).length, 0);
+});
+
+// ---- W2 defect 2: receipts from real Pi records ----
+
+test("real Pi: a replayed now: true tell whose entry settled unanswered/no_model reports the durable entry, never withdrawn or resend", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-tell-nomodel-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const { harness, root } = await noModelPi(home);
+	t.after(() => harness.close(BG));
+	const target = await harness.createConversation({ ownership: { kind: "ownerless" } }, BG);
+	const index: ArtifactIndexView = { root: root.id, rooms: [{ id: root.id, title: "Main chat", home: null }, { id: target.id, title: "Probe", home: root.id }], items: [] };
+	const first = await executeTell({ to: target.id, text: "wake probe", kind: "ask", now: true }, sendingApi(index, root.id, harness, "nm0", undefined), BG, { home, aliases: {} });
+	assert.doesNotMatch(text(first), /withdrawn|queued/);
+	await target.waitForIdle(BG);
+	const rec = await target.commit((tx: any) => tx.submissionByRequest(target.id, `tell:${root.id}:nm0`), BG);
+	assert.equal(rec.status, "unanswered");
+	assert.equal(rec.reason, "no_model");
+	assert.equal(typeof rec.entry, "number");
+	const replay = await executeTell({ to: target.id, text: "wake probe", kind: "ask", now: true }, sendingApi(index, root.id, harness, "nm0", undefined), BG, { home, aliases: {} });
+	assert.equal(text(replay), `Placed in ${target.id} ("Probe")'s transcript as entry ${rec.entry} (delivery: placed; handling: unanswered — reason: no_model). The entry is durably there; no resend needed.`);
+	assert.equal((await visibleWith(harness, target, "wake probe")).length, 1);
+});
+
+test("real Pi: a queued tell withdrawn before placement reports withdrawn; a completed turn reports turn completed, not reviewed", async (t) => {
+	const { harness, busy, idle, api, until, release, calls } = await piFixture(t);
+	await busy.submit(userInput("long task"), BG);
+	await until(() => calls() === 1);
+	const queued = await executeTell({ to: busy.id, text: "will be withdrawn", kind: "ask", now: true }, api("call-wd"), BG, { aliases: {} });
+	assert.match(text(queued), /delivery: queued followUp/);
+	const root = (await harness.root(BG)).id;
+	const rec = await busy.commit((tx: any) => tx.submissionByRequest(busy.id, `tell:${root}:call-wd`), BG);
+	assert.equal(await harness.abortSubmission(rec.id, BG, busy.id), "aborted");
+	const wd = await executeTell({ to: busy.id, text: "will be withdrawn", kind: "ask", now: true }, api("call-wd"), BG, { aliases: {} });
+	assert.match(text(wd), /was withdrawn before placement \(delivery: withdrawn, reason: aborted; handling: none\)\. It is not in the target's transcript; resend if it still matters\./);
+
+	// Pi done on an idle target: the turn completed with it in context.
+	const placed = await executeTell({ to: idle.id, text: "check Z", kind: "ask", now: true }, api("call-done"), BG, { aliases: {} });
+	assert.match(text(placed), /delivery: placed\/wake; handling: pending\)\. Entry \d+\./);
+	await until(() => calls() === 2);
+	release(1);
+	await idle.waitForIdle(BG);
+	const done = await executeTell({ to: idle.id, text: "check Z", kind: "ask", now: true }, api("call-done"), BG, { aliases: {} });
+	assert.match(text(done), /^Delivered to \d+ \("Idle"\) earlier \(delivery: placed; handling: turn completed — the receiver's turn finished with it in context; that does not mean it was acted on or resolved\)\. Entry \d+\.$/);
+	assert.doesNotMatch(text(done), /reviewed/);
+	release(0);
 });
