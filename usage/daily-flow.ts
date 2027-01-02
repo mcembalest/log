@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
-import type { ConversationId, Harness, SubmissionDraft } from "@earendil-works/pi-durable";
+import type { ConversationId, Harness, InputSubmissionDraft } from "@earendil-works/pi-durable";
 import { conf } from "../server/config.ts";
 import { localDay } from "../server/organs.ts";
 import { thirdInput } from "../files/docs.ts";
@@ -29,7 +29,7 @@ export const startFlow = ({ dir, home, harness, ctx }: { dir: string; home: stri
 				if (!notes?.length) return;
 				const conv = await harness.conversation(thread, ctx);
 				if (!conv) throw new Error(`no thread ${thread}`);
-				for (const text of notes) await conv.submit({ ...(thirdInput(text, "Usage (flow)") as SubmissionDraft), whenBusy: "followUp" }, ctx);
+				for (const text of notes) await conv.submit({ ...(thirdInput(text, "Usage (flow)") as InputSubmissionDraft), whenBusy: "followUp" }, ctx);
 			} catch (x: unknown) {
 				console.log("log: flow notes failed", x instanceof Error ? x.message : String(x));
 			}

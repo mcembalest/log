@@ -2,17 +2,18 @@
 // their write cost; what pi-ai sends for cacheRetention "long"; whether system-prompt changes break the prefix.
 // node usage/audit/6-cache.ts
 import { readFileSync } from "node:fs";
-import { assistants, compactions, DAY, isQuota, localMidnight, open, PATHS, PUBLISHED, snapshots, usd, verdict } from "./lib.ts";
+import { assistants, compactions, DAY, hasUsage, isQuota, localMidnight, open, PATHS, PUBLISHED, snapshots, usd, verdict, type WithUsage } from "./lib.ts";
 
 const now = Date.now();
 const week = localMidnight(now) - 6 * DAY;
 const BIG = 20_000;
 const HOUR = 3_600_000;
 // Explicit 1h prompt caching only (Anthropic): quota and implicit-cache models (write1h === 0, e.g. Gemini) have no cache writes.
-const all = assistants().filter((r) => r.u && !isQuota(r) && (PUBLISHED[r.model]?.write1h ?? 0) > 0);
+const all = assistants().filter((r): r is WithUsage => hasUsage(r) && !isQuota(r) && (PUBLISHED[r.model]?.write1h ?? 0) > 0);
 const comps = compactions();
 // Restarts: log appends a usage snapshot at every startup (cost.ts recordUsageDaily), and once on a date change.
 const snaps = snapshots().map((s) => s.at);
+type SystemEntry = { id: number; thread: number; at: number; keys: string | null };
 const db = open(PATHS.log);
 const systems = db
 	.prepare(
@@ -20,16 +21,18 @@ const systems = db
 		        (SELECT group_concat(key) FROM json_each(record,'$.model[0].sections')) AS keys
 		 FROM entries WHERE json_extract(record,'$.kind') = 'pi.system' ORDER BY id`,
 	)
-	.all();
+	.all() as SystemEntry[];
 db.close();
 
 // Walk each thread in id order, remembering the previous call.
-const prev = new Map();
-const prev2 = new Map(); // the call before the previous one
-const big = [];
-const shares = [];
-const uncached = []; // calls that sent > 5k input tokens uncached
-const sysOf = new Map(); // entry id -> the system changes an uncached call followed
+type BigWrite = { r: WithUsage; cause: string; gap: number; pcached: number; writeCost: number; asRead: number };
+type Uncached = { r: WithUsage; sys: string; restarted: boolean | undefined; extra: number };
+const prev = new Map<number, WithUsage>();
+const prev2 = new Map<number, WithUsage>(); // the call before the previous one
+const big: BigWrite[] = [];
+const shares: number[] = [];
+const uncached: Uncached[] = []; // calls that sent > 5k input tokens uncached
+const sysOf = new Map<number, SystemEntry[]>(); // entry id -> the system changes an uncached call followed
 let w = { read: 0, ctx: 0 };
 for (const r of all) {
 	const u = r.u;
@@ -46,8 +49,9 @@ for (const r of all) {
 	}
 	// A system change since the previous call; or, when the previous call also sent its history uncached, the change
 	// that call followed (the run goes on sending it uncached, e.g. The Log thread).
-	const sys = p ? systems.filter((s) => s.thread === r.thread && s.id > p.id && s.id < r.id) : [];
-	if (!sys.length && p && sysOf.has(p.id)) sys.push(...sysOf.get(p.id));
+	const sys: SystemEntry[] = p ? systems.filter((s) => s.thread === r.thread && s.id > p.id && s.id < r.id) : [];
+	const followed = p && sysOf.get(p.id); // sysOf only holds arrays: get() is truthy exactly when has()
+	if (!sys.length && followed) sys.push(...followed);
 	if (u.input > 5_000 && sys.length) sysOf.set(r.id, sys);
 	const compacted = p && comps.some((c) => c.thread === r.thread && c.id > p.id && c.id < r.id);
 	// The second call after a compaction (the first wrote the new prefix).
@@ -97,11 +101,11 @@ for (const r of all) {
 	big.push({ r, cause, gap, pcached, writeCost: u.cost.cacheWrite, asRead: (u.cacheWrite * pr.read) / 1e6 });
 }
 shares.sort((a, b) => a - b);
-const pc = (x) => (x === undefined ? "-" : `${(100 * x).toFixed(1)}%`);
-const q = (f) => shares[Math.floor(f * (shares.length - 1))];
+const pc = (x: number | undefined) => (x === undefined ? "-" : `${(100 * x).toFixed(1)}%`);
+const q = (f: number) => shares[Math.floor(f * (shares.length - 1))];
 console.log(`last 7 days (from ${new Date(week).toISOString()}): ${shares.length} calls`);
 console.log(`cache-read share of input-side tokens: weighted ${w.ctx ? ((100 * w.read) / w.ctx).toFixed(1) : "-"}%; per call p10 ${pc(q(0.1))} median ${pc(q(0.5))} p90 ${pc(q(0.9))}`);
-const by = {};
+const by: Record<string, { n: number; tokens: number; cost: number; avoid: number }> = {};
 for (const b of big) {
 	const x = (by[b.cause] ??= { n: 0, tokens: 0, cost: 0, avoid: 0 });
 	x.n++;
@@ -125,7 +129,7 @@ for (const x of uncached) console.log(`  entry ${x.r.id} thread ${x.r.thread} ${
 // What pi-ai sends: cache_control for cacheRetention "long".
 const dir = new URL(import.meta.resolve("@earendil-works/pi-ai/models")).pathname.replace(/dist\/.*$/, "");
 const src = readFileSync(`${dir}dist/api/anthropic-messages.js`, "utf8").split("\n");
-const show = (re) => src.map((l, i) => [i + 1, l]).filter(([, l]) => re.test(l)).map(([i, l]) => `  anthropic-messages.js:${i}: ${l.trim()}`);
+const show = (re: RegExp) => src.map((l, i): [number, string] => [i + 1, l]).filter(([, l]) => re.test(l)).map(([i, l]) => `  anthropic-messages.js:${i}: ${l.trim()}`);
 console.log("pi-ai request code:");
 console.log([...show(/const ttl = retention === "long"/), ...show(/cacheControl: \{ type: "ephemeral"/), ...show(/cache_control: cacheControl/), ...show(/lastBlock.cache_control = cacheControl/)].join("\n"));
 const after = all.filter((r) => r.at >= week && r.u.cacheWrite > 0);
@@ -135,7 +139,7 @@ console.log(`API-reported 1h share of cache writes in the window: ${after.filter
 // system prompt's size and rewrites the summary + first reply that the first call has just written with a 1h ttl. Request bodies are not stored, so a
 // lost cache entry and a differing request cannot be told apart; at ~$0.3-0.7 each they are counted and listed, not
 // failed on. A new pattern (cause "unexplained") still fails.
-const KNOWN = {};
+const KNOWN: Record<number, string> = {};
 const second = big.filter((b) => b.cause === "2nd call after compaction");
 if (second.length) console.log(`  2nd call after compaction, prefix lost: ${second.length}, ${usd(second.reduce((n, b) => n + b.writeCost, 0))} (${second.map((b) => b.r.id).join(", ")})`);
 for (const b of odd.filter((b) => KNOWN[b.r.id])) console.log(`  known: entry ${b.r.id}: ${KNOWN[b.r.id]}`);

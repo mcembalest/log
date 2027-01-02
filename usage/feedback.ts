@@ -13,22 +13,29 @@ import { appendAll, getDoc } from "../server/state.ts";
 // Read at use time (never frozen at import), so the account follows the active installation profile.
 const cloudflareAccountId = (home?: string): string => process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || currentInstallation(home).cloudflareAccount;
 
-export type FeedbackLineInput = {
-	version?: number | string;
+// The fields line() reads of a note. (Kept apart from the index signatures below: Omit<> over a type with
+// `[k: string]: unknown` keeps only the index signature and drops every named field.)
+type FeedbackFields = {
 	note?: string;
 	via?: string;
 	from?: string;
 	email?: string;
 	block?: { text?: string };
+};
+
+export type FeedbackLineInput = FeedbackFields & {
+	version?: number | string;
 	[k: string]: unknown;
 };
 
-export type FeedbackNote = Omit<FeedbackLineInput, "version"> & {
-	key: string;
+// A note as the shared page stores it in KV (its fields and whatever else it sent), and with its KV key.
+type StoredNote = FeedbackFields & {
 	artifact: string;
 	at: number;
 	version?: number;
+	[k: string]: unknown;
 };
+export type FeedbackNote = StoredNote & { key: string };
 
 export const line = (n: FeedbackLineInput, names: Record<string, string> = {}): string => {
 	// a key link's note carries the link's label, not an email
@@ -80,7 +87,7 @@ export function startFeedback({ home, ns, tell, stack, every = 300_000, api: bas
 				const r = await api("GET", `/values/${encodeURIComponent(k.name)}`);
 				if (!r.ok) continue;
 				try {
-					notes.push({ key: k.name, ...((await r.json()) as Omit<FeedbackNote, "key">) });
+					notes.push({ key: k.name, ...((await r.json()) as StoredNote) });
 				} catch {
 					await api("DELETE", `/values/${encodeURIComponent(k.name)}`);
 				}
