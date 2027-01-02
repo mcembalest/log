@@ -26,7 +26,7 @@ function makeDb() {
 		db.close();
 		rmSync(dir, { recursive: true, force: true });
 	};
-	return { db, put, openReadOnly, cleanup };
+	return { db, path, put, openReadOnly, cleanup };
 }
 
 test("empty store, missing table, non-mail rows, and empty arrays return zeroed summary without mutating read-only DB", () => {
@@ -320,14 +320,21 @@ test("malformed non-object items in mailbox arrays are not counted and trigger m
 	}
 });
 
-// Wraps a real DB and records every SQL string prepared and every row stepped (with body bytes).
-function recording(db: Db) {
+// Wraps a real DB and records every SQL string prepared and EVERY row SQLite returns through
+// get(), all() or iterate(), with the bytes of any body/value column it carried.
+function recording(db: Db, hooks: { beforeGet?: (sql: string, params: Array<string | number>) => void } = {}) {
 	const sql: string[] = [];
-	const rows: Array<{ key: string; bodyBytes: number }> = [];
-	const record = (r: unknown) => {
-		const row = r as { key?: unknown; body?: unknown };
-		if (typeof row?.key === "string") {
-			rows.push({ key: row.key, bodyBytes: typeof row.body === "string" ? Buffer.byteLength(row.body) : 0 });
+	const rows: Array<{ key: string; hasBody: boolean; bodyBytes: number }> = [];
+	const record = <T,>(r: T): T => {
+		if (r && typeof r === "object") {
+			const row = r as Record<string, unknown>;
+			if (!("key" in row) && !("body" in row) && !("value" in row)) return r; // schema probes
+			let bodyBytes = 0;
+			for (const col of ["body", "value"]) {
+				const v = row[col];
+				if (typeof v === "string") bodyBytes += Buffer.byteLength(v);
+			}
+			rows.push({ key: String(row.key ?? ""), hasBody: "body" in row || "value" in row, bodyBytes });
 		}
 		return r;
 	};
@@ -343,13 +350,21 @@ function recording(db: Db) {
 						};
 					}
 					if (prop === "all") return (...params: Array<string | number>) => target.all(...params).map(record);
+					if (prop === "get") {
+						return (...params: Array<string | number>) => {
+							hooks.beforeGet?.(text, params);
+							return record(target.get(...params));
+						};
+					}
 					const v: unknown = Reflect.get(target, prop, target);
 					return typeof v === "function" ? v.bind(target) : v;
 				},
 			});
 		},
 	};
-	return { db: wrapped as unknown as Db, sql, rows };
+	const fetched = () => rows.filter((r) => r.hasBody);
+	const readBodies = () => rows.reduce((n, r) => n + r.bodyBytes, 0);
+	return { db: wrapped as unknown as Db, sql, rows, fetched, readBodies };
 }
 
 test("scoped read authorizes before SQL: 185 x 32 KiB mailboxes, one granted, reads exactly one row", () => {
@@ -363,8 +378,9 @@ test("scoped read authorizes before SQL: 185 x 32 KiB mailboxes, one granted, re
 		try {
 			const rec = recording(ro);
 			const res = readMailSummary(rec.db, { now: NOW, allowedThreads: new Set([77]) });
-			assert.deepEqual(rec.rows.map((r) => r.key), ["77"], "only the granted row is stepped");
-			assert.ok(rec.rows[0].bodyBytes < 40 * 1024);
+			assert.deepEqual(rec.rows.map((r) => r.key), ["77", "77"], "only the granted row: metadata, then body");
+			assert.deepEqual(rec.fetched().map((r) => r.key), ["77"]);
+			assert.ok(rec.readBodies() < 40 * 1024);
 			assert.ok(rec.sql.some((q) => /key IN \(\?\)/.test(q)), "granted keys are bound into SQL");
 			assert.ok(rec.sql.every((q) => !/\b(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|PRAGMA)\b/i.test(q)));
 			assert.equal(res.totalMailboxes, 1);
@@ -424,7 +440,8 @@ test("mailbox keys and grants are canonical positive base-10 integers only", () 
 		const rec = recording(f.db);
 		const scopedNotes: string[] = [];
 		const scoped = readMailSummary(rec.db, { now: NOW, allowedThreads: [7], note: (r) => scopedNotes.push(r) });
-		assert.deepEqual(rec.rows.map((r) => r.key), ["7"]);
+		assert.deepEqual(rec.fetched().map((r) => r.key), ["7"]);
+		assert.ok(rec.rows.every((r) => r.key === "7"));
 		assert.equal(scoped.totalUnread, 1);
 		assert.equal(scoped.oldestAgeMs, 1000);
 		assert.deepEqual(scopedNotes, []);
@@ -492,14 +509,14 @@ test("cumulative byte budget stops the scan cleanly and reports truncated/partia
 		const notes: string[] = [];
 		const budget = rowBytes * 5 + 10;
 		const res = readMailSummary(rec.db, { now: NOW, maxTotalBytes: budget, limit: 50, note: (r) => notes.push(r) });
-		const readBodies = rec.rows.reduce((n, r) => n + r.bodyBytes, 0);
 		assert.equal(res.totalMailboxes, 5);
 		assert.equal(res.totalUnread, 5);
 		assert.equal(res.truncated, true);
 		assert.equal(res.partial, true);
 		assert.deepEqual(notes, ["mail"]);
-		assert.ok(rec.rows.length <= 6, `stepped ${rec.rows.length} rows, stopped at budget`);
-		assert.ok(readBodies - rec.rows[rec.rows.length - 1].bodyBytes <= budget, "parsed bytes stay within budget");
+		assert.equal(rec.fetched().length, 5, "the 6th body is never fetched");
+		assert.ok(rec.readBodies() <= budget, `read ${rec.readBodies()} body bytes, budget ${budget}`);
+		assert.equal(rec.readBodies(), rowBytes * 5);
 
 		// Scoped reads share the same cumulative budget.
 		const scoped = readMailSummary(f.db, { now: NOW, maxTotalBytes: rowBytes * 2, allowedThreads: [1, 2, 3, 4] });
@@ -518,6 +535,163 @@ test("cumulative byte budget stops the scan cleanly and reports truncated/partia
 		const bounded = readMailSummary(f.db, { now: NOW });
 		assert.equal(bounded.truncated, true);
 		assert.ok(bounded.totalMailboxes < 40 + 185);
+	} finally {
+		f.cleanup();
+	}
+});
+
+// 262,144-byte mailbox JSON (exactly MAX_MAIL_ROW_BYTES).
+function rowOfExactly(bytes: number, tag: string): string {
+	const shell = JSON.stringify([{ by: tag, at: NOW - 1000, data: { kind: "fyi" }, text: "" }]);
+	const v = JSON.stringify([{ by: tag, at: NOW - 1000, data: { kind: "fyi" }, text: "q".repeat(bytes - Buffer.byteLength(shell)) }]);
+	assert.equal(Buffer.byteLength(v), bytes);
+	return v;
+}
+
+test("budget regression (a): maxTotalBytes 0 or negative fetches zero body bytes", () => {
+	const f = makeDb();
+	try {
+		f.put("1", rowOfExactly(MAX_MAIL_ROW_BYTES, "a"));
+		f.put("2", rowOfExactly(MAX_MAIL_ROW_BYTES, "b"));
+		for (const maxTotalBytes of [0, -1, -1e12, 0.5]) {
+			for (const allowedThreads of [null, [1, 2]]) {
+				const rec = recording(f.db);
+				const res = readMailSummary(rec.db, { now: NOW, maxTotalBytes, allowedThreads });
+				assert.equal(rec.readBodies(), 0, `maxTotalBytes ${maxTotalBytes}`);
+				assert.equal(rec.fetched().length, 0);
+				assert.equal(res.totalMailboxes, 0);
+				assert.equal(res.truncated, true);
+				assert.equal(res.partial, true);
+			}
+		}
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("budget regression (b): 1 MiB over five granted 256 KiB rows fetches exactly four", () => {
+	const f = makeDb();
+	try {
+		for (let i = 1; i <= 5; i++) f.put(String(i), rowOfExactly(MAX_MAIL_ROW_BYTES, `s${i}`));
+		for (const allowedThreads of [[1, 2, 3, 4, 5], null]) {
+			const rec = recording(f.db);
+			const res = readMailSummary(rec.db, { now: NOW, maxTotalBytes: 1_048_576, allowedThreads });
+			assert.ok(rec.readBodies() <= 1_048_576, `read ${rec.readBodies()}`);
+			assert.equal(rec.readBodies(), 4 * MAX_MAIL_ROW_BYTES);
+			assert.deepEqual(rec.fetched().map((r) => r.key), ["1", "2", "3", "4"], "0 body bytes for the 5th");
+			assert.equal(res.totalMailboxes, 4);
+			assert.equal(res.truncated, true);
+			assert.equal(res.partial, true);
+		}
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("budget regression (c): owner read never fetches bodies of non-canonical or oversized keys", () => {
+	const f = makeDb();
+	try {
+		const malformed = ["007", "+7", "0", "-1", "7 ", " 8", "abc", "9007199254740993"];
+		malformed.forEach((key, i) => {
+			f.put(key, i % 2 ? rowOfExactly(MAX_MAIL_ROW_BYTES, "m") : "w".repeat(MAX_MAIL_ROW_BYTES + 4096 * (i + 1)));
+		});
+		f.put("12", rowOfExactly(MAX_MAIL_ROW_BYTES + 1, "big")); // canonical but over the row cap
+		const small = JSON.stringify([{ by: "ok", at: NOW - 500, data: { kind: "ask" }, text: "hi" }]);
+		f.put("5", small);
+
+		const rec = recording(f.db);
+		const notes: string[] = [];
+		const res = readMailSummary(rec.db, { now: NOW, note: (r) => notes.push(r) });
+		assert.deepEqual(rec.fetched().map((r) => r.key), ["5"]);
+		assert.equal(rec.readBodies(), Buffer.byteLength(small));
+		assert.deepEqual(res.mailboxes.map((m) => m.thread), [5]);
+		assert.equal(res.partial, true);
+		assert.equal(res.truncated, false);
+		assert.equal(notes.length, malformed.length + 1);
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("budget regression (d): non-finite maxTotalBytes or limit throws RangeError before any SQL", () => {
+	const f = makeDb();
+	try {
+		f.put("1", rowOfExactly(MAX_MAIL_ROW_BYTES, "a"));
+		for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+			for (const opts of [{ maxTotalBytes: bad }, { limit: bad }, { maxTotalBytes: bad, allowedThreads: [1] }, { maxTotalBytes: bad, allowedThreads: [] }]) {
+				const rec = recording(f.db);
+				assert.throws(() => readMailSummary(rec.db, { now: NOW, ...opts }), RangeError);
+				assert.deepEqual(rec.sql, []);
+				assert.equal(rec.rows.length, 0);
+				assert.equal(rec.readBodies(), 0);
+			}
+		}
+		// Finite values above the ceiling are clamped, not rejected.
+		assert.equal(readMailSummary(f.db, { now: NOW, maxTotalBytes: 1e15, limit: 1e9 }).totalMailboxes, 1);
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("budget regression (e): a row growing past the remaining budget between phases is withheld by SQL", () => {
+	const f = makeDb();
+	try {
+		const small = JSON.stringify([{ by: "ok", at: NOW - 500, data: { kind: "ask" }, text: "hi" }]);
+		f.put("1", small);
+		f.put("2", small);
+		f.put("3", small);
+		const budget = Buffer.byteLength(small) * 3 + 100;
+
+		for (const readOnly of [true, false]) {
+			f.put("2", small);
+			const reader = readOnly ? f.openReadOnly() : new Db(f.path);
+			try {
+				let grown = false;
+				const rec = recording(reader, {
+					beforeGet: (sql, params) => {
+						// Grow thread 2 after its metadata passed the budget check, before its body fetch.
+						if (!grown && /key = \?/.test(sql) && params[1] === "2") {
+							grown = true;
+							f.put("2", rowOfExactly(8_192, "grown"));
+						}
+					},
+				});
+				const res = readMailSummary(rec.db, { now: NOW, maxTotalBytes: budget, allowedThreads: readOnly ? [1, 2, 3] : null });
+				assert.equal(grown, true);
+				assert.deepEqual(rec.fetched().map((r) => [r.key, r.bodyBytes]), [
+					["1", Buffer.byteLength(small)],
+					["2", 0],
+				]);
+				assert.ok(rec.readBodies() <= budget);
+				assert.equal(res.truncated, true);
+				assert.equal(res.partial, true);
+				assert.deepEqual(res.mailboxes.map((m) => m.thread), [1]);
+			} finally {
+				reader.close();
+			}
+		}
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("unscoped metadata pagination visits every row across page boundaries exactly once", () => {
+	const f = makeDb();
+	try {
+		const letter = JSON.stringify([{ by: "bot", at: NOW - 10, data: { kind: "fyi" }, text: "." }]);
+		f.db.exec("BEGIN");
+		for (let i = 1; i <= 1_234; i++) f.put(String(i), letter);
+		f.put("", letter); // empty key sorts first and must not stall the keyset cursor
+		f.db.exec("COMMIT");
+		const rec = recording(f.db);
+		const res = readMailSummary(rec.db, { now: NOW });
+		assert.equal(res.totalMailboxes, 1_234);
+		assert.equal(res.totalUnread, 1_234);
+		assert.equal(res.truncated, false);
+		assert.equal(res.partial, true, "the empty key is skipped as non-canonical");
+		const fetchedKeys = rec.fetched().map((r) => r.key);
+		assert.equal(new Set(fetchedKeys).size, 1_234);
+		assert.equal(fetchedKeys.length, 1_234);
 	} finally {
 		f.cleanup();
 	}

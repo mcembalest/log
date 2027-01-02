@@ -1,17 +1,21 @@
 // Strictly read-only summary of unread queued mail in log_state (store = 'mail').
 // Authorization happens before SQL: a scoped caller (allowedThreads) only ever reads the exact
 // canonical keys it was granted, and an empty grant never touches SQLite.
-// Each row is capped at MAX_MAIL_ROW_BYTES before JSON parsing, all rows together at
-// MAX_MAIL_TOTAL_BYTES (the scan stops before exceeding it and reports truncated/partial),
-// and returned mailbox entries are bounded by limit.
+// Reads are two-phase: a metadata-only scan (key, byte length; never the value) authorizes,
+// validates and size-checks each row, and only then is that one body fetched with a SQL-side
+// length guard. Body bytes are capped at MAX_MAIL_ROW_BYTES per row and MAX_MAIL_TOTAL_BYTES
+// cumulatively (the scan stops before exceeding it and reports truncated/partial), so
+// non-canonical, ungranted, oversized or over-budget rows never have their body read.
+// Returned mailbox entries are bounded by limit.
 // Mailbox keys are canonical positive base-10 integers ("7", never "007", "+7", "0", "7 ").
 // Never initializes or mutates SQLite, never includes raw letter body text or secrets, and a
 // scoped summary never names or titles threads outside its grant.
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 
 export const MAX_MAIL_ROW_BYTES = 262_144;
 export const MAX_MAIL_TOTAL_BYTES = 1_048_576;
 const MAX_KEYS_PER_QUERY = 500;
+const META_PAGE_ROWS = 500;
 const CANONICAL_ID_RE = /^[1-9][0-9]*$/;
 const MAX_SAFE_DATE_MS = 8.64e15;
 const DEFAULT_LIMIT = 12;
@@ -53,7 +57,7 @@ export type ReadMailSummaryOptions = {
 	limit?: number;
 	/** null/undefined = unscoped. Otherwise only these canonical positive integer ids are read. */
 	allowedThreads?: Iterable<number | string> | null;
-	/** Cumulative byte budget over all row bodies read; clamped to MAX_MAIL_TOTAL_BYTES. */
+	/** Cumulative byte budget over all row bodies read; clamped to [0, MAX_MAIL_TOTAL_BYTES]. Non-finite throws RangeError. */
 	maxTotalBytes?: number;
 	resolveTitle?: (id: number) => string | null;
 	note?: MailNote;
@@ -113,9 +117,20 @@ function emptySummary(): MailSummary {
 	};
 }
 
-type MailRow = { key: unknown; len: unknown; body: unknown };
+type MetaRow = { key: string; len: number };
+
+function asMeta(row: Record<string, unknown>): MetaRow | null {
+	return typeof row.key === "string" ? { key: row.key, len: Number(row.len) } : null;
+}
 
 export function readMailSummary(db: DatabaseSync, opts: ReadMailSummaryOptions = {}): MailSummary {
+	// Validate before touching SQLite: NaN would silently disable every budget comparison.
+	if (opts.maxTotalBytes !== undefined && !Number.isFinite(opts.maxTotalBytes)) {
+		throw new RangeError("maxTotalBytes must be a finite number");
+	}
+	if (opts.limit !== undefined && !Number.isFinite(opts.limit)) {
+		throw new RangeError("limit must be a finite number");
+	}
 	const now = opts.now ?? Date.now();
 	const limit = Math.max(0, Math.min(MAX_LIMIT, Math.trunc(opts.limit ?? DEFAULT_LIMIT)));
 	const budget = Math.max(0, Math.min(MAX_MAIL_TOTAL_BYTES, Math.trunc(opts.maxTotalBytes ?? MAX_MAIL_TOTAL_BYTES)));
@@ -154,40 +169,20 @@ export function readMailSummary(db: DatabaseSync, opts: ReadMailSummaryOptions =
 		note?.("mail");
 	};
 
-	// Returns false once the cumulative budget would be exceeded: stop reading further rows.
-	const consume = (row: MailRow): boolean => {
-		const rawKey = typeof row.key === "string" ? row.key : null;
-		const threadId = canonicalThreadId(rawKey);
-		if (threadId === null) {
-			// Only reachable unscoped; scoped queries match exact canonical keys.
-			skip();
-			return true;
-		}
-		if (allowed && !allowed.has(threadId)) return true;
-
-		const len = typeof row.len === "number" ? row.len : Number(row.len);
-		if (!Number.isFinite(len) || len > MAX_MAIL_ROW_BYTES || typeof row.body !== "string") {
-			skip();
-			return true;
-		}
-		if (usedBytes + len > budget) {
-			truncated = true;
-			return false;
-		}
-		usedBytes += len;
-
+	// Parses one already-fetched, already-budgeted mailbox body into a summary entry.
+	const consume = (threadId: number, body: string): void => {
 		let parsed: unknown;
 		try {
-			parsed = JSON.parse(row.body);
+			parsed = JSON.parse(body);
 		} catch {
 			skip();
-			return true;
+			return;
 		}
 		if (!Array.isArray(parsed)) {
 			skip();
-			return true;
+			return;
 		}
-		if (parsed.length === 0) return true;
+		if (parsed.length === 0) return;
 
 		let validCount = 0;
 		let hasMalformedItem = false;
@@ -224,7 +219,7 @@ export function readMailSummary(db: DatabaseSync, opts: ReadMailSummaryOptions =
 		}
 
 		if (hasMalformedItem) skip();
-		if (validCount === 0) return true;
+		if (validCount === 0) return;
 
 		totalUnread += validCount;
 		totalAsks += asks;
@@ -237,14 +232,53 @@ export function readMailSummary(db: DatabaseSync, opts: ReadMailSummaryOptions =
 			oldestAgeMs: boxOldestAtMs === null ? null : Math.max(0, now - boxOldestAtMs),
 			senders: [...senderSet],
 		});
+	};
+
+	// Phase 2 statement: one exact key, value only if it still fits what the budget allows.
+	let fetchBody: StatementSync | null = null;
+
+	// Returns false to stop the scan (budget reached). No body is read unless the metadata
+	// row is canonical, granted, within the row cap and within the remaining budget.
+	const visit = (meta: MetaRow): boolean => {
+		const threadId = canonicalThreadId(meta.key);
+		if (threadId === null) {
+			skip(); // Only reachable unscoped; scoped queries match exact canonical keys.
+			return true;
+		}
+		if (allowed && !allowed.has(threadId)) return true;
+		if (!Number.isFinite(meta.len) || meta.len < 0 || meta.len > MAX_MAIL_ROW_BYTES) {
+			skip();
+			return true;
+		}
+		const remaining = budget - usedBytes;
+		if (meta.len > remaining) {
+			truncated = true;
+			return false;
+		}
+
+		fetchBody ??= db.prepare(
+			`SELECT key, octet_length(value) AS len, CASE WHEN octet_length(value) <= ? THEN value END AS body
+			 FROM log_state WHERE store = 'mail' AND key = ?`,
+		);
+		const fetched = fetchBody.get(Math.min(MAX_MAIL_ROW_BYTES, remaining), meta.key);
+		if (!fetched) return true; // Deleted between phases.
+		const actualLen = Number(fetched.len);
+		if (!Number.isFinite(actualLen) || actualLen < 0 || actualLen > MAX_MAIL_ROW_BYTES) {
+			skip();
+			return true;
+		}
+		if (actualLen > remaining || typeof fetched.body !== "string") {
+			truncated = true; // Grew past the budget between phases; SQL withheld the body.
+			return false;
+		}
+		usedBytes += actualLen;
+		consume(threadId, fetched.body);
 		return true;
 	};
 
-	// The body is only materialized for rows within the per-row cap, and rows are stepped
-	// lazily so nothing past the cumulative budget is read.
-	const select = `SELECT key, octet_length(value) AS len,
-		CASE WHEN octet_length(value) <= ${MAX_MAIL_ROW_BYTES} THEN value END AS body
-		FROM log_state WHERE store = 'mail'`;
+	// Phase 1 reads metadata in bounded pages (.all(), so no statement is left open while
+	// bodies are fetched). Ordered by the (store, key) primary-key index: no sort, no value.
+	const meta = "SELECT key, octet_length(value) AS len FROM log_state WHERE store = 'mail'";
 	try {
 		const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='log_state'").get();
 		if (!hasTable) return emptySummary();
@@ -253,17 +287,37 @@ export function readMailSummary(db: DatabaseSync, opts: ReadMailSummaryOptions =
 			const keys = [...allowed].sort((a, b) => a - b).map(String);
 			scan: for (let i = 0; i < keys.length; i += MAX_KEYS_PER_QUERY) {
 				const chunk = keys.slice(i, i + MAX_KEYS_PER_QUERY);
-				const stmt = db.prepare(
-					`${select} AND key IN (${chunk.map(() => "?").join(",")}) ORDER BY key`,
-				);
-				for (const row of stmt.iterate(...chunk)) {
-					if (!consume(row as MailRow)) break scan;
+				const rows = db.prepare(`${meta} AND key IN (${chunk.map(() => "?").join(",")}) ORDER BY key`).all(...chunk);
+				for (const row of rows) {
+					const m = asMeta(row);
+					if (m && !visit(m)) break scan;
 				}
 			}
 		} else {
-			const stmt = db.prepare(`${select} ORDER BY key`);
-			for (const row of stmt.iterate()) {
-				if (!consume(row as MailRow)) break;
+			const page = db.prepare(`${meta} AND key > ? ORDER BY key LIMIT ${META_PAGE_ROWS}`);
+			let after = "";
+			let first = true;
+			scan: for (;;) {
+				// "" is itself a possible key, so the first page must include it.
+				const rows = first
+					? db.prepare(`${meta} ORDER BY key LIMIT ${META_PAGE_ROWS}`).all()
+					: page.all(after);
+				first = false;
+				const before = after;
+				for (const row of rows) {
+					const m = asMeta(row);
+					if (!m) {
+						skip();
+						continue;
+					}
+					after = m.key;
+					if (!visit(m)) break scan;
+				}
+				if (rows.length < META_PAGE_ROWS) break;
+				if (after === before) {
+					skip(); // A full page of non-text keys: cannot advance, stop rather than spin.
+					break;
+				}
 			}
 		}
 	} catch {
