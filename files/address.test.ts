@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ADDRESS_DEPTH_MAX, addressMap, addressOf, aliasId, idAtAddress, normalizeAddress, organAliases, resolveAddress, slugSegment, SEGMENT_MAX } from "./address.ts";
-import { homePath, listText, resolveTarget, resolveTargetInfo, roomArg, type ArtifactIndexView } from "./folders.ts";
+import { ancestryVisibility, homePath, listText, resolveTarget, resolveTargetInfo, roomArg, roomIndex, type ArtifactIndexView, type ThingLike } from "./folders.ts";
 
 const IX: ArtifactIndexView = {
 	root: 1,
@@ -231,6 +231,111 @@ test("homePath: complete ancestry past the old 64 cap, rooted at the main chat",
 	assert.equal(hp.length, 101);
 	assert.equal(hp[0].id, 1);
 	assert.equal(hp[100].id, 7100);
+});
+
+// The #312 reference: each thing walks its own full chain (O(N x depth)); the indexed pass must agree with it exactly.
+const referenceAddresses = (ix: ArtifactIndexView): Map<number, string> => {
+	const rooms = new Map((ix.rooms ?? []).map((r) => [r.id, r]));
+	// Sibling segments are unchanged by the indexed pass; take each thing's own segment from the tail of its address.
+	const seg = addressMap(ix).byId;
+	const out = new Map<number, string>();
+	const leaf = (id: number) => seg.get(id)!.split("/").pop()!;
+	for (const t of [...(ix.rooms ?? []), ...ix.items]) {
+		if (t.id === ix.root || out.has(t.id)) continue;
+		const path: number[] = [];
+		const visited = new Set<number>();
+		let ok = true;
+		for (let x: ThingLike | undefined = t; x; x = x.home == null ? undefined : rooms.get(x.home)) {
+			if (x.id === ix.root) break;
+			if (visited.has(x.id) || path.length >= ADDRESS_DEPTH_MAX) { ok = false; break; }
+			visited.add(x.id);
+			path.unshift(x.id);
+		}
+		out.set(t.id, ok ? path.map(leaf).join("/") : String(t.id));
+	}
+	return out;
+};
+
+// Counts reads of `home` on every listed thing, so a test can see how many ancestry steps a pass takes.
+const counted = (ix: ArtifactIndexView) => {
+	const reads = { n: 0 };
+	const wrap = (t: ThingLike) => new Proxy(t, { get: (o, k) => (k === "home" && reads.n++, (o as any)[k]) });
+	return { reads, ix: { root: ix.root, rooms: (ix.rooms ?? []).map(wrap), items: ix.items.map(wrap) } as ArtifactIndexView };
+};
+
+test("performance: a 1000-deep chain snapshot resolves in O(N) ancestry steps, with #312's fallbacks intact", () => {
+	const N = 1000;
+	const rooms = chain(10_000, N, (i) => `Deep ${i % 3}`);
+	// Plus 1000 artifacts spread along the chain, so per-id lookups must be indexed too (not items.find per thing).
+	const spread = Array.from({ length: N }, (_, k) => ({ id: 30_001 + k, title: `Doc ${k}`, home: 10_001 + k }));
+	const base: ArtifactIndexView = { root: 1, rooms: [{ id: 1, title: "Main chat", home: null }, ...rooms], items: [{ id: 20_001, title: "Leaf", home: 10_000 + ADDRESS_DEPTH_MAX }, { id: 20_002, title: "Leaf", home: 10_000 + N }, ...spread] };
+	const { ix, reads } = counted(base);
+	const maps = addressMap(ix);
+	// Each thing's chain is walked once across the snapshot, not once per descendant (a constant few reads per thing; the old pass read ~65 per thing, ~63k in all).
+	const things = base.rooms!.length + base.items.length;
+	assert.ok(reads.n <= 8 * things, `addressMap read ${reads.n} homes for ${things} things`);
+	// Correctness: at-cap paths are full and rooted; everything deeper (and the leaf below it) is its own numeric id.
+	for (let i = 1; i <= N; i++) {
+		const id = 10_000 + i, addr = maps.byId.get(id)!;
+		if (i > ADDRESS_DEPTH_MAX) assert.equal(addr, String(id));
+		else assert.equal(addr.split("/").length, i, addr);
+	}
+	assert.equal(maps.byId.get(20_001), "20001");
+	assert.equal(maps.byId.get(20_002), "20002");
+	// main, the 64 rooms within the cap and the 63 docs under rooms 1..63 (a doc under room 64 is 65 deep: numeric).
+	assert.equal(maps.byAddress.size, 1 + ADDRESS_DEPTH_MAX + (ADDRESS_DEPTH_MAX - 1));
+	assert.deepEqual(new Map([...maps.byId].filter(([id]) => id !== 1)), referenceAddresses(base));
+
+	// Scoped visibility over the same snapshot: at most one ok() per thing, not one per (thing, ancestor) pair.
+	let checks = 0;
+	reads.n = 0;
+	const hidden = 10_000 + 500;
+	const visible = ancestryVisibility(ix, (id) => (checks++, id !== hidden));
+	const all = [...(ix.rooms ?? []), ...ix.items];
+	const seen = all.map((t) => visible(t.id));
+	assert.ok(checks <= all.length, `${checks} ok() calls for ${all.length} things`);
+	assert.ok(reads.n <= 2 * all.length, `visibility read ${reads.n} homes`);
+	// Hidden-path privacy: nothing at or below the ungranted room is visible; everything above it is.
+	all.forEach((t, k) => {
+		const home = t.id > 30_000 ? t.home! : t.id;
+		const below = t.id === 20_002 || (home >= hidden && home <= 10_000 + N);
+		assert.equal(seen[k], !below, `thing ${t.id}`);
+		assert.equal(seen[k], homePath(base, t.id).every((x) => x.id !== hidden));
+	});
+
+	// Wall clock: generous enough for slow CI, far below the quadratic pass (Astra: 292ms for a 1000-chain).
+	const rounds = 5, t0 = performance.now();
+	for (let r = 0; r < rounds; r++) {
+		const m = addressMap(base).byId;
+		const vis = ancestryVisibility(base, (id) => id !== hidden);
+		for (const t of all) if (vis(t.id)) m.get(t.id);
+	}
+	const ms = (performance.now() - t0) / rounds;
+	assert.ok(ms < 60, `1000-chain snapshot pass took ${ms.toFixed(1)}ms`);
+});
+
+test("ancestryVisibility and indexed homePath agree with homePath on random forests with cycles", () => {
+	let seed = 312;
+	const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) % n);
+	for (let round = 0; round < 40; round++) {
+		const n = 30;
+		const rooms: ThingLike[] = [{ id: 1, title: "Main chat", home: null }];
+		for (let i = 2; i <= n; i++) rooms.push({ id: i, title: `R${rand(4)}`, home: rand(6) === 0 ? null : rand(8) === 0 ? 99 : 1 + rand(n) });
+		const items: ThingLike[] = Array.from({ length: 10 }, (_, k) => ({ id: 100 + k, title: `I${rand(3)}`, home: 1 + rand(n) }));
+		const ix: ArtifactIndexView = { root: 1, rooms, items };
+		const denied = new Set(Array.from({ length: 4 }, () => 2 + rand(n - 1)));
+		const ok = (id: number) => !denied.has(id);
+		const visible = ancestryVisibility(ix, ok);
+		const index = roomIndex(ix);
+		const order = [...rooms, ...items, { id: 555, title: "", home: null }].sort(() => rand(3) - 1);
+		for (const t of order) {
+			const hp = homePath(ix, t.id);
+			assert.deepEqual(homePath(ix, t.id, index), hp);
+			assert.equal(visible(t.id), hp.every((x) => ok(x.id)), `round ${round} thing ${t.id}`);
+		}
+		// Addresses: indexed pass equals the per-thing reference walk, cycles and all.
+		assert.deepEqual(new Map([...addressMap(ix).byId].filter(([id]) => id !== 1)), referenceAddresses(ix));
+	}
 });
 
 test("organ aliases: roles plus core, library and log-room", () => {

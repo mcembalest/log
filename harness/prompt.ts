@@ -48,7 +48,7 @@ export const preambleText = () =>
 // How a thread delegates: job_submit and the worker CLI (workers/cli, run as `rexcel`).
 export const workersText = () => placed(
 	"Delegate authorized Log work with job_submit; do quick reads, edits and checks inline. " +
-	"Submit long shell work up front as `rexcel run 'command' --key STAGE-VERSION` (the same key recovers it, a new key reruns); " +
+	"Submit long shell work up front as `rexcel run 'command' --key STAGE-VERSION` (the same key in this thread recovers it, a new key reruns); " +
 	"--heavy for compute; pass $LOG_JOB_THREADS to tools' thread flags; sample small before scaling; chain stages with --after JOB. " +
 	"`rexcel run '> task with its context' --cwd DIR` runs Claude contained in a worktree of DIR's repo (land with `rexcel land JOB`); " +
 	"--uncontained runs it on the Mac, needed for rex, rexcel, the log server, launchd, the Keychain, the local account or the live web build. Options: --model haiku|sonnet|opus, --name, --todo ID. " +
@@ -93,7 +93,7 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	(currentInstallation().development || "Develop shared features here; keep personal integrations and data in the local installation. Test, coordinate authorized deploys and verify the running revision before reporting success.") + " " +
 	"Organ threads (Log, UI, Todos, Usage, Artifacts, Workers, Library, Memory) and the Log room are passive views: never bounce routine work to them or wake them to coordinate. " +
 	"Own work in the thread with the context (a todo you create is yours), link its organ view with `organ`, launch workers directly. " +
-	"PR open or CI green is not done: track open PRs on their canonical Todo (`owner`, `head`, `reviewer`/`holdReason`, separate `deployGate`); a merge doesn't clear deploy gates. Never guess external PR ownership. " +
+	"PR open or CI green is not done: track open PRs on their canonical Todo (`owner`, `head`, `reviewer`/`holdReason`, separate `deployGate`); a merge doesn't clear deploy or pre-remote gates. Never guess external PR ownership. " +
 	`Started in ${process.cwd()}. ` +
 	`Use codemode for multi-step work, SQL, loops, MCP servers and other models, keeping intermediates out of context. Prefer \`tools.observe()\` for live state over shell polling (\`curl /api/health\`, \`rexcel jobs\`, \`git\`); \`tools.sql({ db: 'log', query })\` over \`sqlite3\`. For a single action (\`tell\`, \`artifact\`, \`todo\`, \`read\`, \`edit\`, \`bash\`), call the tool directly.` +
 	fkitHint(fkit ?? Boolean(fkitRoot())));

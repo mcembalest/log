@@ -126,6 +126,10 @@ test("static prompt sections stay within their character budget and never repeat
 		assert.match(sections.rexcel, re);
 	for (const re of [/not tool output: report/, /\\\(\.\.\.\\\)/, /single \$ is plain/, /touch-action: none/, /window\.log/, /mobile-first/, /never print/, /launchd \(test\.log\.server\)/, /Restarting Rex/, /passive views/, /never bounce routine work/, /`organ`/, /`deployGate`/, /Never guess external PR ownership/, /codemode/, /call the tool directly/, /fk why/])
 		assert.match(sections.harness, re);
+	// Astra W2 (#311): key recovery is scoped to the thread, and a merge clears neither deploy nor pre-remote gates.
+	assert.match(sections.rexcel, /the same key in this thread recovers it/);
+	assert.match(sections.harness, /doesn't clear deploy or pre-remote gates/);
+	assert.ok(total <= PROMPT_BUDGET.total, `static prompt ${total} chars exceeds ${PROMPT_BUDGET.total}`);
 	for (const re of [/log\.user/, /pi\.compaction/, /\[memory\] correct the context: /, /node memory\/pins\.ts add/, /tools\.incident/]) assert.match(sections.memory, re);
 	for (const re of [/exactly `·`/, /Never answer the user's own message with `·`/]) assert.match(sections.latent, re);
 }));

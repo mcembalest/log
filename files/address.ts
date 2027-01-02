@@ -81,33 +81,47 @@ const segments = (ix: ArtifactIndexView, all: readonly ThingLike[], rooms: Reado
 // The most segments a path address may have. Deeper chains (and cyclic ones) are addressed by their numeric id.
 export const ADDRESS_DEPTH_MAX = 64;
 
-// t's segments from below the main chat down to t, or undefined when the chain loops or exceeds ADDRESS_DEPTH_MAX.
-// The walk follows homes through listed rooms only and ends at the root or at a missing/non-room home (which
-// segments() also treats as top level), so a complete chain is exactly what the sibling segments were chosen against.
-const fullPath = (
-	t: ThingLike,
-	byThing: ReadonlyMap<number, ThingLike>,
+// Every listed thing's path address below the main chat, memoized along the ancestry so a whole snapshot costs O(N)
+// map lookups (each thing is walked once, not once per descendant). A thing maps to undefined when its chain loops
+// (or hangs below a loop) or exceeds ADDRESS_DEPTH_MAX segments. The walk follows homes through listed rooms only
+// and ends at the root or at a missing/non-room home (which segments() also treats as top level), so a complete chain
+// is exactly what the sibling segments were chosen against.
+const fullPaths = (
+	all: readonly ThingLike[],
 	rooms: ReadonlyMap<number, ThingLike>,
 	seg: ReadonlyMap<number, string>,
 	root: number | undefined,
-): string[] | undefined => {
-	const path: string[] = [];
-	const visited = new Set<number>();
-	for (let x: ThingLike | undefined = byThing.get(t.id); x; x = x.home == null ? undefined : rooms.get(x.home)) {
-		if (x.id === root) break;
-		if (visited.has(x.id)) return undefined; // cycle: no well-defined ancestry
-		visited.add(x.id);
-		if (path.length >= ADDRESS_DEPTH_MAX) return undefined; // too deep: never omit the top ancestors
-		path.push(seg.get(x.id) ?? String(x.id));
+): Map<number, { address: string; depth: number } | undefined> => {
+	const memo = new Map<number, { address: string; depth: number } | undefined>();
+	const onStack = new Set<number>();
+	for (const t of all) {
+		if (t.id === root || memo.has(t.id)) continue;
+		// Climb until a resolved ancestor, the root, the top, or a thing already on this climb (a cycle).
+		const stack: ThingLike[] = [];
+		let base: { address: string; depth: number } | undefined = { address: "", depth: 0 };
+		for (let x: ThingLike | undefined = t; x; x = x.home == null ? undefined : rooms.get(x.home)) {
+			if (x.id === root) break;
+			if (memo.has(x.id)) { base = memo.get(x.id); break; }
+			if (onStack.has(x.id)) { base = undefined; break; } // cycle: no well-defined ancestry for anything on it or below
+			onStack.add(x.id);
+			stack.push(x);
+		}
+		for (let i = stack.length - 1; i >= 0; i--) {
+			const x = stack[i];
+			onStack.delete(x.id);
+			// Too deep: never omit the top ancestors; the thing and everything below it keep their numeric ids.
+			base = base === undefined || base.depth >= ADDRESS_DEPTH_MAX ? undefined
+				: { address: base.depth ? `${base.address}/${seg.get(x.id) ?? String(x.id)}` : (seg.get(x.id) ?? String(x.id)), depth: base.depth + 1 };
+			memo.set(x.id, base);
+		}
 	}
-	return path.reverse();
+	return memo;
 };
 
 // The deterministic address of every listed thing, and the reverse lookup by normalized address. byAddress holds only
 // path addresses; a thing without one (too deep, cyclic) maps to its numeric id in byId and resolves by number.
 export const addressMap = (ix: ArtifactIndexView): AddressMaps => {
 	const all = things(ix);
-	const byThing = new Map(all.map((t) => [t.id, t]));
 	const rooms = new Map((ix.rooms ?? []).map((r) => [r.id, r]));
 	const seg = segments(ix, all, rooms);
 	const byId = new Map<number, string>();
@@ -116,17 +130,18 @@ export const addressMap = (ix: ArtifactIndexView): AddressMaps => {
 		byId.set(ix.root, ROOT_ADDRESS);
 		byAddress.set(ROOT_ADDRESS, ix.root);
 	}
+	const paths = fullPaths(all, rooms, seg, ix.root);
 	for (const t of all) {
 		if (t.id === ix.root) continue;
 		// The complete chain of rooms from below the main chat down to t (homePath in folders.ts, without the root).
 		// Never truncated: a chain deeper than ADDRESS_DEPTH_MAX segments, or one that loops back on itself, has no
 		// path address and falls back to the numeric id, so two distinct chains can never share a (partial) path.
-		const path = fullPath(t, byThing, rooms, seg, ix.root);
+		const path = paths.get(t.id);
 		if (path === undefined) {
 			byId.set(t.id, String(t.id));
 			continue;
 		}
-		const address = path.join("/");
+		const address = path.address;
 		byId.set(t.id, address);
 		if (!byAddress.has(address)) byAddress.set(address, t.id);
 	}

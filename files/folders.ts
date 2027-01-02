@@ -63,17 +63,56 @@ export const Room = defineDoc<RoomDoc>({
 export const roomOf = (ix: ArtifactIndexView, id: number | string | null | undefined): ThingLike | undefined => ix.rooms?.find((r) => r.id === id);
 const itemOf = (ix: ArtifactIndexView, id: number | string | null | undefined): ThingLike | undefined => ix.items.find((i) => i.id === id);
 export const thingOf = (ix: ArtifactIndexView, id: number | string | null | undefined): ThingLike | undefined => roomOf(ix, id) ?? itemOf(ix, id);
+// The listed rooms by id, built once per snapshot pass; the first listing of an id wins, as roomOf's find does.
+export const roomIndex = (ix: ArtifactIndexView): Map<number | string, ThingLike> => {
+	const out = new Map<number | string, ThingLike>();
+	for (const r of ix.rooms ?? []) if (!out.has(r.id)) out.set(r.id, r);
+	return out;
+};
 export const isRoom = (ix: ArtifactIndexView, id: number | string | null | undefined): boolean => !!roomOf(ix, id);
 // The rooms from the main chat down to id (id itself last), following homes. Complete: never capped by depth, so no
 // top ancestor (and its scope) is silently dropped; cycle-safe: a looping chain stops before the first repeat.
-export const homePath = (ix: ArtifactIndexView, id: number | string | null | undefined): ThingLike[] => {
+// Indexed: one room map per snapshot (pass roomIndex(ix) when walking many ids), so a walk is O(depth), not O(depth x rooms).
+export const homePath = (ix: ArtifactIndexView, id: number | string | null | undefined, rooms: ReadonlyMap<number | string, ThingLike> = roomIndex(ix)): ThingLike[] => {
 	const out: ThingLike[] = [];
 	const visited = new Set<number | string>();
-	for (let t = thingOf(ix, id); t && !visited.has(t.id); t = t.home == null ? undefined : roomOf(ix, t.home)) {
+	for (let t = (id == null ? undefined : rooms.get(id)) ?? itemOf(ix, id); t && !visited.has(t.id); t = t.home == null ? undefined : rooms.get(t.home)) {
 		visited.add(t.id);
-		out.unshift(t);
+		out.push(t);
 	}
-	return out;
+	return out.reverse();
+};
+// For many ids at once: whether ok holds for every thing on homePath(ix, id), memoized over one room index so a whole
+// snapshot costs O(N) even on a 1000-deep chain. Same walk as homePath, cycles included: a looping chain's value is
+// ok over the whole loop and everything between it and id.
+export const ancestryVisibility = (ix: ArtifactIndexView, ok: (id: number) => boolean): ((id: number) => boolean) => {
+	const rooms = roomIndex(ix);
+	const things = new Map(rooms); // thingOf's order: a room wins over an item with the same id
+	for (const i of ix.items) if (!things.has(i.id)) things.set(i.id, i);
+	const memo = new Map<number | string, boolean>();
+	return (id) => {
+		const start = things.get(id);
+		if (!start) return true; // homePath is empty: nothing to hide
+		if (memo.has(start.id)) return memo.get(start.id)!;
+		const stack: ThingLike[] = [];
+		const at = new Map<number | string, number>();
+		let base = true;
+		for (let t: ThingLike | undefined = start; t; t = t.home == null ? undefined : rooms.get(t.home)) {
+			if (memo.has(t.id)) { base = memo.get(t.id)!; break; }
+			const loop = at.get(t.id);
+			if (loop !== undefined) {
+				// A cycle: every thing on it sees the whole loop.
+				const v = stack.slice(loop).every((x) => ok(x.id));
+				for (const x of stack.splice(loop)) memo.set(x.id, v);
+				base = v;
+				break;
+			}
+			at.set(t.id, stack.length);
+			stack.push(t);
+		}
+		for (let i = stack.length - 1; i >= 0; i--) memo.set(stack[i].id, (base = base && ok(stack[i].id)));
+		return memo.get(start.id)!;
+	};
 };
 // homePath is a display/context projection that tolerates cycles; it is not a cycle guard. Validate the full
 // destination ancestry; also fail closed for an already cyclic chain.
