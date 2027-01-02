@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureMemory, writeTopic } from "../memory/memtable.ts";
-import { listener } from "./scoped-mcp.ts";
+import { listener, mcpToolReference } from "./scoped-mcp.ts";
 
 const sha = (tok: string) => createHash("sha256").update(tok).digest("hex");
 
@@ -212,4 +212,112 @@ test("tier boundary: global private observability requires principal-admin; narr
 		assert.ok(!downgradedTools.includes(name), `downgraded admin must lose ${name}`);
 	}
 	assert.equal((await rpc(adminTok, "tools/call", { name: "memory_read", arguments: { topic: "projects/log" } })).error !== undefined || (await rpc(adminTok, "tools/call", { name: "memory_read", arguments: { topic: "projects/log" } })).result?.isError === true, true);
+});
+
+test("observe mail uses the existing SDK grants, explicit thread filter and native read budget", async t => {
+	const profiles = await mcpToolReference();
+	for (const profile of profiles) {
+		const tool = profile.tools.find(tool => tool.name === "observe");
+		if (["scoped-read", "scoped-legacy-jobs"].includes(profile.id)) assert.equal(tool, undefined);
+		else assert.equal((tool?.inputSchema.properties as any)?.mail?.type, "boolean", profile.id);
+	}
+
+	const home = mkdtempSync(join(tmpdir(), "log-mcp-observe-mail-"));
+	const db = new DatabaseSync(join(home, "log.sqlite"));
+	db.exec(`CREATE TABLE log_state(store TEXT, key TEXT, value TEXT, at INTEGER, PRIMARY KEY(store,key));
+		CREATE TABLE conversations(id INTEGER PRIMARY KEY);
+		INSERT INTO conversations VALUES(2),(7),(9);
+		CREATE TABLE documents(id, scope_kind, owner_id, kind);
+		CREATE TABLE entries(id, record, conversation_id);
+		CREATE TABLE submissions(id, status, conversation_id);`);
+	const put = db.prepare("INSERT OR REPLACE INTO log_state VALUES ('mail',?,?,1)");
+	const ids = [2, 4, 5, 6, 7];
+	const letter = (from: number, by?: string) => ({ by, data: { from, kind: "ask", text: "PRIVATE_BODY", source: "PRIVATE_SOURCE" } });
+	put.run("2", JSON.stringify([letter(9), letter(9, "Unlisted sender"), letter(7)]));
+	put.run("7", JSON.stringify([letter(2)]));
+	put.run("9", JSON.stringify([letter(9, "Unlisted sender")]));
+	for (const key of ["02", "+2", "2 ", "2e0"]) put.run(key, "{invalid");
+	const grants = [
+		{ threads: ids, observe: true }, { tier: "principal-admin" }, { threads: [2] },
+		{ threads: [2], send: [2] }, { threads: [], observe: true }, { threads: "*", archived: true },
+		{ threads: [2], observe: true, send: [2] },
+	];
+	const tokens = grants.map(() => randomBytes(24).toString("hex"));
+	const save = (revoke = false) => writeFileSync(join(home, "mcp-grants.json"), JSON.stringify(
+		grants.map((g, i) => ({ ...g, app: "fixture" + i, sha256: sha(tokens[i]) })).slice(revoke ? 1 : 0)));
+	save();
+	let revoke = false;
+	const http = listener({ home, dir: home } as any, () => {
+		if (revoke) save(true);
+		return { root: 1, rooms: ids.map(id => ({ id, title: "Room " + id, home: 1 })), artifacts: [] };
+	}, db);
+	t.after(() => { http.close(); db.close(); rmSync(home, { recursive: true, force: true }); });
+	http.listen(0, "127.0.0.1");
+	await once(http, "listening");
+	const url = "http://127.0.0.1:" + (http.address() as { port: number }).port + "/mcp";
+	const rpc = async (i: number, args?: object, modern = true) => {
+		const method = args ? "tools/call" : "tools/list";
+		const version = "2026-07-28";
+		const _meta = { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} };
+		const response = await fetch(url, { method: "POST", headers: {
+			authorization: "Bearer " + tokens[i], accept: "application/json, text/event-stream", "content-type": "application/json",
+			...(modern && { "Mcp-Protocol-Version": version, "Mcp-Method": method, ...(args && { "Mcp-Name": "observe" }) }),
+		}, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: {
+			...(modern && { _meta }), ...(args && { name: "observe", arguments: args }),
+		} }) });
+		const raw = await response.text();
+		assert.doesNotMatch(raw, /PRIVATE_BODY|PRIVATE_SOURCE/);
+		if (i !== 1) assert.doesNotMatch(raw, /Unlisted sender/);
+		if (response.status === 401) return { unauthorized: true };
+		assert.equal(response.status, 200);
+		const r = JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw);
+		if (r.result?.structuredContent) {
+			assert.deepEqual(JSON.parse(r.result.content[0].text), r.result.structuredContent);
+			assert.ok(Buffer.byteLength(r.result.content[0].text) <= 4000);
+		}
+		return r;
+	};
+	const mail = { mail: true };
+	for (const i of [0, 1, 2, 3, 5, 6]) {
+		const tool = (await rpc(i)).result.tools.find((x: any) => x.name === "observe");
+		if (i === 2 || i === 3) assert.equal(tool, undefined);
+		else assert.equal(tool.inputSchema.properties.mail.type, "boolean");
+	}
+	for (const i of [2, 3, 4]) {
+		const denied = await rpc(i, mail);
+		assert.ok(denied.error || denied.result?.isError);
+		assert.equal(denied.result?.structuredContent, undefined);
+	}
+	for (const threads of [[], [2, 9], ["02"]]) {
+		const denied = await rpc(0, { ...mail, threads });
+		assert.ok(denied.error || denied.result?.isError);
+	}
+	assert.equal((await rpc(0, { ...mail, workers: true })).result.isError, true);
+	const defaults = (await rpc(0, {})).result.structuredContent;
+	assert.deepEqual(defaults.threads.map((x: any) => x.id), ids.slice(0, 4));
+	assert.equal(defaults.mail, undefined);
+	const scoped = (await rpc(0, mail)).result.structuredContent;
+	assert.equal(scoped.threads, undefined);
+	assert.equal(scoped.mail.totalUnread, 4);
+	assert.equal(scoped.mail.partial, false);
+	assert.deepEqual(scoped.mail.mailboxes.map((m: any) => [m.thread, m.senders]), [[2, ["7"]], [7, ["2"]]]);
+	assert.equal((await rpc(5, mail)).result.structuredContent.mail.totalUnread, 4);
+	const owner = (await rpc(1, mail)).result.structuredContent.mail;
+	assert.equal(owner.totalUnread, 5);
+	assert.ok(owner.partial && !owner.truncated); // Malformed keys are skipped.
+	assert.equal((await rpc(6, mail)).result.structuredContent.mail.totalUnread, 3);
+	for (const i of [0, 1, 6]) {
+		const filtered = (await rpc(i, { ...mail, threads: [2] }, false)).result.structuredContent.mail;
+		assert.equal(filtered.totalUnread, 3);
+		assert.deepEqual(filtered.mailboxes[0].senders, []);
+	}
+	for (const id of ids) put.run(String(id), JSON.stringify([{ ...letter(9), text: "x".repeat(240_000) }]));
+	const partial = (await rpc(0, mail)).result.structuredContent;
+	assert.deepEqual(partial.partial, ["mail"]);
+	assert.equal(partial.mail.totalUnread, 4);
+	assert.ok(partial.mail.partial && partial.mail.truncated);
+	revoke = true;
+	const denied = (await rpc(0, mail)).result;
+	assert.ok(denied.isError && !denied.structuredContent);
+	assert.equal((await rpc(0, mail)).unauthorized, true);
 });

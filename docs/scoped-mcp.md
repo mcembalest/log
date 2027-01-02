@@ -22,6 +22,12 @@ Call `thread_tree` first and verify the granted IDs. Check that a different thre
 - **Observability** comes with wildcard thread access or `observe: true`. Scoped clients see granted threads. They need separate `usage`, `send` and `attach` permissions for those operations. Setting `control: true` does not confer owner privileges.
 - **Owner** access uses `tier: "principal-admin"` on the private listener. It includes all threads, archives, spending, configuration, memory, Library, direct workers and controls. This tier can send messages and launch paid work even when scoped follow-ups are off. Never use it for a read-only integration. The OAuth gateway excludes owner controls.
 
+## Check unread mail
+
+Call `observe` with `{"mail":true}` to summarize unread mail without opening or acknowledging letters. The summary covers all granted live mailboxes for scoped observers, including those beyond the default four thread samples. Owners can see all mailboxes. Adding `"threads":[2,7]` requests those thread samples and limits the summary to those IDs. A scoped caller must have access to every requested ID. Scoped summaries omit free-text sender labels and sender IDs outside the selection. A send grant alone does not enable observation.
+
+`mail.totalUnread` and `mail.totalAsks` cover the mailboxes scanned. The response lists up to 12 mailboxes. Treat totals as incomplete when `mail.partial` is true. `mail.truncated` means the scan stopped at its 1 MiB body budget. The outer `partial` list can also flag mail when the 4,000-byte snapshot has to drop mailbox details. Omit `mail` to keep the usual snapshot.
+
 ## Read current thread state
 
 Call `thread_tree` with `{"projection":"state"}` for the current granted tree. This requires thread observability. To focus the read, add `threads` with up to 200 live IDs. One ungranted or unlisted ID fails the request. Archived conversations remain available through the ordinary listing.

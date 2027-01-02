@@ -287,21 +287,16 @@ export function runObserve(
 	input: Record<string, unknown>,
 	allowedIds?: number[],
 ) {
-	if (allowedIds !== undefined) {
-		// Scoped non-admin observe: strictly thread-scoped subset only (no global release/workers/congestion/orphans).
-		if (input.workers || input.release || input.congestion || input.orphans) throw Error("Unavailable");
-		const allowedSet = new Set(allowedIds);
-		let targetThreads: number[];
-		if (Array.isArray(input.threads)) {
-			targetThreads = input.threads.map(Number);
-			if (!targetThreads.length || targetThreads.some((cid) => !allowedSet.has(cid))) throw Error("Unavailable");
-		} else {
-			targetThreads = allowedIds.slice(0, 4);
-		}
-		if (!targetThreads.length) throw Error("Unavailable");
-		return observe({ threads: targetThreads }, { home, ...(dir ? { repo: dir } : {}) });
-	}
-	return observe(input, { home, ...(dir ? { repo: dir } : {}) });
+	const explicit = Array.isArray(input.threads) ? input.threads : undefined;
+	// A mail-only request covers the whole grant, independent of the default
+	// four thread samples. An explicit list narrows both mailboxes and senders.
+	const options = { home, ...(dir ? { repo: dir } : {}), allowedThreads: input.mail && explicit ? explicit : allowedIds };
+	if (allowedIds === undefined) return observe(input, options);
+	if (input.workers || input.release || input.congestion || input.orphans) throw Error("Unavailable");
+	const allowed = new Set(allowedIds);
+	if (!allowed.size || (explicit && (!explicit.length || explicit.some(id => !allowed.has(id))))) throw Error("Unavailable");
+	if (input.mail && !input.threads) return observe({ mail: true }, options);
+	return observe({ threads: explicit ?? allowedIds.slice(0, 4), mail: input.mail }, options);
 }
 
 const nyDay = (ms: number) => new Intl.DateTimeFormat("en-CA", {
