@@ -892,3 +892,36 @@ test("kernel boundary audit: reservations are wildcard-only and cover every path
 	const unreserved = [...paths].filter((p) => !pluginOwned.some((r) => routeMatches(r, "GET", p)) && !KERNEL_RESERVED_ROUTES.some((k) => routeMatches(k, "GET", p)));
 	assert.deepEqual(unreserved, [], "every Kernel path is inside a reserved family");
 });
+
+test("routeMatches is asymmetric: a wildcard counts only on the declared side, never in the incoming method", async () => {
+	const get: PluginRoute = { method: "GET", path: "/api/g" };
+	for (const m of ["*", "ANY", "any", ""]) {
+		assert.equal(routeMatches(get, m, "/api/g"), false, `incoming ${JSON.stringify(m)} vs GET-only`);
+		assert.equal(routeMatches({ method: "GET", prefix: "/api/gp/" }, m, "/api/gp/x"), false, `incoming ${JSON.stringify(m)} vs GET-only prefix`);
+	}
+	assert.equal(routeMatches(get, "get", "/api/g"), true);
+	assert.equal(routeMatches(get, "POST", "/api/g"), false);
+	for (const decl of [undefined, "*", "ANY", "any"]) {
+		const r: PluginRoute = { ...(decl !== undefined && { method: decl }), path: "/api/w" };
+		for (const m of ["GET", "POST", "*", "ANY"]) assert.equal(routeMatches(r, m, "/api/w"), true, `declared ${decl} vs incoming ${m}`);
+	}
+	// Collisions stay symmetric: both sides are declarations.
+	assert.equal(routesCollide({ method: "*", path: "/x" }, { method: "GET", path: "/x" }), true);
+	assert.equal(routesCollide({ method: "GET", path: "/x" }, { method: "ANY", path: "/x" }), true);
+
+	const seen: string[] = [];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.registerAll([
+			mkRoutes("get-only", [{ method: "GET", path: "/api/g" }], { setup: () => ({ handle: (req: any) => (seen.push(`get-only ${req.method}`), true) }) }),
+			mkRoutes("wild", [{ path: "/api/w" }], { setup: () => ({ handle: (req: any) => (seen.push(`wild ${req.method}`), true) }) }),
+			mkRoutes("wild-star", [{ method: "*", path: "/api/s" }], { setup: () => ({ handle: (req: any) => (seen.push(`wild-star ${req.method}`), true) }) }),
+		])
+		.start(NONE);
+	const call = (method: string, path: string) => reg.handle({ method } as any, {} as any, at(path), noHelpers);
+	assert.equal(await call("*", "/api/g"), false);
+	assert.equal(await call("ANY", "/api/g"), false);
+	assert.equal(await call("GET", "/api/g"), true);
+	assert.equal(await call("*", "/api/w"), true);
+	assert.equal(await call("ANY", "/api/s"), true);
+	assert.deepEqual(seen, ["get-only GET", "wild *", "wild-star ANY"]);
+});

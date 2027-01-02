@@ -251,9 +251,10 @@ const pathsOverlap = (a: PluginRoute, b: PluginRoute): boolean => {
 };
 // Two claims collide when some (method, path) request matches both.
 export const routesCollide = (a: PluginRoute, b: PluginRoute): boolean => routeKey(a) !== undefined && routeKey(b) !== undefined && methodsOverlap(a.method, b.method) && pathsOverlap(a, b);
-// Whether a claim answers this request.
+// Whether a claim answers this request. Asymmetric: a wildcard (unset, "*", "ANY") is honoured only on the declared
+// side; an incoming method is a literal, so a request "method" of "*" or "ANY" never matches a GET-only claim.
 export const routeMatches = (r: PluginRoute, method: string, pathname: string): boolean =>
-	methodsOverlap(r.method, method) && (r.path !== undefined ? r.path === pathname : r.prefix !== undefined && pathname.startsWith(r.prefix));
+	(anyMethod(r.method) || (typeof method === "string" && r.method!.toUpperCase() === method.toUpperCase())) && (r.path !== undefined ? r.path === pathname : r.prefix !== undefined && pathname.startsWith(r.prefix));
 
 // The Kernel's own route families: every path log.ts serves itself, directly or through a Kernel module (transport,
 // auth, health, config and the contact card, sessions and queue, tools, todos, jobs and the sheet, secrets, push,
