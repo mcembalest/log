@@ -55,7 +55,9 @@ test("the declaration path imports no handler and no Node module", () => {
 test("log.ts serve: ownAuth, frontDoor, then declared operations before every legacy route, plugin pass and file transport", () => {
 	const src = read("log.ts");
 	assert.match(src, /createPluginRegistry\(\{ operationPlugins: \[library\] \}\)/);
-	const serve = src.slice(src.indexOf("const serve = async (req, res) => {"));
+	const serveStart = src.search(/const serve = async \(req(?::[^,)]+)?,\s*res(?::[^)]+)?\)(?::[^{]+)? => \{/);
+	assert.ok(serveStart >= 0, "serve handler found");
+	const serve = src.slice(serveStart);
 	const at = (needle: string) => {
 		const i = serve.indexOf(needle);
 		assert.ok(i >= 0, needle);
