@@ -224,3 +224,69 @@ test("observe exposes bounded read-only worker orphan detection without creating
 		f.cleanup();
 	}
 });
+
+test("observe supports optional mail summary, omits mail by default, enforces allowedThreads and byte budget", () => {
+	const f = fixture();
+	try {
+		// Add unread mail on thread 3 as well
+		set(
+			"mail",
+			"3",
+			[
+				{ by: "ops", data: { kind: "ask" }, text: secret, at: now - 900_000 },
+				{ by: "qa", data: { kind: "fyi" }, text: secret, at: now - 100_000 },
+			],
+			f.home,
+		);
+
+		// 1. Default omission when mail is omitted
+		const defaultOut = observe({}, { ...f, orphans: { workersRoot: join(f.home, "no-workers"), skipCache: true } });
+		assert.equal("mail" in defaultOut, false, "observe({}) must not include mail when omitted");
+		const threadsOnly = observe({ threads: [2] }, f);
+		assert.equal("mail" in threadsOnly, false, "observe({ threads }) must not include mail when omitted");
+
+		// 2. Explicit mail: true returns bounded summary with titles and zero body leakage
+		const mailOut = observe({ mail: true }, f);
+		assert.deepEqual(mailOut.partial, []);
+		assert.equal(mailOut.mail.totalUnread, 4);
+		assert.equal(mailOut.mail.totalMailboxes, 2);
+		assert.equal(mailOut.mail.totalAsks, 2);
+		assert.deepEqual(
+			mailOut.mail.mailboxes.map((m: any) => ({ thread: m.thread, title: m.title, count: m.count, asks: m.asks })),
+			[
+				{ thread: 2, title: "Engineering", count: 2, asks: 1 },
+				{ thread: 3, title: null, count: 2, asks: 1 },
+			],
+		);
+		assert.doesNotMatch(JSON.stringify(mailOut), new RegExp(secret));
+
+		// 3. Scoped allowedThreads strictly filters mail summary and threads
+		const scoped = observe({ threads: [2, 3], mail: true }, { ...f, allowedThreads: [2] });
+		assert.deepEqual(scoped.threads.map((t: any) => t.id), [2]);
+		assert.equal(scoped.mail.totalUnread, 2);
+		assert.equal(scoped.mail.totalMailboxes, 1);
+		assert.equal(scoped.mail.totalAsks, 1);
+		assert.deepEqual(scoped.mail.mailboxes.map((m: any) => m.thread), [2]);
+		assert.doesNotMatch(JSON.stringify(scoped), /"thread":3/);
+
+		// 4. MAX_BYTES budget enforcement when mail has many large-label mailboxes
+		for (let id = 20; id < 35; id++) {
+			set(
+				"mail",
+				String(id),
+				[
+					{ by: `sender-alpha-${"a".repeat(30)}-${id}`, data: { kind: "ask" }, text: secret, at: now - id * 1000 },
+					{ by: `sender-bravo-${"b".repeat(30)}-${id}`, data: { kind: "report" }, text: secret, at: now - id * 500 },
+					{ by: `sender-charl-${"c".repeat(30)}-${id}`, data: { kind: "fyi" }, text: secret, at: now - id * 200 },
+					{ by: `sender-delta-${"d".repeat(30)}-${id}`, data: { kind: "fyi" }, text: secret, at: now - id * 100 },
+				],
+				f.home,
+			);
+		}
+		const budgeted = observe({ mail: true, threads: [1, 2, 3], workers: ["sample"], congestion: true }, f);
+		assert.ok(Buffer.byteLength(JSON.stringify(budgeted)) <= 4000);
+		assert.doesNotMatch(JSON.stringify(budgeted), new RegExp(secret));
+	} finally {
+		f.cleanup();
+	}
+});

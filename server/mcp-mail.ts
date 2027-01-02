@@ -13,7 +13,7 @@ import {
 	type StoredAttachment,
 } from "../files/media.ts";
 import { entryText } from "../memory/history.ts";
-import { checkSubmitted, inputReceipt, scopedRequestId, submitOnce } from "./nonce.ts";
+import { checkSubmitted, scopedRequestId, submitOnce } from "./nonce.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDocFamily, InboxDoc, type Conversation, type EntryId, type Tx } from "@earendil-works/pi-durable";
 
@@ -103,6 +103,7 @@ export function visibleMessage(e: any): VisibleMessage | undefined {
 export const receipt = z.strictObject({ thread: z.int().positive(), nonce: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 const messageBase = receipt.extend({
 	kind: z.enum(["send", "request", "reply"]),
+	wake: z.boolean().optional().describe("False writes to the transcript only, without model context or a turn. Cannot steer. True or omitted submits the usual input."),
 	text: z.string().trim().min(1).max(4000),
 	replyTo: z.int().positive().optional(),
 });
@@ -145,8 +146,10 @@ const AdmissionWindow = defineDocFamily<{ times: number[] }, null>({
 	initial: () => ({ times: [] }), checkpointWhen: () => true,
 });
 
-async function guardAdmission(tx: Tx, conv: Conversation, app: string) {
+async function guardAdmission(tx: Tx, conv: Conversation, app: string, passive: boolean) {
 	const inbox = await tx.doc(InboxDoc, conv.id);
+	// Behind a reset Pi may apply an idle inbox boundary and start other queued inputs.
+	if (passive && inbox.items.some(item => item.mode === "write" && item.entry.head === "self")) throw Error("Pending reset");
 	const query = { conversationId: conv.id, order: "descending" as const };
 	const window = await tx.doc(AdmissionWindow, conv.id, app, null);
 	const now = Date.now();
@@ -216,10 +219,14 @@ export async function mailbox(
 	if ("kind" in input) {
 		const rawAttachments = "attachments" in input ? input.attachments : undefined;
 		const parsed = rawAttachments !== undefined ? messageWithAttachments.parse(input) : message.parse(input);
+		const passive = parsed.wake === false;
+		if (passive && opts?.whenBusy === "steer") throw Error("Passive mail cannot steer");
 		const basePayload = {
 			thread: parsed.thread,
 			nonce: parsed.nonce,
 			kind: parsed.kind,
+			// Omitted and explicit true share the legacy nonce digest.
+			...(passive && { wake: false }),
 			...(opts?.whenBusy === "steer" && { steer: true }),
 			text: parsed.text,
 			...(parsed.replyTo !== undefined && { replyTo: parsed.replyTo }),
@@ -314,11 +321,12 @@ export async function mailbox(
 
 			// 6. Commit submission durably with final authorization recheck inside the commit transaction.
 			const by = "MCP app " + app + " / " + parsed.kind + (parsed.replyTo ? " to entry " + parsed.replyTo : "");
+			const draft = thirdInput(parsed.text, by, Date.now(), storedAttachments);
 			const result = await submitOnce(
 				conv,
-				{ ...thirdInput(parsed.text, by, Date.now(), storedAttachments), whenBusy: opts?.whenBusy ?? "followUp" },
+				passive ? { type: "write", entry: draft.entry } : { ...draft, whenBusy: opts?.whenBusy ?? "followUp" },
 				{ scope, sender: app, nonce: parsed.nonce, payload: idempotencyPayload, ctx, authorize: reauthorizeAll,
-					beforeAdmit: tx => guardAdmission(tx, conv, app) },
+					beforeAdmit: tx => guardAdmission(tx, conv, app, passive) },
 			);
 			if (result.status === "conflict") return { acceptance: "conflict" };
 			acceptance = result.status;
@@ -327,8 +335,11 @@ export async function mailbox(
 		}
 	}
 	authorize();
-	const current = await inputReceipt(conv, requestId, ctx);
+	// A passive write settles when appended. Neither placement nor an answer proves review.
+	const row = await conv.commit(tx => tx.submissionByRequest(conv.id, requestId), ctx);
 	authorize();
-	return { submissionId: current.submissionId, acceptance: acceptance ?? "accepted", thread: current.thread,
-		delivery: current.delivery, entry: current.entry, answer: current.answer, review: current.review, completion: current.completion };
+	if (row?.type !== "input" && row?.type !== "write") throw Error("Message receipt unavailable");
+	return { submissionId: row.id, acceptance: acceptance ?? "accepted", thread: conv.id,
+		wake: row.type === "write" ? false : undefined, delivery: row.status, entry: row.entry, answer: row.answer,
+		review: "unknown" as const, completion: "unknown" as const };
 }
