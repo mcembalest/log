@@ -8,7 +8,8 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { query as queryBlackboard } from "../server/blackboard.ts";
-import { flushMailbox, mailbox, mailer, onMailChange, pendingMail, post } from "./mail.ts";
+import { flushMailbox, mailbox, mailer, onMailChange, pendingMail, post, sweepMail } from "./mail.ts";
+import { set as setState } from "../server/state.ts";
 
 const openHarness = async (dbPath: string) =>
 	Harness.open(await openNodeSqliteStorage(dbPath), { models: createModels({}), registry: createRegistry() }, BACKGROUND_CONTEXT);
@@ -433,6 +434,145 @@ test("pendingMail and onMailChange track queued letters, sender metadata, and ac
 
 		post(42, { by: "main", at: 2000, text: "after unsubscribe", data: { kind: "fyi" } }, home);
 		assert.deepEqual(changes, [42, 42]);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("post: exact-id retries are idempotent and distinct letters without dedupKey are never suppressed", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-dedup-id-"));
+	try {
+		const a = post(7, { id: "tell:1:c1", at: 1000, text: "same words", data: { kind: "fyi" } }, home);
+		assert.deepEqual(a, { posted: true, id: "tell:1:c1" });
+		assert.deepEqual(post(7, { id: "tell:1:c1", at: 1000, text: "same words", data: { kind: "fyi" } }, home), { posted: false, id: "tell:1:c1", reason: "same_id" });
+		// Identical text from another call (or no id at all) is a distinct message: kept.
+		assert.equal(post(7, { id: "tell:1:c2", at: 1000, text: "same words", data: { kind: "fyi" } }, home).posted, true);
+		assert.equal(post(7, { at: 1000, text: "same words", data: { kind: "fyi" } }, home).posted, true);
+		assert.equal(post(7, { at: 1000, text: "same words", data: { kind: "fyi" } }, home).posted, true);
+		assert.equal(mailbox(7, home).length, 4);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("post: dedupKey suppresses a recurring letter while one is pending, per receiver, without editing queued letters", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-dedup-key-"));
+	try {
+		const changes: number[] = [];
+		const off = onMailChange((id) => changes.push(id));
+		const first = post(8, { at: 1000, text: "daily round: 3 todos open", dedupKey: "round:daily", data: { kind: "report" } }, home);
+		assert.equal(first.posted, true);
+		const before = JSON.stringify(mailbox(8, home));
+		const again = post(8, { at: 2000, text: "daily round: 4 todos open", dedupKey: "round:daily", data: { kind: "report" } }, home);
+		assert.deepEqual(again, { posted: false, id: first.id, reason: "dedup_pending" });
+		assert.equal(JSON.stringify(mailbox(8, home)), before, "queued letters are untouched");
+		assert.deepEqual(changes, [8], "a suppressed post does not notify");
+		assert.equal(queryBlackboard({ toThread: 8 }, home).length, 1, "a suppressed post publishes no blackboard row");
+		// Another key, or the same key to another receiver, is independent.
+		assert.equal(post(8, { at: 2000, text: "watcher", dedupKey: "watch:ci", data: { kind: "report" } }, home).posted, true);
+		assert.equal(post(9, { at: 2000, text: "daily round", dedupKey: "round:daily", data: { kind: "report" } }, home).posted, true);
+		// Without a cooldown, the key is free again once the pending letter is delivered.
+		await flushMailbox({ cid: 8, home, deliver: async () => {} });
+		assert.equal(mailbox(8, home).length, 0);
+		assert.equal(post(8, { at: 3000, text: "daily round: 2 todos open", dedupKey: "round:daily", data: { kind: "report" } }, home).posted, true);
+		assert.equal(mailbox(8, home)[0].dedupKey, "round:daily");
+		off();
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("post: dedupCooldownMs also suppresses a same-key letter delivered within the window, then allows it", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-dedup-cool-"));
+	try {
+		const letter = { text: "nightly backup ok", dedupKey: "backup:nightly", dedupCooldownMs: 60_000, data: { kind: "fyi" } };
+		const first = post(10, letter, home);
+		assert.equal(first.posted, true);
+		assert.equal(mailbox(10, home)[0].dedupCooldownMs, undefined, "the cooldown is a posting option, not stored on the letter");
+		await flushMailbox({ cid: 10, home, deliver: async () => {} });
+		assert.deepEqual(post(10, letter, home), { posted: false, id: first.id, reason: "dedup_cooldown" });
+		// Same key without a cooldown only checks pending letters.
+		const { dedupCooldownMs: _c, ...noCooldown } = letter;
+		assert.equal(post(10, noCooldown, home).posted, true);
+		await flushMailbox({ cid: 10, home, deliver: async () => {} });
+		// Window elapsed (stamp aged by hand), and a future stamp (clock skew) never suppresses.
+		setState("mail-dedup", "10:backup:nightly", { at: Date.now() - 61_000, id: first.id }, home);
+		assert.equal(post(10, letter, home).posted, true);
+		await flushMailbox({ cid: 10, home, deliver: async () => {} });
+		setState("mail-dedup", "10:backup:nightly", { at: Date.now() + 3_600_000, id: "x" }, home);
+		assert.equal(post(10, letter, home).posted, true);
+		// Non-finite cooldowns are ignored (treated as none).
+		await flushMailbox({ cid: 10, home, deliver: async () => {} });
+		assert.equal(post(10, { ...letter, dedupCooldownMs: Number.NaN }, home).posted, true);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("malformed mailboxes and non-finite timestamps never crash listing, flush or sweep, nor wake early", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-malformed-"));
+	try {
+		// post stamps a finite send time when `at` is missing or NaN.
+		const before = Date.now();
+		post(11, { at: Number.NaN, text: "nan at", data: { kind: "fyi" } }, home);
+		post(11, { text: "no at", data: { kind: "fyi" } }, home);
+		for (const l of mailbox(11, home)) assert.ok(Number.isFinite(l.at) && l.at >= before);
+
+		// A legacy row holding junk entries and a non-array row.
+		setState("mail", "12", [null, 5, "x", [1], { text: "real letter", at: "soon", data: { kind: "fyi", at: 1500 } }], home);
+		setState("mail", "13", { not: "an array" }, home);
+		assert.equal(mailbox(12, home).length, 1);
+		assert.deepEqual(mailbox(13, home), []);
+		const pending = pendingMail(12, home);
+		assert.equal(pending.length, 1);
+		assert.equal(pending[0].at, 1500, "falls back to the finite data.at");
+		assert.equal(pending[0].text, "real letter");
+
+		// Sweep: fresh letters (mailbox 11) are not old yet; fyi-only old mail (12) is plugged, never delivered.
+		const delivered: (number | string)[] = [];
+		await sweepMail({ home, deliver: async (cid: number | string) => void delivered.push(cid), localClassify: undefined, now: Date.now() });
+		assert.deepEqual(delivered, []);
+		assert.equal(pendingMail(12, home)[0].plugged, true);
+
+		// A flush delivers only real letters.
+		const texts: string[] = [];
+		await flushMailbox({ cid: 12, home, deliver: async (_c, text) => void texts.push(text) });
+		assert.deepEqual(texts, ["real letter"]);
+		assert.equal(mailbox(12, home).length, 0);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("passive fyi mail never wakes: sweep plugs it and the ask-owner path ignores it", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-fyi-passive-"));
+	try {
+		const old = Date.now() - 7 * 3_600_000;
+		post(14, { at: old, text: "(fyi) receipt: done", data: { kind: "fyi" } }, home);
+		post(14, { at: old, text: "(fyi) more context", data: { kind: "fyi" } }, home);
+		const delivered: (number | string)[] = [];
+		const deliver = async (cid: number | string) => void delivered.push(cid);
+		await sweepMail({ home, deliver, now: Date.now() });
+		await sweepMail({ home, deliver, now: Date.now() }); // same snapshot: no re-triage
+		assert.deepEqual(delivered, []);
+		assert.equal(mailbox(14, home).length, 2);
+
+		let submits = 0;
+		const m = mailer({
+			home,
+			kind: "log.third",
+			ctx: BACKGROUND_CONTEXT,
+			askMode: "canary",
+			askOwners: "14",
+			conversation: async () => ({ submit: async () => void submits++ }),
+		});
+		await m.sweep(Date.now() + 60_000);
+		assert.equal(submits, 0, "fyi letters do not qualify for an ask wake");
+
+		// An ask to the same owner does wake (sender-typed), taking the passive letters along.
+		post(14, { at: Date.now() - 60_000, text: "(ask) need a decision", data: { kind: "ask", by: "t1" } }, home);
+		await m.sweep(Date.now() + 60_000);
+		assert.equal(submits, 1);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
