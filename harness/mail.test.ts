@@ -843,14 +843,14 @@ test("sweep: an old malformed {} entry beside a fresh ask does not make the ask 
 		const delivered: string[] = [];
 		const deliver = async (cid: number | string, text: string) => void delivered.push(`${cid}:${text}`);
 		await sweepMail({ home, deliver, now });
-		assert.deepEqual(delivered, [], "the fresh ask is not due: {} has no send time to age it");
+		assert.equal(delivered.length, 0, "the fresh ask is not due: {} has no send time to age it");
 		assert.equal(mailbox(803, home).length, 2);
 		assert.equal(mailbox(803, home)[1].plugged, undefined);
 
 		// Also with data.at junk and a non-finite at on the malformed entry.
 		setState("mail", "804", [{ at: "yesterday", data: { at: Number.NaN } }, { id: "f2", at: now - 1_000, text: "ask 2", data: { kind: "ask" } }], home);
 		await sweepMail({ home, deliver, now });
-		assert.deepEqual(delivered, []);
+		assert.equal(delivered.length, 0);
 
 		// When the fresh ask itself ages past maxAge, the mailbox is due (the malformed entry rides along, not stranded).
 		await sweepMail({ home, deliver, now: now + 6 * HOUR });
