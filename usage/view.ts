@@ -200,7 +200,7 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 			// as cost-items.ts's inherit gives the pills.
 			for (const j of inherit(readJobs(dir))) {
 				if (j.id.startsWith("run-")) for (const s of j.usage?.sessions ?? []) runOf.set(s, j.id);
-				ins.run(j.id, +j.set || null, +j.end || null, +j.from || null, j.todo ?? null, j.name ?? j.brief ?? null, j.model ?? null, String(j.outcome ?? "?").split(/[ :]/)[0], jobCost[j.id] ?? j.usage?.cost ?? 0, +j.start || null, JSON.stringify(j.usage?.sessions ?? []), j.account ?? null, isPiWorkerJob(j) ? "pi" : "cc");
+				ins.run(j.id, Number(j.set) || null, Number(j.end) || null, Number(j.from) || null, j.todo ?? null, j.name ?? j.brief ?? null, j.model ?? null, String(j.outcome ?? "?").split(/[ :]/)[0], jobCost[j.id] ?? j.usage?.cost ?? 0, Number(j.start) || null, JSON.stringify(j.usage?.sessions ?? []), j.account ?? null, isPiWorkerJob(j) ? "pi" : "cc");
 			}
 		}
 		// Claude Code calls (log_state "cc-call": workers, the user's own sessions, checkers), priced by claudecode.ts's table into

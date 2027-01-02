@@ -168,9 +168,10 @@ export const createHarnessRegistry = () => {
 			for (const a of byId.values()) if (a.provider) models.setProvider(a.provider);
 			return models;
 		},
-		// Historical providers in telemetry.sqlite (no adapter now) read as direct-API pi-ai calls.
-		capabilitiesOf: (providerId: string) => {
-			const a = byProvider.get(providerId);
+		// Historical providers in telemetry.sqlite (no adapter now) read as direct-API pi-ai calls, as does a span that
+		// recorded no provider (undefined is never a key: register skips an adapter without one).
+		capabilitiesOf: (providerId: string | undefined) => {
+			const a = providerId === undefined ? undefined : byProvider.get(providerId);
 			return a ? { id: a.id, ...DEFAULT_PI_AI_CAPABILITIES, ...a.capabilities } : fallbackCaps;
 		},
 		billingOf: (info: { provider?: string; [k: string]: any } = {}) => (info.provider ? byProvider.get(info.provider)?.billing?.(info) : undefined) ?? { kind: "metered" },
