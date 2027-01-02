@@ -5,13 +5,5 @@
 	"usage/costhistory.ts": 163,
 	"usage/flow.ts": 98,
 	"usage/telemetry.ts": 89,
-	"workers/jobs-lifecycle.ts": 107,
-	"workers/jobs-shared.ts": 48,
-	"workers/jobs-store.ts": 46,
-	"workers/jobs-usage.ts": 12,
-	"workers/jobs-worktree.ts": 107,
-	"workers/jobs.ts": 32,
-	"workers/mountlint-check.ts": 52,
-	"workers/safegit.ts": 340,
-	"workers/sheet.ts": 45
+	"workers/safegit.ts": 340
 }

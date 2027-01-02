@@ -47,10 +47,25 @@ const R = resolve(import.meta.dirname, "..");
 const args = process.argv.slice(2);
 const verbose = args.includes("-v");
 
+// A mount as a recorded run gave it: mode, source, target (a --mount option with no "=" reads as true, one missing as
+// undefined), and the kind of container that made it.
+type MountOpt = string | true | undefined;
+type Mount = { mode: string; src: string; dst: MountOpt; kind: string };
+type RawMount = Omit<Mount, "kind">;
+type Kind = { kind: string | null; all: Mount[]; ctx?: object };
+type Site = { file: string; line: number; text: string; cls: string | undefined };
+// A --mount's source: a path (path.resolve, where it is next used, throws on anything else).
+const srcOf = (v: MountOpt): string => {
+	if (typeof v !== "string") throw new TypeError(`a mount with no source: ${String(v)}`);
+	return v;
+};
+const mountOpts = (spec: string): Record<string, MountOpt> =>
+	Object.fromEntries(spec.split(",").map((kv): [string, string | true] => (kv.includes("=") ? [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)] : [kv, true])));
+
 // The real path of p's nearest existing part, plus the rest.
-const real = (p) => {
+const real = (p: string) => {
 	let head = resolve(p);
-	const rest = [];
+	const rest: string[] = [];
 	while (!existsSync(head) && dirname(head) !== head) {
 		rest.unshift(head.slice(dirname(head).length + 1));
 		head = dirname(head);
@@ -61,7 +76,7 @@ const real = (p) => {
 		return resolve(p);
 	}
 };
-const there = (p) => {
+const there = (p: string) => {
 	try {
 		lstatSync(p);
 		return true;
@@ -71,42 +86,42 @@ const there = (p) => {
 };
 // A fake container CLI: every `run` appends its argv (NUL-separated, one file per run) to $LINT_RUNS; everything else
 // succeeds and prints nothing.
-const fakeCli = (dir) => {
+const fakeCli = (dir: string) => {
 	const f = join(dir, "container");
 	writeFileSync(f, '#!/bin/bash\nif [ "$1" = run ] || [ "$1" = build ]; then n=$(ls "$LINT_RUNS" | wc -l | tr -d " "); printf \'%s\\0\' "$@" > "$LINT_RUNS/run-$n"; fi\nexit 0\n');
 	chmodSync(f, 0o755);
 	return f;
 };
 // The rw mounts of a recorded `container run` argv: [{ src, dst }].
-const rwOf = (argv) => {
-	const out = [];
+const rwOf = (argv: string[]) => {
+	const out: { src: MountOpt; dst: MountOpt }[] = [];
 	for (let i = 0; i < argv.length; i++) {
 		if (argv[i] === "-v" || argv[i] === "--volume") {
 			const v = argv[++i];
 			const parts = v.split(":");
 			if (!parts.slice(2).includes("ro")) out.push({ src: parts[0], dst: parts[1] });
 		} else if (argv[i] === "--mount") {
-			const o = Object.fromEntries(argv[++i].split(",").map((kv) => (kv.includes("=") ? [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)] : [kv, true])));
+			const o = mountOpts(argv[++i]);
 			if (!o.readonly && !o.ro) out.push({ src: o.source ?? o.src, dst: o.target ?? o.dst });
 		}
 	}
 	return out;
 };
 // Every mount of a recorded `container run` argv: [{ mode, src, dst }].
-const mountsOf = (argv) => {
-	const out = [];
+const mountsOf = (argv: string[]) => {
+	const out: RawMount[] = [];
 	for (let i = 0; i < argv.length; i++) {
 		if (argv[i] === "-v" || argv[i] === "--volume") {
 			const parts = argv[++i].split(":");
 			out.push({ mode: parts.slice(2).includes("ro") ? "ro" : "rw", src: parts[0], dst: parts[1] });
 		} else if (argv[i] === "--mount") {
-			const o = Object.fromEntries(argv[++i].split(",").map((kv) => (kv.includes("=") ? [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)] : [kv, true])));
-			out.push({ mode: o.readonly || o.ro ? "ro" : "rw", src: o.source ?? o.src, dst: o.target ?? o.dst });
+			const o = mountOpts(argv[++i]);
+			out.push({ mode: o.readonly || o.ro ? "ro" : "rw", src: srcOf(o.source ?? o.src), dst: o.target ?? o.dst });
 		}
 	}
 	return out;
 };
-const runsIn = (dir) =>
+const runsIn = (dir: string) =>
 	readdirSync(dir)
 		.sort()
 		.map((f) => readFileSync(join(dir, f), "utf8").split("\0").slice(0, -1));
@@ -114,7 +129,8 @@ const runsIn = (dir) =>
 // A contained job (or checker): workers/contained on a record of its own.
 // extra: [[mode, path]], planted mounts added to what it ran with (--extra-rw/-ro), as if contained had mounted them
 // (it refuses one that isn't in the fixed list, so it would never reach a run).
-const jobRw = (home, logHome, bin, { id, worktree, brief, checks, wtRoot, name, extra = [] }) => {
+type JobSpec = { id: string; worktree: string; brief?: string; checks?: string; wtRoot?: string; name?: string; extra?: [string, string][] };
+const jobRw = (home: string, logHome: string, bin: string, { id, worktree, brief, checks, wtRoot, name, extra = [] }: JobSpec) => {
 	const gitDir = join(logHome, "contained", id, "git");
 	mkdirSync(join(gitDir, "objects"), { recursive: true });
 	mkdirSync(join(gitDir, "refs"), { recursive: true });
@@ -134,13 +150,13 @@ const jobRw = (home, logHome, bin, { id, worktree, brief, checks, wtRoot, name, 
 	const run = runsIn(runs)[0];
 	if (!run) throw new Error(`contained made no container run: ${r.stderr}`);
 	const kind = checks ? "checker" : "contained job";
-	const all = [...mountsOf(run), ...extra.map(([mode, p]) => ({ mode, src: p, dst: p }))].map((x) => ({ ...x, kind }));
+	const all: Mount[] = [...mountsOf(run), ...extra.map(([mode, p]) => ({ mode, src: p, dst: p }))].map((x) => ({ ...x, kind }));
 	return { rw: all.filter((x) => x.mode === "rw"), all, own: [real(worktree), real(gitDir)], ctx: { logHome, job: JSON.parse(readFileSync(rec, "utf8")) }, wtRoot };
 };
 
 // A data-repo job : workers/contained on a record whose --cwd is a folder of ~/Artifacts (jobs.ts
 // dataCwd makes its data, as rexcel set does).
-const dataJobRw = async (home, logHome, bin, { id, cwd }) => {
+const dataJobRw = async (home: string, logHome: string, bin: string, { id, cwd }: { id: string; cwd: string }) => {
 	const { dataCwd } = await import(join(R, "workers/jobs.ts"));
 	mkdirSync(cwd, { recursive: true });
 	const d = dataCwd(cwd);
@@ -157,14 +173,14 @@ const dataJobRw = async (home, logHome, bin, { id, cwd }) => {
 	});
 	const run = runsIn(runs)[0];
 	if (!run) throw new Error(`contained (data-repo job) made no container run: ${r.stderr}`);
-	const all = [];
+	const all: string[] = [];
 	for (let i = 0; i < run.length; i++) if (run[i] === "-v" || run[i] === "--volume" || run[i] === "--mount") all.push(run[++i]);
-	const ms = mountsOf(run).map((x) => ({ ...x, kind: "data-repo job" }));
+	const ms: Mount[] = mountsOf(run).map((x) => ({ ...x, kind: "data-repo job" }));
 	return { rw: ms.filter((x) => x.mode === "rw"), all: ms, argv: run, mounts: all, ctx: { logHome, job: JSON.parse(readFileSync(rec, "utf8")) } };
 };
 // The worker image's build (workers/container/build.sh): run from ~/Code/log, where the Mac builds it (the fixture's
 // copy of build.sh and the modules its check reads), against the fake CLI: its context is a mount source too.
-const buildCtx = (home, bin) => {
+const buildCtx = (home: string, bin: string) => {
 	const code = join(home, "Code", "log");
 	mkdirSync(join(code, "workers", "container"), { recursive: true });
 	for (const f of ["workers/container/build.sh", "workers/mountlist.ts", "server/places.ts"]) writeFileSync(join(code, f), readFileSync(join(R, f)));
@@ -175,14 +191,15 @@ const buildCtx = (home, bin) => {
 	const run = runsIn(runs).find((a) => a[0] === "build");
 	if (!run) throw new Error(`build.sh made no container build: ${r.stderr}`);
 	const ctx = run[run.length - 1];
-	return { rw: [], all: [{ mode: "ro", src: ctx, dst: "(build context)", kind: "image build" }], ctx: {} };
+	const all: Mount[] = [{ mode: "ro", src: ctx, dst: "(build context)", kind: "image build" }];
+	return { rw: [], all, ctx: {} };
 };
 // ---- The parent walk and the fixed list ----
 // kinds: [{ kind (mountlist's), all: [{ mode, src, kind }], ctx }]. Every source's every parent, up to /, must be outside
 // every rw mount of every kind; every source must pass mountlist's check for its kind.
-const walk = async (kinds) => {
+const walk = async (kinds: Kind[]) => {
 	const { check } = await import(join(R, "workers/mountlist.ts"));
-	const bad = [];
+	const bad: string[] = [];
 	const rw = kinds.flatMap((k) => k.all.filter((x) => x.mode === "rw").map((x) => ({ ...x, real: real(x.src) })));
 	for (const k of kinds)
 		for (const x of k.all) {
@@ -201,8 +218,8 @@ const walk = async (kinds) => {
 // ---- Side B: every Mac git that writes a work tree, from the code ----
 // The Mac's code: what runs on the Mac (not web/ or app/ bundles, not the container image's own files).
 const CODE = () => {
-	const out = [];
-	const add = (d, re) => {
+	const out: string[] = [];
+	const add = (d: string, re: RegExp) => {
 		if (!existsSync(join(R, d))) return;
 		for (const f of readdirSync(join(R, d))) if (re.test(f) && lstatSync(join(R, d, f)).isFile()) out.push(join(d, f));
 	};
@@ -215,9 +232,9 @@ const VERBS = "checkout|merge|reset|read-tree|checkout-index|rebase|switch|resto
 // A JS argv element naming one ("merge" but not "merge-base"; ["worktree", "add"]), or a shell `git … VERB`.
 const JS_WRITERS = [new RegExp(`(^|[\\[,(]\\s*)"(${VERBS})"\\s*[,\\]]`), /"worktree",\s*"add"/];
 const SH_WRITERS = [new RegExp(`\\bgit\\b[^|;&#]*?\\s(${VERBS}|worktree add)(?![\\w-])`)];
-const isShell = (f) => /\.sh$|(^|\/)(rexcel|contained|gws-guard)$/.test(f);
+const isShell = (f: string) => /\.sh$|(^|\/)(rexcel|contained|gws-guard)$/.test(f);
 // The known call sites: file, the line's text, class.
-const SITES = [
+const SITES: [string, RegExp, string][] = [
 	["workers/jobs-worktree.ts", /git\(repo, \["worktree", "add", "-b", branch, worktree, start\]\)/, "new"],
 	["workers/jobs-worktree.ts", /g\(\["worktree", "add", "-q", worktree, branch\]\)/, "new"],
 	["workers/jobs-worktree.ts", /cg\(\["checkout", "-q", "--detach", tip\]\)/, "clean"],
@@ -229,9 +246,9 @@ const SITES = [
 	["workers/safegit.ts", /const writes = \(opts\.copy \?\? "none"\) !== "none" \|\| \["commit", "add", "reset"/, "not-git"],
 	["usage/quota.ts", /for \(const name of \["status", "reset"\]\)/, "not-git"],
 ];
-const comment = (l) => /^\s*(\/\/|#|--|\*)/.test(l);
-export const callSites = (files) => {
-	const out = [];
+const comment = (l: string) => /^\s*(\/\/|#|--|\*)/.test(l);
+export const callSites = (files: string[]) => {
+	const out: Site[] = [];
 	for (const f of files) {
 		let text;
 		try {
@@ -249,7 +266,7 @@ export const callSites = (files) => {
 };
 // What each class needs of the code itself (the guard the class relies on is there).
 const codeGuards = () => {
-	const bad = [];
+	const bad: string[] = [];
 	const jobs = readFileSync(join(R, "workers/jobs-worktree.ts"), "utf8");
 	const land = jobs.slice(jobs.indexOf("export const landJob = "), jobs.indexOf("fromClean(repo, c.dir"));
 	if (!/const tw = landTargetWhy\(job\.repo\);\s*if \(tw\)/.test(land)) bad.push("workers/jobs-worktree.ts landJob: no landTargetWhy(job.repo) refusal before its fast-forward");
@@ -261,25 +278,25 @@ const codeGuards = () => {
 
 // ---- Both sides ----
 // Every git work tree holding p (each folder with a .git, walking up to /), nearest first.
-const treesOf = (p) => {
-	const out = [];
+const treesOf = (p: string) => {
+	const out: string[] = [];
 	for (let d = real(p); ; d = dirname(d)) {
 		if (there(join(d, ".git"))) out.push(d);
 		if (dirname(d) === d) return out;
 	}
 };
-const under = (p, root) => p === root || p.startsWith(root.endsWith("/") ? root : `${root}/`);
-const lint = async (rw, sites) => {
+const under = (p: string, root: string) => p === root || p.startsWith(root.endsWith("/") ? root : `${root}/`);
+const lint = async (rw: Omit<Mount, "mode">[], sites: Site[]) => {
 	const { landTargetWhy, stageGuard, stageRoot } = await import(join(R, "workers/safegit.ts"));
 	const { worktreeRoot } = await import(join(R, "server/places.ts"));
 	const { tmpdir } = await import("node:os");
-	const bad = [];
+	const bad: string[] = [];
 	for (const s of sites) {
 		if (verbose) console.log(`  git writes a work tree: ${s.file}:${s.line} [${s.cls ?? "UNCLASSIFIED"}] ${s.text}`);
 		if (!s.cls) bad.push(`${s.file}:${s.line}: a Mac git that writes a work tree, of no known class (workers/mountlint-check.ts SITES): ${s.text}`);
 	}
 	const classes = new Set(sites.map((s) => s.cls).filter(Boolean));
-	const roots = { new: [real(worktreeRoot()), real(tmpdir()), "/private/tmp", "/tmp"].map(real), clean: [real(tmpdir())] };
+	const roots: Record<string, string[]> = { new: [real(worktreeRoot()), real(tmpdir()), "/private/tmp", "/tmp"].map(real), clean: [real(tmpdir())] };
 	for (const x of rw) {
 		const src = real(x.src);
 		const trees = treesOf(src);
@@ -301,17 +318,17 @@ const lint = async (rw, sites) => {
 	return bad;
 };
 
-const git = (cwd, ...a) => spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8" });
+const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8" });
 const [mode] = args;
-let bad = [];
-const codeExtra = [];
+let bad: string[] = [];
+const codeExtra: string[] = [];
 for (let i = 1; i < args.length; i++) if (args[i] === "--code") codeExtra.push(resolve(args[++i]));
 if (mode === "fixture") {
 	const dir = resolve(args[1]);
 	const home = join(dir, "home");
 	if (homedir() !== home) throw new Error(`run with HOME=${home}`);
-	const extra = [];
-	let jobIn;
+	const extra: [string, string][] = [];
+	let jobIn: string | undefined;
 	for (let i = 2; i < args.length; i++) {
 		if (args[i] === "--extra-rw") extra.push(["rw", args[++i]]);
 		else if (args[i] === "--extra-ro") extra.push(["ro", args[++i]]);
@@ -354,7 +371,7 @@ if (mode === "fixture") {
 	if (!dj.all.some((x) => x.mode === "ro" && x.dst === join(art, ".git"))) bad.push("data-repo job: its repo's .git is not covered (read-only, from an empty folder)");
 	const all = [...job.rw, ...chk.rw, ...dj.rw, ...vet.rw];
 	const sites = callSites([...CODE(), ...codeExtra]);
-	const kinds = [
+	const kinds: Kind[] = [
 		{ kind: "job", ...job },
 		{ kind: "job", ...chk },
 		{ kind: "job", ...dj },
@@ -369,7 +386,7 @@ if (mode === "fixture") {
 	const { logHome, worktreeRoot } = await import(join(R, "server/places.ts"));
 	const { dataRoots } = await import(join(R, "workers/safegit.ts"));
 	const lh = logHome();
-	const rw = [];
+	const rw: Omit<Mount, "mode">[] = [];
 	// Where every contained job's rw mounts sit: its worktree (under the worktree root), its git dir and scratch (under
 	// <log home>/contained), its transcript folder (under ~/.claude/projects); a data-repo job's --cwd (below a data repo).
 	// Each stands for one job's folder below that root (job-x): the root itself is never mounted.
@@ -381,16 +398,16 @@ if (mode === "fixture") {
 	const sites = callSites([...CODE(), ...codeExtra]);
 	// The parent walk (-10): stand-ins for a job's sources (each a folder below its root) and the build context, from
 	// the fixed list.
-	const stand = rw.map((x) => ({ ...x, mode: "rw" }));
+	const stand: Mount[] = rw.map((x) => ({ ...x, mode: "rw" }));
 	for (const p of [join(lh, "contained", "job-x", "brief"), join(lh, "contained", "job-x", "empty")]) stand.push({ mode: "ro", src: p, dst: p, kind: "contained job (a folder below)" });
 	const { entries, nodeModules } = await import(join(R, "workers/mountlist.ts"));
 	// Every worktree job's and checker's node_modules mount, from the one fixed entry.
 	stand.push({ mode: "ro", src: nodeModules(), dst: "(a worktree's node_modules)", kind: "contained job (log's node_modules)" });
 	// A night routine job's folder: <log home>/vetdb/<night>/<name>, read-only at /vetdb.
 	stand.push({ mode: "ro", src: join(lh, "vetdb", "night-x", "job-x"), dst: "/vetdb", kind: "night routine job (a folder below)" });
-	const kinds = [
+	const kinds: Kind[] = [
 		{ kind: null, all: stand },
-		{ kind: "build", all: entries("build").map((x) => ({ mode: "ro", src: x.path, dst: "(build context)", kind: "image build" })), ctx: {} },
+		{ kind: "build", all: entries("build").map((x: { path: string }) => ({ mode: "ro", src: x.path, dst: "(build context)", kind: "image build" })), ctx: {} },
 	];
 	bad = [...codeGuards(), ...(await lint(rw, sites)), ...(await walk(kinds))];
 	console.log(`checked ${rw.length} rw paths (live home ${homedir()}) against ${sites.length} Mac git call sites that write a work tree; walked the parents of ${kinds.reduce((n, k) => n + k.all.length, 0)} mount sources`);

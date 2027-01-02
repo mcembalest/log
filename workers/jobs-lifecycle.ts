@@ -8,12 +8,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withJobTrailer } from "./container/trailer.mjs";
 import { dataRootOf, drop, fetchShas, fresh, git as sgit, jobRef, mainBranch, refSha, rmJobDir, worktreeDirty } from "./safegit.ts";
-import { DAY, containerOf, ctr, dirtyWorktree, git, isRunning, listJson, listJsonOrNull, realOr, runningContainers, runningOf, scratchOf, short, tilde, untrustWorktree, withLock } from "./jobs-shared.ts";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { DAY, at as field, containerOf, ctr, dirtyWorktree, errCode, exists, firstLine, git, must, isRunning, listJson, listJsonOrNull, oneOf, realOr, runningContainers, runningOf, scratchOf, short, tilde, untrustWorktree, withLock, type JobLike, type JobStore, type JobTidied, type StoredJob } from "./jobs-shared.ts";
 import { OK, TODO_SET_MS, isChecker, openStore } from "./jobs-store.ts";
 import { transcriptResult } from "./jobs-usage.ts";
 
 // Whether a record's container may be running: listed running, or the listing failed (unknown counts as running).
-export const mayRun = (j, running) => !!j.contained && (!running || running.has(containerOf(j)) || running.has(j.id));
+export const mayRun = (j: JobLike, running: Set<unknown> | null) => !!j.contained && (!running || running.has(containerOf(j)) || running.has(j.id));
 
 // ---- Residue: what a job leaves, and who holds it ----
 // A job's residue: its container and network (containerOf), its scratch folder (scratchOf: <home>/contained/<id>, which
@@ -23,23 +24,25 @@ export const mayRun = (j, running) => !!j.contained && (!running || running.has(
 // Nothing removes a residue that an open record holds (heldBy): one whose lineage (it, what it continues, and so on)
 // is the residue's job, or that names the same scratch, worktree, git dir or container. A closed record's residue is
 // free only when no open record holds it; "no record" or "a record closed removed" alone never frees anything.
-const lineage = (store, j) => {
+const lineage = (store: JobStore, j: JobLike) => {
 	const ids = [j.id];
-	for (let k = j, i = 0; k?.continues && i < 50; i++) {
+	for (let k: JobLike | undefined = j, i = 0; k?.continues && i < 50; i++) {
 		ids.push(k.continues);
 		k = store.read(k.continues);
 	}
 	return ids;
 };
-export const residueOf = (job, home = logHome()) => ({
+// What a job leaves (residueOf), which an open record may hold (heldBy).
+export type Residue = { id?: string; scratch?: string; worktree?: string; gitDir?: string; container?: string };
+export const residueOf = (job: JobLike, home = logHome()): Residue => ({
 	id: job.id,
 	scratch: scratchOf(job, home),
 	worktree: job.worktree,
 	gitDir: job.gitDir,
 	container: job.contained ? containerOf(job) : undefined, // an uncontained job has none (and ids 1.0 and 1.0+ share a name)
 });
-export const heldBy = (store, res, home = logHome()) => {
-	const same = (a, b) => !!a && !!b && realOr(a) === realOr(b);
+export const heldBy = (store: JobStore, res: Residue, home = logHome()) => {
+	const same = (a: string | undefined, b: string | undefined) => !!a && !!b && realOr(a) === realOr(b);
 	return store
 		.open()
 		.find((j) => (res.id && lineage(store, j).includes(res.id)) || same(res.scratch, scratchOf(j, home)) || same(res.worktree, j.worktree) || (!!res.worktree && !!j.cwd && (same(res.worktree, j.cwd) || realOr(j.cwd).startsWith(`${realOr(res.worktree)}/`))) || same(res.gitDir, j.gitDir) || (!!res.container && !!j.contained && containerOf(j) === res.container));
@@ -50,44 +53,47 @@ export const heldBy = (store, res, home = logHome()) => {
 // when it descends from the job's agent (agentPid, when the record has one); a browser's helpers (its descendants) go
 // with it. A contained job's browsers run in its container and die with it: nothing is looked for on the Mac.
 // start: when the process started (ms; lstart, read in the C locale), so a recorded pid can be told from a reused one.
-const psList = () => {
+// A process as ps lists it.
+export type Proc = { pid: number; ppid: number; start: number | undefined; cmd: string };
+const psList = (): Proc[] => {
 	const r = spawnSync("ps", ["-axww", "-o", "pid=,ppid=,lstart=,command="], { encoding: "utf8", timeout: 10_000, env: { ...process.env, LC_ALL: "C", LANG: "C" } });
 	if (r.status !== 0) return [];
 	return (r.stdout ?? "")
 		.split("\n")
 		.map((l) => l.match(/^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s+\d{4})\s+(.*)$/))
-		.filter(Boolean)
+		.filter((m) => m !== null)
 		.map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), start: Date.parse(m[3].replace(/\s+/g, " ")) || undefined, cmd: m[4] }));
 };
 // Whether pid (in procs) is still the job's agent and not a process that got its pid after it ended: it started no
 // later than the record's last run (lstart has 1 s steps, hence the second's grace), or its command is Claude Code.
 const CLAUDE = /(?:^|\/)claude(?:\s|$)|@anthropic-ai\/claude-code|\/claude-code\//;
-export const stillAgent = (job, procs) => {
+export const stillAgent = (job: JobLike, procs: Proc[]) => {
 	const p = procs.find((q) => q.pid === job.agentPid);
 	if (!p) return false;
 	if (CLAUDE.test(p.cmd)) return true;
 	const runStart = job.runs?.at(-1)?.start ?? job.start;
-	return Number.isFinite(p.start) && Number.isFinite(runStart) && p.start <= runStart + 1000;
+	return typeof p.start === "number" && Number.isFinite(p.start) && typeof runStart === "number" && Number.isFinite(runStart) && p.start <= runStart + 1000;
 };
 const PROFILE = /--user-data-dir(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/;
 // A browser's process: one given a profile folder or a debugging port, or a Chrome/Chromium/Firefox/WebKit binary. Only
 // these are taken among the agent's descendants (never its shells, MCP servers or anything else it runs).
 const BROWSER = /--user-data-dir|--remote-debugging-(?:port|pipe)|(?:^|\/)(?:Google Chrome(?: for Testing)?|Chromium|chrome|chromium(?:-browser)?|chrome-headless-shell|headless_shell|firefox|Firefox|MiniBrowser|pw_run\.sh)(?:\s|$)|\.app\/Contents\/MacOS\/(?:Google Chrome|Chromium|Firefox|Microsoft Edge)/;
-export const jobBrowsers = (job, home = logHome(), procs = psList()) => {
-	const roots = [job.worktree, scratchOf(job, home)].filter(Boolean).map((p) => realOr(resolve(p)));
-	const under = (p) => roots.some((r) => p === r || p.startsWith(`${r}/`));
-	const kids = new Map();
+export const jobBrowsers = (job: JobLike, home = logHome(), procs = psList()) => {
+	const roots = [job.worktree, scratchOf(job, home)].filter((p): p is string => !!p).map((p) => realOr(resolve(p)));
+	const under = (p: string) => roots.some((r) => p === r || p.startsWith(`${r}/`));
+	const kids = new Map<number, Proc[]>();
 	for (const p of procs) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
-	const hit = new Set();
+	const hit = new Set<number>();
 	for (const p of procs) {
 		const m = p.cmd.match(PROFILE);
-		if (m && under(realOr(resolve(m[1] ?? m[2] ?? m[3])))) hit.add(p.pid);
+		if (m && under(realOr(resolve(m[1] ?? m[2] ?? m[3] ?? "")))) hit.add(p.pid);
 	}
 	// Browsers among the agent's descendants (agentPid: events.ts records the cel's foreground agent's pid), only while
 	// that pid is still the agent (cleanupJob also runs at a land, maybe days on, when the pid may be another's).
-	if (Number.isInteger(job.agentPid) && job.agentPid > 1 && stillAgent(job, procs)) {
-		const seen = new Set();
-		const down = (pid) => {
+	const agentPid = job.agentPid;
+	if (typeof agentPid === "number" && Number.isInteger(agentPid) && agentPid > 1 && stillAgent(job, procs)) {
+		const seen = new Set<number>();
+		const down = (pid: number) => {
 			for (const k of kids.get(pid) ?? [])
 				if (!seen.has(k.pid)) {
 					seen.add(k.pid);
@@ -95,19 +101,19 @@ export const jobBrowsers = (job, home = logHome(), procs = psList()) => {
 					else down(k.pid);
 				}
 		};
-		down(job.agentPid);
+		down(agentPid);
 	}
 	// A browser's helpers (renderers, GPU) go with it.
 	const out = new Set(hit);
-	const walk = (pid) => {
+	const walk = (pid: number) => {
 		for (const k of kids.get(pid) ?? []) if (!out.has(k.pid) && k.pid !== process.pid) out.add(k.pid), walk(k.pid);
 	};
 	for (const s of hit) walk(s);
 	out.delete(process.pid);
 	return [...out];
 };
-const killAll = (pids) => {
-	const killed = [];
+const killAll = (pids: number[]) => {
+	const killed: number[] = [];
 	for (const pid of pids)
 		try {
 			process.kill(pid, "SIGTERM");
@@ -132,13 +138,15 @@ const killAll = (pids) => {
 // residue of its own takes the other's after its own. Every removal goes
 // through rmJobDir, ctr rm and network rm; no git runs over a tree a container writes. One "cleaned" event says what
 // went, what stayed and why; the record keeps cleaned { at, gone, stayed, branchInRepo }.
-export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), procs } = {}) => {
-	const rec = store.read(job.id) ?? job;
+// cleanupJob's answer: skipped (the record is open), or what went and what stayed.
+export type Cleanup = { skipped: string; gone?: undefined; stayed?: undefined; text?: undefined } | { skipped?: undefined; gone: string[]; stayed: string[]; text: string };
+export const cleanupJob = (store: JobStore, job: JobLike, { at = Date.now(), home = logHome(), procs }: { at?: number; home?: string; procs?: Proc[] } = {}): Cleanup => {
+	const rec: JobLike = store.read(job.id) ?? job;
 	if (!rec.closed) return { skipped: `job ${rec.id} is open` };
-	const gone = [];
-	const stayed = [];
+	const gone: string[] = [];
+	const stayed: string[] = [];
 	const note = () => {
-		const fresh = store.read(rec.id) ?? rec;
+		const fresh: JobLike = store.read(rec.id) ?? rec;
 		const text = [gone.length && `gone: ${gone.join(", ")}`, stayed.length && `stayed: ${stayed.join("; ")}`].filter(Boolean).join(" · ") || "nothing left";
 		fresh.cleaned = { ...(fresh.cleaned ?? {}), at, gone: [...(fresh.cleaned?.gone ?? []), ...gone], stayed, ...(rec.cleaned?.branchInRepo && { branchInRepo: true }), ...(rec.cleaned?.noChanges && { noChanges: true }), ...(rec.gitDirWas && { gitDirWas: rec.gitDirWas }) };
 		if (rec.cleaned?.worktreeGone) fresh.cleaned.worktreeGone = true;
@@ -164,7 +172,7 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 	// But not a checker closed "removed" after its verdict settled (VERIFIED or FAILED,
 	// its run ended): its formula was taken away on purpose, and its idle container would otherwise stay for good.
 	const checker = isCheckerRecord(rec);
-	if (["removed", "replaced", "lease expired"].includes(rec.closedBy) && !settledCheckerRemoved(rec, checker)) {
+	if (oneOf(rec.closedBy, "removed", "replaced", "lease expired") && !settledCheckerRemoved(rec, checker)) {
 		const why = agentMayLive(rec);
 		if (why) {
 			stayed.push(`everything: closed ${rec.closedBy} but ${why}`);
@@ -201,26 +209,28 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 		!!rec.worktree &&
 		!!rec.gitDir &&
 		!!rec.base &&
-		existsSync(rec.gitDir) &&
+		exists(rec.gitDir) &&
 		jobRef(rec.gitDir, `refs/heads/${rec.branch}`) === rec.base;
 	// Under the repo's landing lock (withLock), so a `rexcel land` of this job never
 	// has its worktree or git dir taken mid-rebase; landed while this waited, they are the land's (gone with it).
-	const underLock = (fn) => {
+	const underLock = (fn: () => void) => {
 		if (!rec.repo || !existsSync(rec.repo)) return fn(); // no repo, no land of it
-		const r = withLock(rec.repo, () => fn() ?? { ok: true });
+		const r: { ok: boolean; busy?: boolean; reason?: string } = withLock(rec.repo, () => (fn(), { ok: true }));
 		if (r?.busy) stayed.push(`worktree${rec.gitDir ? " and git dir" : ""}: ${r.reason}`);
 		else if (r?.ok === false) fn(); // the lock can't be made there (no .git to hold it): no land can run there either
 	};
 	if (wtGoes || ckGoes || noopDone)
 		underLock(() => {
+			const worktree = rec.worktree;
+			if (!worktree) return; // never: each of wtGoes, ckGoes and noopDone needs one
 			const latest = store.read(rec.id);
 			if (latest?.landed) {
 				stayed.push(`worktree${rec.gitDir ? " and git dir" : ""}: landed meanwhile (the land removes them)`);
 				return;
 			}
 			if (rec.gitDir) {
-				const t = tidyOwn(rec, { keepDirty: !checker, keepBranch: !checker, onlyIfMerged: noopDone }); // a checker's: all of it, at its verdict
-				gone.push(...[t.worktree === "removed" && `worktree ${tilde(rec.worktree)}`, t.gitDir === "removed" && `git dir ${tilde(rec.gitDir)}`].filter(Boolean));
+				const t = tidyOwn(rec, worktree, { keepDirty: !checker, keepBranch: !checker, onlyIfMerged: noopDone }); // a checker's: all of it, at its verdict
+				gone.push(...[t.worktree === "removed" && `worktree ${tilde(worktree)}`, t.gitDir === "removed" && `git dir ${tilde(rec.gitDir)}`].filter((x) => typeof x === "string"));
 				if (t.worktree !== "removed") stayed.push(`worktree: ${t.worktree}`);
 				if (t.gitDir !== "removed") stayed.push(`git dir: ${t.gitDir}`);
 				stayed.push(`branch ${rec.branch}: ${t.branch}`);
@@ -230,52 +240,53 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 				}
 				if (t.worktree === "removed") rec.cleaned = { ...(rec.cleaned ?? {}), worktreeGone: true };
 				if (noopDone && t.worktree === "removed" && t.gitDir === "removed") rec.cleaned = { ...(rec.cleaned ?? {}), noChanges: true };
-			} else if (existsSync(rec.worktree) || rec.repo) {
-				const dirty = existsSync(rec.worktree) && !checker ? dirtyWorktree(rec) : [];
-				if (dirty.length) stayed.push(`worktree ${tilde(rec.worktree)}: uncommitted changes (${dirty.slice(0, 3).join(", ")})`);
+			} else if (existsSync(worktree) || rec.repo) {
+				const dirty = existsSync(worktree) && !checker ? dirtyWorktree(rec) : [];
+				if (dirty.length) stayed.push(`worktree ${tilde(worktree)}: uncommitted changes (${dirty.slice(0, 3).join(", ")})`);
 				else {
-					const rm = rmJobDir(rec.worktree);
-					git(rec.repo, ["worktree", "prune"]);
-					untrustWorktree(rec.worktree);
+					const rm = rmJobDir(worktree);
+					git(must(rec.repo, "repo"), ["worktree", "prune"]);
+					untrustWorktree(worktree);
 					if (rm.ok) {
-						gone.push(`worktree ${tilde(rec.worktree)}`);
+						gone.push(`worktree ${tilde(worktree)}`);
 						rec.cleaned = { ...(rec.cleaned ?? {}), worktreeGone: true };
-					} else stayed.push(`worktree: ${rm.err.split("\n")[0]}`);
-					const has = !!refSha(rec.repo, `refs/heads/${rec.branch}`);
+					} else stayed.push(`worktree: ${firstLine(rm.err)}`);
+					const has = !!refSha(rec.repo, `refs/heads/${rec.branch}`, undefined);
 					if (checker && has) {
-						const d = git(rec.repo, ["branch", "-q", "-D", rec.branch]);
+						const d = git(must(rec.repo, "repo"), ["branch", "-q", "-D", must(rec.branch, "branch")]);
 						if (d.ok) gone.push(`branch ${rec.branch}`);
-						else stayed.push(`branch ${rec.branch}: ${d.err.split("\n")[0]}`);
+						else stayed.push(`branch ${rec.branch}: ${firstLine(d.err)}`);
 					} else if (has) {
-						stayed.push(`branch ${rec.branch}: kept in ${tilde(rec.repo)} (land it with rexcel land ${rec.id})`);
+						stayed.push(`branch ${rec.branch}: kept in ${tilde(must(rec.repo, "repo"))} (land it with rexcel land ${rec.id})`);
 						if (rm.ok) rec.cleaned = { ...(rec.cleaned ?? {}), branchInRepo: true };
 					}
 				}
 			}
 		});
-	else if (rec.worktree && !rec.landed && existsSync(rec.worktree)) stayed.push(`worktree${rec.gitDir ? " and git dir" : ""}: until it lands (rexcel land ${rec.id})`);
+	else if (rec.worktree && !rec.landed && exists(rec.worktree)) stayed.push(`worktree${rec.gitDir ? " and git dir" : ""}: until it lands (rexcel land ${rec.id})`);
 	// Its scratch folder: whole, or all but its git dir (DONE, unlanded; or a git dir kept with a dirty worktree).
 	const sc = scratchOf(rec, home);
 	if (existsSync(sc)) {
-		const gitHere = rec.gitDir && realOr(dirname(rec.gitDir)) === realOr(sc) && existsSync(rec.gitDir);
+		const gitDir = rec.gitDir;
+		const gitHere = gitDir && realOr(dirname(gitDir)) === realOr(sc) && existsSync(gitDir);
 		if (gitHere && (keepGit || !rec.gitDirWas)) {
-			let left = [];
+			let left: string[] = [];
 			try {
-				left = readdirSync(sc).filter((f) => f !== basename(rec.gitDir));
+				left = readdirSync(sc).filter((f) => f !== basename(gitDir));
 			} catch {}
 			const bad = left.map((f) => rmJobDir(join(sc, f))).filter((r) => !r.ok);
 			if (left.length) gone.push(`scratch ${tilde(sc)} (but its git dir)`);
-			if (bad.length) stayed.push(`scratch: ${bad[0].err.split("\n")[0]}`);
+			if (bad.length) stayed.push(`scratch: ${firstLine(bad[0].err)}`);
 		} else {
 			const r = rmJobDir(sc);
 			if (r.ok) gone.push(`scratch ${tilde(sc)}`);
-			else stayed.push(`scratch: ${r.err.split("\n")[0]}`);
+			else stayed.push(`scratch: ${firstLine(r.err)}`);
 		}
 	}
 	const done = note();
 	// A record that continues another with residue of its own (a replacing record set with its own worktree or
 	// container): the one it continues held its residue back at its close (heldBy, through the lineage), so it goes now.
-	const prev = rec.continues && store.read(rec.continues);
+	const prev = rec.continues ? store.read(rec.continues) : undefined;
 	if (prev?.closed && !sameResidue(residueOf(prev, home), residueOf(rec, home))) {
 		const r = cleanupJob(store, prev, { at, home, procs });
 		done.text += ` · job ${prev.id} it continued: ${r.text ?? r.skipped}`;
@@ -285,29 +296,29 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 // A checker's record (its worktree and git dir go at its verdict; it never lands): set with -b (checks), a checker's
 // formula, closed VERIFIED by its own mark (a builder upgraded by its checker's verdict closed DONE and carries that
 // verdict), or a CHECK-*.md brief (an mbox checker set without -b).
-export const isCheckerRecord = (rec) => !!rec.checks || isChecker(rec.formula ?? "") || (rec.closedBy === "VERIFIED" && !rec.verdict) || /^CHECK-/i.test(basename(rec.brief ?? ""));
+export const isCheckerRecord = (rec: JobLike) => !!rec.checks || isChecker(rec.formula ?? "") || (rec.closedBy === "VERIFIED" && !rec.verdict) || /^CHECK-/i.test(basename(rec.brief ?? ""));
 // A checker closed "removed" whose verdict settled (VERIFIED or FAILED) and whose last run ended: its agent's container
 // sits idle, so its removal is not held for it (3b). Every other "removed" close keeps agentMayLive's hold.
-export const settledCheckerRemoved = (rec, checker = isCheckerRecord(rec)) => rec.closedBy === "removed" && checker && ["VERIFIED", "FAILED"].includes(rec.outcome) && (!rec.runs?.at(-1) || !!rec.runs.at(-1).end);
-const sameResidue = (a, b) => a.scratch === b.scratch && a.worktree === b.worktree && a.container === b.container;
+export const settledCheckerRemoved = (rec: JobLike, checker = isCheckerRecord(rec)) => rec.closedBy === "removed" && checker && oneOf(rec.outcome, "VERIFIED", "FAILED") && (!rec.runs?.at(-1) || !!rec.runs.at(-1)?.end);
+const sameResidue = (a: Residue, b: Residue) => a.scratch === b.scratch && a.worktree === b.worktree && a.container === b.container;
 // Why a record's agent may still be alive (undefined: it isn't): a run not ended, its container running (or unknown,
 // when container ls fails), or, uncontained, its agent's process still there, or no process recorded to tell by.
-export const agentMayLive = (j, running = runningContainers()) => {
+export const agentMayLive = (j: JobLike, running = runningContainers()) => {
 	const r = j.runs?.at(-1);
 	if (r?.start && !r.end) return "its run hasn't ended";
 	if (j.contained) return mayRun(j, running) ? `its container ${containerOf(j)} is running (or unknown)` : undefined;
-	if (Number.isInteger(j.agentPid) && j.agentPid > 1) return agentPidLives(j) ? `its agent (pid ${j.agentPid}) is still running` : undefined;
+	if (typeof j.agentPid === "number" && Number.isInteger(j.agentPid) && j.agentPid > 1) return agentPidLives(j) ? `its agent (pid ${j.agentPid}) is still running` : undefined;
 	return j.worktree || j.block ? "no agent process was recorded to tell whether it lives (rexcel tidy takes it 7 days after its close)" : undefined;
 };
 // An uncontained record's agent pid is there (EPERM: there, another user's). tidyWorktrees and tidyContainers skip such
 // a record whatever its age.
-export const agentPidLives = (j) => {
-	if (j.contained || !Number.isInteger(j.agentPid) || j.agentPid <= 1) return false;
+export const agentPidLives = (j: JobLike) => {
+	if (j.contained || typeof j.agentPid !== "number" || !Number.isInteger(j.agentPid) || j.agentPid <= 1) return false;
 	try {
 		process.kill(j.agentPid, 0);
 		return true;
 	} catch (e) {
-		return e.code === "EPERM";
+		return errCode(e) === "EPERM";
 	}
 };
 
@@ -319,35 +330,35 @@ export const agentPidLives = (j) => {
 // When `container ls` fails, whether a container runs is unknown: then no contained job's container, network or scratch
 // is touched (class 1 never reads "not running" from a listing that isn't there). Returns what went, as lines.
 export const TIDY_CONTAINER_AFTER = TODO_SET_MS;
-export const tidyContainers = (store, home = logHome(), now = Date.now()) => {
-	const out = [];
+export const tidyContainers = (store: JobStore, home = logHome(), now = Date.now()) => {
+	const out: string[] = [];
 	// Only this home's (log.home; one without the label is the live home's): a scratch workbook's jobs aren't in store.
-	const mine = (labels) => realOr(labels?.["log.home"] ?? logHome({ HOME: homedir() })) === realOr(home);
+	const mine = (labels: unknown) => realOr(String(field(labels, "log.home") ?? logHome({ HOME: homedir() }))) === realOr(home);
 	const listed = listJsonOrNull(["ls", "-a", "--format", "json"]);
 	const containers = listed ?? [];
 	const running = runningOf(listed);
 	if (!running) out.push("nothing contained: container ls failed, so no container is known to be stopped");
 	// Free: a record closed at least TIDY_CONTAINER_AFTER ago, whose container isn't (or mayn't be) running and which no
 	// open record holds.
-	const free = (id, name) => {
-		const j = id && store.read(id);
+	const free = (id: string, name?: string) => {
+		const j = id ? store.read(id) : undefined;
 		if (!j || !j.closed || now - j.closed < TIDY_CONTAINER_AFTER) return false;
 		if (!running || running.has(id) || running.has(containerOf(j)) || (name && running.has(name))) return false;
 		if (agentPidLives(j)) return false; // uncontained, its agent still there: its scratch stays
 		return !heldBy(store, residueOf(j, home), home);
 	};
 	for (const c of containers) {
-		const id = c?.configuration?.labels?.["log.job"];
-		const name = c?.configuration?.id ?? c?.id;
-		if (id && name && !isRunning(c) && mine(c.configuration.labels) && free(id, name) && ctr(["rm", "-f", name]).ok) out.push(`container ${name} (job ${id})`);
+		const id = field(c, "configuration", "labels", "log.job");
+		const name = field(c, "configuration", "id") ?? field(c, "id");
+		if (typeof id === "string" && id && typeof name === "string" && name && !isRunning(c) && mine(field(c, "configuration", "labels")) && free(id, name) && ctr(["rm", "-f", name]).ok) out.push(`container ${name} (job ${id})`);
 	}
 	for (const n of listJson(["network", "ls", "--format", "json"])) {
-		const id = n?.configuration?.labels?.["log.job"];
-		const name = n?.id ?? n?.configuration?.name;
-		if (id && name && mine(n.configuration.labels) && free(id, name) && ctr(["network", "rm", name]).ok) out.push(`network ${name} (job ${id})`);
+		const id = field(n, "configuration", "labels", "log.job");
+		const name = field(n, "id") ?? field(n, "configuration", "name");
+		if (typeof id === "string" && id && typeof name === "string" && name && mine(field(n, "configuration", "labels")) && free(id, name) && ctr(["network", "rm", name]).ok) out.push(`network ${name} (job ${id})`);
 	}
 	const dir = join(home, "contained");
-	let ids = [];
+	let ids: string[] = [];
 	try {
 		ids = readdirSync(dir);
 	} catch {}
@@ -357,7 +368,7 @@ export const tidyContainers = (store, home = logHome(), now = Date.now()) => {
 			const j = store.read(id);
 			const keepGit = j?.gitDir && !j.landed && !j.tidied && existsSync(join(dir, id, "git"));
 			if (keepGit) {
-				let left = [];
+				let left: string[] = [];
 				try {
 					left = readdirSync(join(dir, id)).filter((f) => f !== "git");
 				} catch {}
@@ -369,7 +380,7 @@ export const tidyContainers = (store, home = logHome(), now = Date.now()) => {
 			}
 		}
 	const hooks = join(home, "hooks");
-	let files = [];
+	let files: string[] = [];
 	try {
 		files = readdirSync(hooks).filter((f) => /^block:[0-9a-f-]{36}\.jsonl$/.test(f));
 	} catch {}
@@ -377,7 +388,7 @@ export const tidyContainers = (store, home = logHome(), now = Date.now()) => {
 	for (const f of files) {
 		const on = all.filter((j) => `${j.block}.jsonl` === f);
 		try {
-			if (on.length ? on.every((j) => j.closed && now - j.closed >= TIDY_CONTAINER_AFTER) : now - statSync(join(hooks, f)).mtimeMs >= TIDY_AFTER)
+			if (on.length ? on.every((j) => !!j.closed && now - j.closed >= TIDY_CONTAINER_AFTER) : now - statSync(join(hooks, f)).mtimeMs >= TIDY_AFTER)
 				rmSync(join(hooks, f), { force: true }), out.push(`hook file ${tilde(join(hooks, f))}`);
 		} catch {}
 	}
@@ -385,14 +396,16 @@ export const tidyContainers = (store, home = logHome(), now = Date.now()) => {
 };
 // When a job ended, for tidy: its close, else (a record nothing closed, its formula gone) its set time.
 export const TIDY_AFTER = 7 * DAY;
-export const tidyWorktrees = (store, macrosText, now = Date.now()) => {
-	const out = [];
-	let running = false; // listed once, when first needed (null: the listing failed, so any container may run)
+// A record tidyWorktrees tidied.
+export type TidiedJob = JobLike & { tidied: JobTidied };
+export const tidyWorktrees = (store: JobStore, macrosText: string, now = Date.now()) => {
+	const out: TidiedJob[] = [];
+	let running: Set<unknown> | null | false = false; // listed once, when first needed (null: the listing failed, so any container may run)
 	for (const j of store.all()) {
 		// A data-repo job never committed (it failed, or its commit was refused) 7 days on: its set-time hashes go (its
 		// files stay as written; nothing of the data repo is touched).
 		if (j.data?.base && !j.landed && !j.tidied && j.closed && now - j.closed >= TIDY_AFTER && existsSync(j.data.base) && !heldBy(store, residueOf(j), logHome())) {
-			const fresh = store.read(j.id) ?? j;
+			const fresh: JobLike = store.read(j.id) ?? j;
 			rmSync(j.data.base, { force: true });
 			fresh.tidied = { at: now, data: "set-time hashes removed; not committed" };
 			fresh.events = [...(fresh.events ?? []), { at: now, kind: "tidied", text: `its set-time hashes went; its changes under ${tilde(j.data.cwd)} were never committed` }];
@@ -406,37 +419,39 @@ export const tidyWorktrees = (store, macrosText, now = Date.now()) => {
 		if (!j.closed || now - j.closed < TIDY_AFTER) continue;
 		if (!j.repo) continue;
 		// Don't race a landing or another tidy. Busy, dirty or unverifiable jobs can retry next time.
-		const result = withLock(j.repo, () => {
+		const repo = j.repo;
+		const worktree = j.worktree;
+		const result = withLock(repo, (): TidiedJob | undefined => {
 			const rec = store.read(j.id);
 			if (!rec || rec.repo !== j.repo || rec.worktree !== j.worktree || rec.gitDir !== j.gitDir || rec.branch !== j.branch ||
 				rec.closed !== j.closed || rec.landed || rec.tidied || rec.cleaned?.worktreeGone) return;
 			if (heldBy(store, residueOf(rec), logHome()) || agentPidLives(rec)) return;
 			if (rec.contained && mayRun(rec, running === false ? (running = runningContainers()) : running)) return;
 			if (rec.gitDir) {
-				const t = tidyOwn(rec, { keepDirty: true });
+				const t = tidyOwn(rec, worktree, { keepDirty: true });
 				// A tidied marker lets tidyContainers discard the git dir on this same run.
 				if (t.worktree !== "removed" || t.gitDir !== "removed") return;
 				rec.tidied = { at: now, ...t };
 			} else {
 				// Hash through a clean repo. Never run Git in a job's worktree.
-				if (existsSync(rec.worktree) && dirtyWorktree(rec, undefined).length) return;
-				if (!rmJobDir(rec.worktree).ok) return;
-				git(rec.repo, ["worktree", "prune"]);
-				untrustWorktree(rec.worktree);
-				const onto = git(rec.repo, ["symbolic-ref", "--short", "HEAD"]).out || "HEAD";
-				const exists = git(rec.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${rec.branch}`]).ok;
-				const merged = exists && git(rec.repo, ["merge-base", "--is-ancestor", rec.branch, onto]).ok;
-				const del = merged ? git(rec.repo, ["branch", "-d", rec.branch]) : { ok: false };
-				const branch = !exists ? "gone" : del.ok ? "deleted (merged)" : "kept (not merged)";
+				if (existsSync(worktree) && dirtyWorktree(rec, undefined).length) return;
+				if (!rmJobDir(worktree).ok) return;
+				git(repo, ["worktree", "prune"]);
+				untrustWorktree(worktree);
+				const onto = git(repo, ["symbolic-ref", "--short", "HEAD"]).out || "HEAD";
+				const has = git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${rec.branch}`]).ok;
+				const merged = has && git(repo, ["merge-base", "--is-ancestor", must(rec.branch, "branch"), onto]).ok;
+				const del = merged ? git(repo, ["branch", "-d", must(rec.branch, "branch")]) : { ok: false };
+				const branch = !has ? "gone" : del.ok ? "deleted (merged)" : "kept (not merged)";
 				rec.tidied = { at: now, worktree: "removed", branch };
 			}
-			const t = rec.tidied;
+			const t: JobTidied = rec.tidied;
 			const text = `worktree ${t.worktree}; ${t.gitDir ? `git dir ${t.gitDir}; ` : ""}branch ${rec.branch} ${t.branch}`;
 			rec.events = [...(rec.events ?? []), { at: now, kind: "tidied", text }];
 			store.write(rec);
-			return rec;
+			return Object.assign(rec, { tidied: t });
 		}, { waitMs: 0 });
-		if (result?.tidied) out.push(result);
+		if (result && "tidied" in result && result.tidied) out.push(result);
 	}
 	return out;
 };
@@ -446,26 +461,27 @@ export const tidyWorktrees = (store, macrosText, now = Date.now()) => {
 // repo, as it stayed there), then the worktree and the git dir go by rmSync.
 // keepDirty (job-end cleanup and aged jobs): a worktree with uncommitted changes against its tip stays, and its git dir with it.
 // keepBranch false (a checker's): the branch isn't kept in the repo; it goes with the git dir.
-const tidyOwn = (j, { keepDirty = false, keepBranch = true, onlyIfMerged = false } = {}) => {
+// j.worktree is worktree (passed as the string it is).
+const tidyOwn = (j: JobLike, worktree: string, { keepDirty = false, keepBranch = true, onlyIfMerged = false } = {}): { worktree: string; gitDir: string | undefined; branch: string } => {
 	let branch = "gone";
-	let dirty: string[] = [];
-	const tip = existsSync(j.gitDir) ? jobRef(j.gitDir, `refs/heads/${j.branch}`) : null;
+	let dirty: unknown[] = [];
+	const tip = exists(j.gitDir) ? jobRef(j.gitDir, `refs/heads/${j.branch}`) : null;
 	const main = mainBranch(j.repo);
-	const mainSha = main && refSha(j.repo, `refs/heads/${main}`);
+	const mainSha = main && refSha(j.repo, `refs/heads/${main}`, undefined);
 	if ((onlyIfMerged || keepDirty) && (!tip || !mainSha)) return { worktree: "kept: until it lands", gitDir: "kept with its worktree", branch: "not checked" };
 	if (tip && mainSha) {
 		const c = fresh(j.repo, [mainSha], { prefix: "rexcel-tidy-" });
 		try {
 			const f = c.ok ? fetchShas(c.dir, { gitDir: j.gitDir }, [tip]) : c;
-			if (!f.ok) branch = `not kept (${f.err.split("\n")[0]})`;
+			if (!f.ok) branch = `not kept (${firstLine(f.err)})`;
 			else {
-				if (keepDirty && existsSync(j.worktree)) dirty = worktreeDirty(c.dir, j.worktree, tip) ?? ["(its files unreadable)"];
+				if (keepDirty && existsSync(worktree)) dirty = worktreeDirty(c.dir, worktree, tip) ?? ["(its files unreadable)"];
 				if (sgit(c.dir, ["merge-base", "--is-ancestor", tip, mainSha]).ok) branch = "deleted (merged)";
 				else if (onlyIfMerged) return { worktree: "kept: branch not merged into main", gitDir: "kept with its worktree", branch: "not merged" };
 				else if (!keepBranch) branch = "deleted (a checker's: never lands)";
 				else {
 					const fe = sgit(j.repo, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", c.dir, `${tip}:refs/heads/${j.branch}`]);
-					branch = fe.ok ? `kept (not merged) in ${tilde(j.repo)} at ${short(tip)}` : `not kept (${fe.err.split("\n").slice(-1)[0]})`;
+					branch = fe.ok ? `kept (not merged) in ${tilde(must(j.repo, "repo"))} at ${short(tip)}` : `not kept (${fe.err.split("\n").slice(-1)[0]})`;
 				}
 			}
 		} finally {
@@ -475,10 +491,10 @@ const tidyOwn = (j, { keepDirty = false, keepBranch = true, onlyIfMerged = false
 	if (dirty.length) return { worktree: `kept: uncommitted changes (${dirty.slice(0, 3).join(", ")})`, gitDir: "kept with its worktree", branch };
 	const keep = branch.startsWith("not kept");
 	if ((keepDirty && keep) || (onlyIfMerged && branch !== "deleted (merged)")) return { worktree: `kept: ${branch}`, gitDir: "kept with its worktree", branch };
-	const wt = rmJobDir(j.worktree);
+	const wt = rmJobDir(worktree);
 	if (!wt.ok && keepDirty) return { worktree: `kept: ${wt.err}`, gitDir: "kept with its worktree", branch };
 	const gd = keep ? { ok: false, err: "kept: its branch couldn't be kept in the repo" } : rmJobDir(j.gitDir);
-	untrustWorktree(j.worktree);
+	untrustWorktree(worktree);
 	return { worktree: wt.ok ? "removed" : `kept: ${wt.err}`, gitDir: gd.ok ? "removed" : gd.err, branch };
 };
 
@@ -502,15 +518,19 @@ export const JOB_ID = /^(?:\d{8}-\d{6}-[01]*\.[01]*\+*|run-\d{8}-\d{6}-[0-9a-f]{
 // The hook (hookText) runs `jobs.ts trailer`: the barrel is the CLI entry, not this file.
 export const jobsFile = join(dirname(fileURLToPath(import.meta.url)), "jobs.ts");
 // A folder in a data repo is answered from the path (dataRootOf): no Mac git reads a data repo's .git.
-export const toplevel = (dir) => (dir && existsSync(dir) ? (dataRootOf(dir) ? { out: dataRootOf(dir).root } : git(dir, ["rev-parse", "--show-toplevel"])) : { ok: false }).out || undefined;
+export const toplevel = (dir: string | undefined): string | undefined => {
+	if (!dir || !existsSync(dir)) return undefined;
+	const data = dataRootOf(dir);
+	return (data ? data.root : git(dir, ["rev-parse", "--show-toplevel"]).out) || undefined;
+};
 // The repos a job may commit in: its worktree's (repo), its folder's, its brief's. Never git run in the job's worktree
 // itself: its .git file (and a contained job's whole git dir) is the container's to write, so a Mac-side `git log` there
 // would read the container's config (gpg.program with log.showSignature, an include.path...). A worktree job's repo is
 // job.repo; a contained job's unlanded commits are in its own git dir only (they reach the repo when it lands).
-const inWorktree = (job, p) => !!(job.worktree && p && (p === job.worktree || p.startsWith(`${job.worktree}/`)));
+const inWorktree = (job: JobLike, p: string | undefined) => !!(job.worktree && p && (p === job.worktree || p.startsWith(`${job.worktree}/`)));
 // Never a data repo (its commits are stagedGit's, hooks off; and no Mac git reads its .git).
-export const reposOf = (job) =>
-	[...new Set([job.repo, !inWorktree(job, job.cwd) && toplevel(job.cwd), job.brief && !inWorktree(job, job.brief) && toplevel(dirname(job.brief))].filter(Boolean))].filter((r) => !dataRootOf(r));
+export const reposOf = (job: JobLike): string[] =>
+	[...new Set([job.repo, !inWorktree(job, job.cwd) && toplevel(job.cwd), job.brief && !inWorktree(job, job.brief) && toplevel(dirname(job.brief))].filter((r): r is string => typeof r === "string" && !!r))].filter((r) => !dataRootOf(r));
 const hookNode = () => {
 	const current = join(homedir(), ".local/share/pi-node/current/bin/node");
 	return existsSync(current) ? current : process.execPath;
@@ -519,13 +539,13 @@ export const hookText = (node = hookNode(), file = jobsFile) =>
 	`#!/bin/sh\n# ${HOOK_MARK}: "Job: <id>" then "Todo: <id>" as a commit's last two lines, for a commit a rexcel job makes (workers/jobs.ts installHook)\n` +
 	`[ -n "$REX_BLOCK" ] || exit 0\n"${node}" "${file}" trailer "$@" 2>/dev/null\nexit 0\n`;
 // Install (or refresh) the hook in repo; { hook } | { error }.
-export const installHook = (repo, home = logHome()) => {
+export const installHook = (repo: string, home = logHome()) => {
 	// The common dir's hooks/: --git-path hooks would answer git()'s own core.hooksPath=/dev/null.
 	const common = git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).out;
 	const hooks = common && join(common, "hooks");
 	if (!hooks) return { error: `${repo}: no hooks folder` };
 	const file = join(hooks, "prepare-commit-msg");
-	let old;
+	let old: string | undefined;
 	try {
 		old = readFileSync(file, "utf8");
 	} catch {}
@@ -542,14 +562,14 @@ export const installHook = (repo, home = logHome()) => {
 	return { hook: file };
 };
 // The job committing: the newest open agent job on block, else on the worktree top.
-export const committingJob = (homes, { block, top } = {}) => {
-	const open = [...new Set(homes)].filter((h) => h && existsSync(join(h, "jobs"))).flatMap((h) => openStore(h).open());
-	const newest = (js) => js.sort((a, b) => (a.set ?? 0) - (b.set ?? 0)).at(-1);
-	const agent = (j) => (j?.kind === "agent" ? j : undefined);
+export const committingJob = (homes: (string | undefined)[], { block, top }: { block?: string; top?: string } = {}) => {
+	const open = [...new Set(homes)].filter((h) => typeof h === "string" && !!h && existsSync(join(h, "jobs"))).flatMap((h) => openStore(h).open());
+	const newest = (js: StoredJob[]) => js.sort((a, b) => (a.set ?? 0) - (b.set ?? 0)).at(-1);
+	const agent = (j: StoredJob | undefined) => (j?.kind === "agent" ? j : undefined);
 	return (block && agent(newest(open.filter((j) => j.block === block)))) || (top && agent(newest(open.filter((j) => j.worktree === top)))) || undefined;
 };
 // The hook's work: bun jobs.ts trailer MSGFILE [SOURCE [SHA]], in the repo being committed to.
-export const trailer = (msgFile, source) => {
+export const trailer = (msgFile: string, source?: string) => {
 	const block = process.env.REX_BLOCK;
 	// unsealed: a hook runs only inside a git already running here, an uncontained job's commit on the Mac (a contained
 	// job's git dir has no hook of the Mac's, and its git runs in its container), so this adds no git run in a folder
@@ -563,15 +583,15 @@ export const trailer = (msgFile, source) => {
 	if (out !== text) writeFileSync(msgFile, out);
 };
 // The hashes carrying "Job: <id>" in repo, oldest first (every ref: a job branch not landed yet too).
-export const commitsOf = (repo, id) =>
+export const commitsOf = (repo: string, id: string) =>
 	git(repo, ["log", "--all", "--reverse", "-F", `--grep=Job: ${id}`, "--format=%H%x09%(trailers:key=Job,valueonly,separator=%x2C)"])
 		.out.split("\n")
 		.map((l) => l.split("\t"))
 		.filter(([h, v]) => h && String(v ?? "").split(",").map((s) => s.trim()).includes(id))
 		.map(([h]) => h);
 // What the record gains: { transcript?, commits? }.
-export const traceJob = (job, { root, repos = [] } = {}) => {
-	const out = {};
+export const traceJob = (job: JobLike, { root, repos = [] }: { root?: string; repos?: string[] } = {}) => {
+	const out: { transcript?: string; commits?: string[] } = {};
 	if (job.kind === "agent") {
 		let path = transcriptResult(job, root ? { root } : {})?.path;
 		if (!path)
@@ -586,7 +606,22 @@ export const traceJob = (job, { root, repos = [] } = {}) => {
 	return out;
 };
 // rexcel why COMMIT: the job behind a commit. { commit, repo, subject, job?, todo?, ... } | { error }.
-export const why = (repo, rev, homes = [logHome()]) => {
+// rexcel why's answer (and /api/why's).
+export type Why = {
+	error?: string;
+	status?: number;
+	commit?: string;
+	repo?: string;
+	subject?: string;
+	todo?: string;
+	note?: string;
+	job?: { id: string; name?: string; cel?: string; outcome?: string; result?: string; set?: number; model?: string };
+	brief?: string;
+	thread?: string;
+	transcript?: string;
+	commits?: string[];
+};
+export const why = (repo: string, rev: string, homes: string[] = [logHome()]): Why => {
 	const top = toplevel(repo);
 	if (!top) return { error: `${repo} is not a git repo` };
 	const c = git(top, ["log", "-1", "--format=%H%x00%s%x00%(trailers:key=Job,valueonly,separator=%x2C)%x00%(trailers:key=Todo,valueonly,separator=%x2C)", rev, "--"]);
@@ -621,16 +656,16 @@ export const why = (repo, rev, homes = [logHome()]) => {
 };
 // GET /api/why/<repo>/<commit>: why() as JSON. <repo> is a place (places.ts: log, memory, …) or a folder in ~/Code
 // (aplang); <commit> a hash, 4-40 hex digits. 404 for an unknown repo or commit.
-export const handleWhy = (home) => (req, res, url) => {
+export const handleWhy = (home: string) => (req: IncomingMessage, res: ServerResponse, url: URL) => {
 	const m = url.pathname.match(/^\/api\/why\/([A-Za-z0-9_.-]+)\/([0-9a-fA-F]{4,40})$/);
 	if (!m || req.method !== "GET") return false;
 	const [, name, rev] = m;
-	let w;
+	let w: Why;
 	try {
 		const dir = Object.hasOwn(PLACES, name) ? placePath(name) : !name.startsWith(".") ? join(placePath("work"), name) : undefined;
 		w = dir && toplevel(dir) ? why(dir, rev, [home]) : { error: `no repo ${name}` };
 	} catch (e) {
-		w = { error: String(e?.message ?? e), status: 500 };
+		w = { error: String(field(e, "message") ?? e), status: 500 };
 	}
 	res.writeHead(w.status ?? (w.error ? 404 : 200), { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(w));
 	return true;

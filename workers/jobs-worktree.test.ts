@@ -36,8 +36,12 @@ function withTestGitIdentity(t: test.TestContext): void {
 
 function makeStore() {
 	const recs = new Map<string, any>();
+	const all = () => [...recs.values()];
 	return {
+		dir: "",
 		read: (id: string) => recs.get(id),
+		all,
+		open: () => all().filter((j) => !j.closed),
 		write: (rec: any) => recs.set(rec.id, rec),
 	};
 }
