@@ -263,11 +263,11 @@ function api(c: McpContext, tree: Tree, db: DatabaseSync, auth: () => Grant, eve
 		read("threads_search", "Search visible messages across all granted threads, authorize-before-SQL, newest first." + note,
 			z.strictObject({ ...archive, before: id.optional(), query: z.string().min(1).max(128), role: z.enum(["assistant", "user", "third_person"]).optional(), limit: page }),
 			async (a, items, g) => { checkThreadObs(g); return searchThreads(db, [...items.keys()], a); });
-		read("observe", "Read-only Log health/thread snapshot (global release/workers/congestion/orphans require principal-admin; scoped clients get granted threads only).",
+		read("observe", "Read-only Log snapshot. mail=true summarizes unread mail without bodies. A threads list narrows the summary. Scoped clients see granted live threads only. Global release/workers/congestion/orphans require principal-admin.",
 			z.strictObject({
 				threads: z.union([z.boolean(), z.array(id).max(4)]).optional(),
 				workers: z.union([z.boolean(), z.array(z.string().max(64)).max(4)]).optional(),
-				release: z.boolean().optional(), congestion: z.boolean().optional(), orphans: z.boolean().optional(),
+				release: z.boolean().optional(), congestion: z.boolean().optional(), orphans: z.boolean().optional(), mail: z.boolean().optional(),
 			}), async (a, items, g) => {
 				checkThreadObs(g);
 				return runObserve(c.home, c.dir, a, isPrincipalAdmin(g) ? undefined : [...items.keys()]);
