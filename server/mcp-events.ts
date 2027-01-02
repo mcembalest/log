@@ -1,5 +1,6 @@
 import { EventsExtension, EventsError } from "@modelcontextprotocol/server/ext/events";
 import { z } from "zod";
+import { visibleMessage } from "./mcp-mail.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 // One cursor per event type and thread. Order by the storage commit, never by wall time.
@@ -118,10 +119,130 @@ function readPage<R extends Row | JobRow, D>(db: DatabaseSync, name: Name | type
 	return { events, cursor: events.at(-1)?.eventId ?? cursor, truncated: seq !== 0 && !found, hasMore: rows.length > bound };
 }
 
+// Pi Durable 1.12 SqliteStorage.commit gives all writes in one accepted batch
+// the same seq (PendingWrites.add). IDs order ties, not the transaction clock.
+// Build once on the host writer. Polls only use the read-only listener connection.
+export function indexThreadChanges(db: DatabaseSync) {
+	db.exec(`CREATE INDEX IF NOT EXISTS log_entries_commit ON entries(commit_seq,id);
+		CREATE INDEX IF NOT EXISTS log_revisions_commit ON document_revisions(seq,document_id)`);
+}
+
+const feed = "thread.changed";
+const scan = 256;
+type Key = { seq: number; kind: number; id: number };
+const position = ({ seq, kind, id }: Key) => `${feed}/${seq}/${kind}/${id}`;
+const origin = { seq: 0, kind: 0, id: 0 };
+const order = (a: Key, b: Key) => a.seq - b.seq || a.kind - b.kind || a.id - b.id;
+const streams = [
+	["entries INDEXED BY log_entries_commit", "commit_seq", "id"],
+	["document_revisions INDEXED BY log_revisions_commit", "seq", "document_id"],
+] as const;
+
+// Seek both covering indexes before touching JSON. Even a backlog of hidden
+// entries or unrelated documents costs at most two bounded slices per page.
+function keys(db: DatabaseSync, after?: Key) {
+	return streams.flatMap(([table, seq, id], kind) => {
+		const query = `SELECT ${seq} AS seq, ${kind} AS kind, ${id} AS id FROM ${table}`;
+		if (!after) return db.prepare(query + ` ORDER BY ${seq} DESC, ${id} DESC LIMIT 1`).all() as Key[];
+		// SQLite may seek only the first column of a tuple comparison when
+		// id aliases rowid. Seek within a large tied commit explicitly.
+		const tied = kind < after.kind ? [] : db.prepare(query + ` WHERE ${seq}=? AND ${id}>? ORDER BY ${id} LIMIT ?`)
+			.all(after.seq, kind === after.kind ? after.id : 0, scan + 1) as Key[];
+		if (tied.length > scan) return tied;
+		return tied.concat(db.prepare(query + ` WHERE ${seq}>? ORDER BY ${seq},${id} LIMIT ?`)
+			.all(after.seq, scan + 1 - tied.length) as Key[]);
+	}).sort(order);
+}
+
+type Revision = { kind: string; content: string };
+// Artifact stores a full object at checkpoints, otherwise Chord sets
+// version and splices the new writer record onto versions in the same delta.
+function versionOf(row: Revision): { version?: number; last?: { by?: unknown; writer?: { via?: string }; at?: number } } {
+	const value = JSON.parse(row.content);
+	if (row.kind === "base") return { version: value.version, last: value.versions?.at(-1) };
+	let version, last;
+	for (const [op, path, arg, , added] of value) {
+		if (path.length !== 1) continue;
+		if (op === "s" && path[0] === "version") version = arg;
+		if (path[0] === "versions" && (op === "p" || op === "s")) last = (op === "p" ? added : arg)?.at(-1);
+	}
+	return { version, last };
+}
+
+export function replayThreads(db: DatabaseSync, cursor: string | null, limit: number, app: string) {
+	// One SQLite snapshot across both seeks and the bounded point lookups.
+	db.exec("SAVEPOINT thread_feed");
+	try {
+		if (cursor === null) return { events: [], cursor: position(keys(db).at(-1) ?? origin) };
+		const [, seq, kind, id] = cursor.split("/").map(Number);
+		const after = { seq, kind, id };
+		if (![seq, kind, id].every(Number.isSafeInteger) || seq < 0 || id < 0 || kind < 0 || kind > 1 ||
+			((!seq || !id) && cursor !== position(origin)) || cursor !== position(after))
+			throw new EventsError("invalidParams", "Invalid cursor");
+		const rows = keys(db, after);
+		// Current-only Pi documents routinely lose older revisions. Only a missing
+		// durable anchor or a rewind past the database clock signals a gap.
+		if (seq) {
+			const anchor = kind === 0
+				? db.prepare("SELECT 1 FROM entries WHERE id=? AND commit_seq=?").get(id, seq)
+				: db.prepare(`SELECT 1 FROM documents d WHERE id=? AND
+					(d.kind NOT IN ('rexcel.artifact','"rexcel.artifact"') OR EXISTS
+					(SELECT 1 FROM document_revisions WHERE document_id=d.id AND seq=?))`).get(id, seq);
+			if (!anchor || !db.prepare("SELECT 1 FROM durable_metadata WHERE singleton=1 AND next_seq>?").get(seq))
+				return { events: [], cursor: position(origin), truncated: true, hasMore: true };
+		}
+		const events = [];
+		const bound = Math.max(1, Math.min(100, Math.floor(limit)));
+		if (!rows.length) return { events: [], cursor, hasMore: false };
+		const message = db.prepare(`SELECT conversation_id AS thread, record FROM entries WHERE id=?`);
+		const file = db.prepare(`SELECT d.owner_id AS thread, r.kind, r.content FROM documents d
+			JOIN document_revisions r ON r.document_id=d.id WHERE d.id=? AND r.seq=?
+			AND d.scope_kind='conversation' AND d.kind IN ('rexcel.artifact','"rexcel.artifact"')`);
+		const prior = db.prepare(`SELECT kind, content FROM document_revisions WHERE document_id=? AND seq<? ORDER BY seq DESC LIMIT 21`);
+		let n = 0;
+		while (n < rows.length && n < scan && events.length < bound) {
+			const key = rows[n++];
+			const { seq: commitSeq, id: entityId } = key;
+			const change = key.kind === 0 ? "message.created" : "artifact.version_created";
+			let thread: number, timestamp: string | undefined, version = 0;
+			if (key.kind === 0) {
+				const entry = message.get(entityId) as { thread: number; record: string };
+				thread = entry.thread;
+				const visible = visibleMessage(JSON.parse(entry.record));
+				if (!visible || visible.by?.startsWith("MCP app " + app + " / ")) continue;
+				timestamp = visible.at;
+			} else {
+				const revision = file.get(entityId, commitSeq) as (Revision & { thread: number }) | undefined;
+				if (!revision) continue;
+				thread = revision.thread;
+				const v = versionOf(revision);
+				version = v.version ?? 0;
+				if (!Number.isSafeInteger(version) || version < 1 || v.last?.by === "mcp:" + app || v.last?.writer?.via === "mcp:" + app) continue;
+				// Delta writes increment version. A base can also be a metadata-only
+				// checkpoint. Artifact.checkpointWhen bounds the preceding chain at 20 deltas.
+				if (revision.kind === "base") {
+					let last: number | undefined;
+					for (const prev of prior.iterate(entityId, commitSeq)) {
+						last = versionOf(prev as Revision).version;
+						if (last !== undefined) break;
+					}
+					if (version <= (last ?? 0)) continue;
+				}
+				timestamp = isoTimestamp(v.last?.at);
+			}
+			events.push({ eventId: `${change}/${thread}/${commitSeq}/${entityId}`, ...(timestamp && { timestamp }),
+				data: { change, thread, commitSeq, entityId, version } as const });
+		}
+		return { events, cursor: position(rows[n - 1]), hasMore: n < rows.length };
+	} finally {
+		db.exec("RELEASE thread_feed");
+	}
+}
+
 export type EventAccess = { principal: string; allowed: (thread: number | undefined) => boolean };
 export type EventAuthRequest = { authInfo?: { extra?: Record<string, unknown> }; envelope?: Record<string, unknown> };
 
-export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => EventAccess | null, jobs = false) {
+export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => EventAccess | null, jobs = false, ownerThreads?: () => Promise<Set<number>>) {
 	const accessBySignal = new WeakMap<AbortSignal, EventAccess["allowed"]>();
 	const events = new EventsExtension({
 		getPrincipal: (requestCtx) => {
@@ -134,10 +255,10 @@ export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => 
 			return access.principal;
 		},
 	});
-	const check = <T>(signal: AbortSignal, thread: number | undefined, read: () => T) => {
+	const check = async <T>(signal: AbortSignal, thread: number | undefined, read: () => T | Promise<T>) => {
 		const allowed = accessBySignal.get(signal);
 		if (!allowed?.(thread)) throw new EventsError("forbidden", "Unavailable");
-		const page = read();
+		const page = await read();
 		if (!allowed(thread)) throw new EventsError("forbidden", "Unavailable");
 		return page;
 	};
@@ -152,6 +273,22 @@ export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => 
 			},
 		});
 	}
+	if (ownerThreads) events.registerEvent(feed, {
+		description: "Owner only. Poll new visible messages and file versions in all currently listed threads. Excludes your own attributed writes. Save the returned cursor even on empty pages and drain hasMore.",
+		delivery: { push: false, webhook: false },
+		inputSchema: z.strictObject({}),
+		payloadSchema: threadEventPayload.extend({ change: z.enum(["message.created", "artifact.version_created"]) }),
+		check(ctx, _args, cursor) {
+			return check(ctx.signal, undefined, async () => {
+				const page = replayThreads(db, cursor, ctx.maxEvents ?? 100, ctx.principal!);
+				if (!page.events.length) return page;
+				// Read the committed index *after* the candidate keys. The UI's
+				// asynchronous watcher can lag a new thread's first commit.
+				const live = await ownerThreads();
+				return { ...page, events: page.events.filter(e => live.has(e.data.thread)) };
+			});
+		},
+	});
 	if (jobs) events.registerEvent(jobEvent, {
 		description: "Poll a granted thread. Only principal-admin may omit thread for all threads and direct MCP jobs without a thread. Persist a separate cursor per filter.",
 		delivery: { push: false, webhook: false },
