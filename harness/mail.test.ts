@@ -7,9 +7,10 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { query as queryBlackboard } from "../server/blackboard.ts";
-import { flushMailbox, mailbox, mailer, onMailChange, pendingMail, post, sweepMail } from "./mail.ts";
-import { set as setState } from "../server/state.ts";
+import { DatabaseSync } from "node:sqlite";
+import { markRead, query as queryBlackboard } from "../server/blackboard.ts";
+import { __mailTestHooks, flushMailbox, mailAdmission, mailbox, mailer, onMailChange, pendingMail, post, sweepMail } from "./mail.ts";
+import { set as setState, stateDb } from "../server/state.ts";
 
 const openHarness = async (dbPath: string) =>
 	Harness.open(await openNodeSqliteStorage(dbPath), { models: createModels({}), registry: createRegistry() }, BACKGROUND_CONTEXT);
@@ -573,6 +574,350 @@ test("passive fyi mail never wakes: sweep plugs it and the ask-owner path ignore
 		post(14, { at: Date.now() - 60_000, text: "(ask) need a decision", data: { kind: "ask", by: "t1" } }, home);
 		await m.sweep(Date.now() + 60_000);
 		assert.equal(submits, 1);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+// ---- Adversarial: triage decisions are bound to the exact mailbox snapshot they judged (finding #1) ----
+
+const HOUR = 3_600_000;
+const bbStatus = (home: string, id: number) =>
+	(stateDb(home).prepare("SELECT status FROM blackboard WHERE id = ?").get(id) as { status: string } | undefined)?.status;
+// A local classifier that runs `during` while "thinking" (the window a real d1/cloud call leaves open), then scores p.
+const slowClassifier = (p: number, during: () => Promise<void> | void) => async () => {
+	await during();
+	return { p, cost: 0, ms: 1 };
+};
+
+test("race: a stale 0.01 plug decision never plugs a replacement ask that arrived during classification", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-race-plug-"));
+	try {
+		const cid = 701;
+		const old = Date.now() - 7 * HOUR;
+		post(cid, { text: "old report", at: old, data: { from: 2, kind: "report", text: "old report" } }, home);
+		const oldBb = mailbox(cid, home)[0].bbId as number;
+		const delivered: string[] = [];
+		await sweepMail({
+			home,
+			now: Date.now(),
+			deliver: async (_c: unknown, text: string) => void delivered.push(text),
+			localClassify: slowClassifier(0.01, async () => {
+				// Meanwhile: the thread woke naturally (flushing the report) and a new ask arrived, same length.
+				await flushMailbox({ cid, home, deliver: async (_c, text) => void delivered.push(`natural:${text}`) });
+				post(cid, { text: "new ask", at: old, data: { from: 3, kind: "ask", text: "new ask" } }, home);
+			}),
+		});
+		const box = mailbox(cid, home);
+		assert.equal(box.length, 1);
+		assert.equal(box[0].text, "new ask");
+		assert.equal(box[0].plugged, undefined, "the new ask must not carry the stale plug marker");
+		assert.deepEqual(pendingMail(cid, home).map((l) => l.plugged), [false]);
+		assert.equal(bbStatus(home, box[0].bbId), "open", "the new ask's receipt is untouched by the stale decision");
+		assert.equal(bbStatus(home, oldBb), "read", "the flushed report's receipt stays read (no regress to plugged)");
+		assert.deepEqual(delivered, ["natural:old report"]);
+		// The next sweep judges the new ask on its own merits and wakes for it.
+		await sweepMail({ home, now: Date.now(), deliver: async (_c: unknown, text: string) => void delivered.push(text) });
+		assert.equal(delivered.length, 2);
+		assert.match(delivered[1], /new ask/);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("race: a stale 0.99 wake decision never wakes on a replacement fyi that arrived during classification", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-race-wake-"));
+	try {
+		const cid = 702;
+		const old = Date.now() - 7 * HOUR;
+		post(cid, { text: "old report", at: old, data: { from: 2, kind: "report", text: "old report" } }, home);
+		const oldBb = mailbox(cid, home)[0].bbId as number;
+		const delivered: string[] = [];
+		await sweepMail({
+			home,
+			now: Date.now(),
+			deliver: async (_c: unknown, text: string) => void delivered.push(text),
+			localClassify: slowClassifier(0.99, async () => {
+				await flushMailbox({ cid, home, deliver: async (_c, text) => void delivered.push(`natural:${text}`) });
+				post(cid, { text: "just fyi", at: old, data: { from: 3, kind: "fyi", text: "just fyi" } }, home);
+			}),
+		});
+		assert.deepEqual(delivered, ["natural:old report"], "the sweep must not wake the thread for the replacement fyi");
+		const box = mailbox(cid, home);
+		assert.equal(box.length, 1);
+		assert.equal(box[0].text, "just fyi");
+		assert.equal(box[0].batchId, undefined, "the fyi was not claimed");
+		assert.equal(bbStatus(home, box[0].bbId), "open", "the fyi's receipt is not marked woken");
+		assert.equal(bbStatus(home, oldBb), "read", "the flushed report's receipt stays read (no regress to woken)");
+		// The next sweep plugs the fyi at $0 instead of waking.
+		await sweepMail({ home, now: Date.now(), deliver: async (_c: unknown, text: string) => void delivered.push(text) });
+		assert.equal(delivered.length, 1);
+		assert.equal(bbStatus(home, box[0].bbId), "plugged");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("race: a grown mailbox (same letters plus one) is also a different snapshot; the stale decision is dropped", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-race-grow-"));
+	try {
+		const cid = 703;
+		const old = Date.now() - 7 * HOUR;
+		post(cid, { text: "report a", at: old, data: { from: 2, kind: "report", text: "report a" } }, home);
+		await sweepMail({
+			home,
+			now: Date.now(),
+			deliver: async () => assert.fail("must not deliver"),
+			localClassify: slowClassifier(0.01, () => void post(cid, { text: "ask b", at: old, data: { from: 3, kind: "ask", text: "ask b" } }, home)),
+		});
+		const box = mailbox(cid, home);
+		assert.deepEqual(box.map((l) => l.plugged), [undefined, undefined]);
+		assert.deepEqual(box.map((l) => bbStatus(home, l.bbId)), ["open", "open"]);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("monotone receipts: a read receipt never regresses to plugged or woken when triage settles late on the same snapshot", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-monotone-"));
+	try {
+		const old = Date.now() - 7 * HOUR;
+		// Plug path: the letter's row is read (e.g. surfaced passively) while the classifier runs; the mailbox is unchanged.
+		post(704, { text: "report p", at: old, data: { from: 2, kind: "report", text: "report p" } }, home);
+		const plugBb = mailbox(704, home)[0].bbId as number;
+		await sweepMail({ home, now: Date.now(), deliver: async () => assert.fail("must not deliver"), localClassify: slowClassifier(0.01, () => void markRead([plugBb], home)) });
+		assert.equal(mailbox(704, home).at(-1).plugged, 1, "same snapshot: the plug marker applies");
+		assert.equal(bbStatus(home, plugBb), "read", "read never regresses to plugged");
+
+		// Wake path: same, with a 0.99 score; delivery proceeds for the unchanged snapshot, the receipt stays read.
+		post(705, { text: "report w", at: old, data: { from: 2, kind: "report", text: "report w" } }, home);
+		const wakeBb = mailbox(705, home)[0].bbId as number;
+		const delivered: string[] = [];
+		await sweepMail({ home, now: Date.now(), deliver: async (_c: unknown, t: string) => void delivered.push(t), localClassify: slowClassifier(0.99, () => void markRead([wakeBb], home)) });
+		assert.equal(delivered.length, 1);
+		assert.equal(bbStatus(home, wakeBb), "read", "read never regresses to woken or submitted");
+
+		// A stale gate write against later terminal states is a no-op too.
+		for (const s of ["submitted", "read", "incorporated"]) {
+			post(706, { text: `r ${s}`, at: old, data: { from: 2, kind: "report", text: `r ${s}` } }, home);
+			const id = mailbox(706, home).at(-1).bbId as number;
+			stateDb(home).prepare("UPDATE blackboard SET status = ? WHERE id = ?").run(s, id);
+			await sweepMail({ home, now: Date.now(), deliver: async () => {}, localClassify: slowClassifier(0.01, () => {}) });
+			assert.equal(bbStatus(home, id), s, `${s} stays ${s}`);
+			setState("mail", "706", [], home);
+		}
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+// ---- Empty flushes never queue behind a writer (finding #7) ----
+
+test("empty flush answers from a read without waiting on a competing write lock; a non-empty flush rechecks in tx and keeps its sticky batchId", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-lock-"));
+	try {
+		const cid = 707;
+		stateDb(home); // create log.sqlite and log_state
+		const other = new DatabaseSync(join(home, "log.sqlite"));
+		const hold = (ms: number) => {
+			other.exec("BEGIN IMMEDIATE");
+			other.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES ('lock-test', 'k', '1', 0)").run();
+			return new Promise<void>((r) => setTimeout(() => (other.exec("COMMIT"), r()), ms));
+		};
+		try {
+			// Empty mailbox under a 100 ms writer: returns at once, well before the lock is released.
+			let released = hold(100);
+			let t0 = performance.now();
+			assert.equal(await flushMailbox({ cid, home, deliver: async () => assert.fail("nothing to deliver") }), 0);
+			const emptyMs = performance.now() - t0;
+			await released;
+			assert.ok(emptyMs < 50, `empty flush took ${emptyMs.toFixed(1)} ms behind a 100 ms writer`);
+
+			// Non-empty: a first attempt stamps a sticky batchId and fails; the retry waits for the lock, re-reads in tx,
+			// and sends the identical requestId even though a new letter arrived meanwhile.
+			post(cid, { text: "one", data: { kind: "report", text: "one" } }, home);
+			const ids: string[] = [];
+			await assert.rejects(() => flushMailbox({ cid, home, deliver: async (_c, _t, _b, rid) => { ids.push(rid); throw new Error("down"); } }));
+			post(cid, { text: "two", data: { kind: "report", text: "two" } }, home);
+			released = hold(100);
+			t0 = performance.now();
+			const sent: string[][] = [];
+			const n = await flushMailbox({ cid, home, deliver: async (_c, _t, box, rid) => { ids.push(rid); sent.push(box.map((l) => l.text)); } });
+			const busyMs = performance.now() - t0;
+			await released;
+			assert.ok(busyMs >= 80, `non-empty flush must wait for the write lock (took ${busyMs.toFixed(1)} ms)`);
+			assert.equal(n, 2);
+			assert.equal(ids[0], ids[1], "sticky batchId: the retry reuses the failed attempt's requestId");
+			assert.deepEqual(sent, [["one"], ["two"]]);
+			assert.equal(mailbox(cid, home).length, 0);
+
+			// A mailbox emptied between the preflight and the tx reads as empty inside the tx too (no phantom claim).
+			assert.equal(await flushMailbox({ cid, home, deliver: async () => assert.fail("nothing to deliver") }), 0);
+		} finally {
+			other.close();
+		}
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+// ---- W1: a duplicate that lands between post()'s early check and its tx leaves no orphaned blackboard row ----
+
+const bbRows = (home: string, cid: number) =>
+	stateDb(home).prepare("SELECT id, status FROM blackboard WHERE to_thread = ? ORDER BY id").all(cid) as { id: number; status: string }[];
+
+test("post race: a concurrent same-id post after the early check yields 1 letter, 1 blackboard row, and 0 open rows after delivery", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-post-race-"));
+	try {
+		const cid = 801;
+		const letter = { id: "tell:1:call-race", text: "hello", data: { from: 2, kind: "report", text: "hello" } };
+		let raced = 0;
+		__mailTestHooks.afterEarlyCheck = () => {
+			if (raced++) return;
+			// The concurrent post (e.g. a retried tell on another path) lands after our early check, before our tx.
+			assert.deepEqual(post(cid, letter, home), { posted: true, id: letter.id });
+		};
+		let result;
+		try {
+			result = post(cid, letter, home);
+		} finally {
+			__mailTestHooks.afterEarlyCheck = undefined;
+		}
+		assert.equal(raced, 2, "the hook ran for both posts");
+		assert.deepEqual(result, { posted: false, id: letter.id, reason: "same_id" });
+		assert.equal(mailbox(cid, home).length, 1);
+		const rows = bbRows(home, cid);
+		assert.equal(rows.length, 1, "the suppressed post published no blackboard row");
+		assert.equal(mailbox(cid, home)[0].bbId, rows[0].id);
+
+		await flushMailbox({ cid, home, deliver: async () => {} });
+		assert.equal(mailbox(cid, home).length, 0);
+		assert.deepEqual(bbRows(home, cid).filter((r) => r.status === "open"), [], "no open row outlives delivery");
+	} finally {
+		__mailTestHooks.afterEarlyCheck = undefined;
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("post race: a same-dedupKey letter committed by another connection after the early check suppresses ours without a blackboard row", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-post-race-conn-"));
+	try {
+		const cid = 802;
+		// Seed the blackboard table and the other process's letter + row on a second connection.
+		post(999, { text: "seed", data: { kind: "fyi" } }, home);
+		const other = new DatabaseSync(join(home, "log.sqlite"));
+		try {
+			__mailTestHooks.afterEarlyCheck = () => {
+				other.exec("BEGIN IMMEDIATE");
+				const row = other
+					.prepare("INSERT INTO blackboard (topic, from_thread, to_thread, kind, text, status, created_at) VALUES ('mail', 3, ?, 'report', 'daily round', 'open', ?) RETURNING id")
+					.get(cid, Date.now()) as { id: number };
+				other
+					.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES ('mail', ?, ?, ?)")
+					.run(String(cid), JSON.stringify([{ id: "other", at: Date.now(), dedupKey: "daily", bbId: row.id, text: "daily round", data: { kind: "report" } }]), Date.now());
+				other.exec("COMMIT");
+			};
+			const r = post(cid, { text: "daily round", dedupKey: "daily", data: { from: 3, kind: "report", text: "daily round" } }, home);
+			assert.deepEqual(r, { posted: false, id: "other", reason: "dedup_pending" });
+		} finally {
+			__mailTestHooks.afterEarlyCheck = undefined;
+			other.close();
+		}
+		assert.equal(mailbox(cid, home).length, 1);
+		assert.equal(bbRows(home, cid).length, 1);
+		await flushMailbox({ cid, home, deliver: async () => {} });
+		assert.deepEqual(bbRows(home, cid).filter((r) => r.status === "open"), []);
+	} finally {
+		__mailTestHooks.afterEarlyCheck = undefined;
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+// ---- W1: a malformed entry with no timestamp never makes a fresh ask due ----
+
+test("sweep: an old malformed {} entry beside a fresh ask does not make the ask due; a timestamp-less-only mailbox still is", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-sweep-malformed-"));
+	try {
+		const now = Date.now();
+		setState("mail", "803", [{}, { id: "fresh", at: now - 5_000, text: "fresh ask", data: { kind: "ask", text: "fresh ask" } }], home);
+		const delivered: string[] = [];
+		const deliver = async (cid: number | string, text: string) => void delivered.push(`${cid}:${text}`);
+		await sweepMail({ home, deliver, now });
+		assert.equal(delivered.length, 0, "the fresh ask is not due: {} has no send time to age it");
+		assert.equal(mailbox(803, home).length, 2);
+		assert.equal(mailbox(803, home)[1].plugged, undefined);
+
+		// Also with data.at junk and a non-finite at on the malformed entry.
+		setState("mail", "804", [{ at: "yesterday", data: { at: Number.NaN } }, { id: "f2", at: now - 1_000, text: "ask 2", data: { kind: "ask" } }], home);
+		await sweepMail({ home, deliver, now });
+		assert.equal(delivered.length, 0);
+
+		// When the fresh ask itself ages past maxAge, the mailbox is due (the malformed entry rides along, not stranded).
+		await sweepMail({ home, deliver, now: now + 6 * HOUR });
+		assert.equal(delivered.length, 2);
+		assert.ok(delivered.some((d) => d.startsWith("803:") && /fresh ask/.test(d)));
+
+		// A mailbox whose letters all lack a finite time is still delivered on the bounded schedule.
+		setState("mail", "805", [{ text: "legacy ask", data: { kind: "ask" } }], home);
+		await sweepMail({ home, deliver, now: Date.now() });
+		assert.ok(delivered.some((d) => d.startsWith("805:")));
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+// ---- W2: exact-id admission evidence is committed with the letter, kept across drain, and pruned only after TTL ----
+
+test("admission evidence: written with the letter, kept (with the delivery requestId) after drain, refuses re-posts, pruned after 14 days", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-admit-"));
+	try {
+		const cid = 901;
+		// A suppressed concurrent post writes no admission of its own, and the winner's evidence is intact.
+		assert.equal(post(cid, { id: "tell:1:a", text: "a", data: { kind: "report" } }, home).posted, true);
+		const a0 = mailAdmission(cid, "tell:1:a", home);
+		assert.equal(a0?.id, "tell:1:a");
+		assert.equal(a0?.bbId, mailbox(cid, home)[0].bbId);
+		assert.equal(a0?.deliveredAt, undefined);
+		// Letters without an exact id (UUID-stamped) keep no evidence.
+		post(cid, { text: "anon", data: { kind: "fyi" } }, home);
+		assert.equal(mailAdmission(cid, mailbox(cid, home)[1].id, home), undefined);
+
+		const ids: string[] = [];
+		await flushMailbox({ cid, home, deliver: async (_c, _t, _b, rid) => void ids.push(rid) });
+		assert.equal(mailbox(cid, home).length, 0);
+		const a1 = mailAdmission(cid, "tell:1:a", home);
+		assert.ok(a1?.deliveredAt);
+		assert.equal(a1?.deliveryRequestId, ids[0]);
+		assert.deepEqual(post(cid, { id: "tell:1:a", text: "a", data: { kind: "report" } }, home), { posted: false, id: "tell:1:a", reason: "same_id" });
+		assert.equal(mailbox(cid, home).length, 0, "a drained exact-id letter is never re-posted");
+		assert.equal(mailAdmission(902, "tell:1:a", home), undefined, "evidence is per receiver");
+
+		// Aged past the TTL, the evidence is pruned by the next exact-id post.
+		stateDb(home).prepare("UPDATE log_state SET at = ? WHERE store = 'mail-admit'").run(Date.now() - 15 * 24 * HOUR);
+		post(cid, { id: "tell:1:b", text: "b", data: { kind: "report" } }, home);
+		assert.equal(mailAdmission(cid, "tell:1:a", home), undefined);
+		assert.ok(mailAdmission(cid, "tell:1:b", home));
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("flushMailbox alreadyIn: letters Pi already holds are acknowledged without delivery; an all-present batch submits nothing", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-already-"));
+	try {
+		const cid = 903;
+		post(cid, { id: "tell:1:x", text: "x", data: { kind: "report" } }, home);
+		post(cid, { id: "tell:1:y", text: "y", data: { kind: "report" } }, home);
+		const sent: string[][] = [];
+		const n = await flushMailbox({ cid, home, deliver: async (_c, _t, box) => void sent.push(box.map((l) => l.text)), alreadyIn: async () => ["tell:1:x"] });
+		assert.equal(n, 2);
+		assert.deepEqual(sent, [["y"]]);
+		assert.equal(mailbox(cid, home).length, 0);
+
+		post(cid, { id: "tell:1:z", text: "z", data: { kind: "report" } }, home);
+		await flushMailbox({ cid, home, deliver: async () => assert.fail("nothing to deliver"), alreadyIn: () => ["tell:1:z"] });
+		assert.equal(mailbox(cid, home).length, 0);
+		assert.ok(mailAdmission(cid, "tell:1:z", home)?.deliveredAt, "acknowledged as delivered");
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
