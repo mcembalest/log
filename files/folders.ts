@@ -64,13 +64,18 @@ export const roomOf = (ix: ArtifactIndexView, id: number | string | null | undef
 const itemOf = (ix: ArtifactIndexView, id: number | string | null | undefined): ThingLike | undefined => ix.items.find((i) => i.id === id);
 export const thingOf = (ix: ArtifactIndexView, id: number | string | null | undefined): ThingLike | undefined => roomOf(ix, id) ?? itemOf(ix, id);
 export const isRoom = (ix: ArtifactIndexView, id: number | string | null | undefined): boolean => !!roomOf(ix, id);
-// The rooms from the main chat down to id (id itself last), following homes.
+// The rooms from the main chat down to id (id itself last), following homes. Complete: never capped by depth, so no
+// top ancestor (and its scope) is silently dropped; cycle-safe: a looping chain stops before the first repeat.
 export const homePath = (ix: ArtifactIndexView, id: number | string | null | undefined): ThingLike[] => {
 	const out: ThingLike[] = [];
-	for (let t = thingOf(ix, id); t && out.length < 64; t = t.home == null ? undefined : roomOf(ix, t.home)) out.unshift(t);
+	const visited = new Set<number | string>();
+	for (let t = thingOf(ix, id); t && !visited.has(t.id); t = t.home == null ? undefined : roomOf(ix, t.home)) {
+		visited.add(t.id);
+		out.unshift(t);
+	}
 	return out;
 };
-// homePath is a bounded display/context projection, not a cycle guard. Validate the full
+// homePath is a display/context projection that tolerates cycles; it is not a cycle guard. Validate the full
 // destination ancestry; also fail closed for an already cyclic chain.
 export function roomMoveWouldCycle(ix: ArtifactIndexView, target: number | string, parent: number): boolean {
 	const rooms = new Map(ix.rooms?.map(r => [r.id, r]) ?? []);

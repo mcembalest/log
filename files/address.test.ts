@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressMap, addressOf, aliasId, idAtAddress, normalizeAddress, organAliases, resolveAddress, slugSegment, SEGMENT_MAX } from "./address.ts";
-import { listText, resolveTarget, resolveTargetInfo, roomArg, type ArtifactIndexView } from "./folders.ts";
+import { ADDRESS_DEPTH_MAX, addressMap, addressOf, aliasId, idAtAddress, normalizeAddress, organAliases, resolveAddress, slugSegment, SEGMENT_MAX } from "./address.ts";
+import { homePath, listText, resolveTarget, resolveTargetInfo, roomArg, type ArtifactIndexView } from "./folders.ts";
 
 const IX: ArtifactIndexView = {
 	root: 1,
@@ -141,6 +141,96 @@ test("a cyclic home chain still terminates", () => {
 	const ix: ArtifactIndexView = { root: 1, rooms: [{ id: 1, title: "Main chat", home: null }, { id: 2, title: "A", home: 3 }, { id: 3, title: "B", home: 2 }], items: [] };
 	const a = addressOf(ix, 2);
 	assert.match(a, /^[a-z0-9/-]+$/);
+});
+
+// A chain of `levels` nested rooms below the main chat: ids base+1 (top) .. base+levels (deepest), titled by `title(i)`.
+const chain = (base: number, levels: number, title: (i: number) => string, home: number = 1): any[] =>
+	Array.from({ length: levels }, (_, i) => ({ id: base + i + 1, title: title(i), home: i === 0 ? home : base + i }));
+
+test("adversarial: two 65-level chains sharing 64 trailing labels never collide, never truncate, never misresolve", () => {
+	const levels = ADDRESS_DEPTH_MAX + 1;
+	const a = chain(1000, levels, (i) => (i === 0 ? "Alpha" : `L${i}`));
+	const b = chain(2000, levels, (i) => (i === 0 ? "Beta" : `L${i}`));
+	const ix: ArtifactIndexView = { root: 1, rooms: [{ id: 1, title: "Main chat", home: null }, ...a, ...b], items: [] };
+	const maps = addressMap(ix);
+	const deepA = 1000 + levels, deepB = 2000 + levels;
+	// Over the cap: numeric ids, not a path missing its top ancestor.
+	assert.equal(addressOf(ix, deepA), String(deepA));
+	assert.equal(addressOf(ix, deepB), String(deepB));
+	assert.notEqual(addressOf(ix, deepA), addressOf(ix, deepB));
+	// The partial path the old depth cap produced (the 64 shared trailing labels) resolves to nothing.
+	const partial = Array.from({ length: ADDRESS_DEPTH_MAX }, (_, i) => `l${i + 1}`).join("/");
+	assert.equal(idAtAddress(ix, partial, maps), undefined);
+	assert.equal(resolveAddress(ix, partial), undefined);
+	assert.throws(() => resolveTargetInfo(ix, partial));
+	// Numeric fallbacks resolve to exactly their own thread.
+	assert.equal(resolveAddress(ix, addressOf(ix, deepA)), deepA);
+	assert.equal(resolveAddress(ix, addressOf(ix, deepB)), deepB);
+	assert.deepEqual(resolveTargetInfo(ix, addressOf(ix, deepB)), { id: deepB, title: `L${levels - 1}`, room: true, address: String(deepB) });
+	// Exactly at the cap (64 segments) both chains keep full, distinct, rooted paths that round-trip.
+	const atCapA = 1000 + ADDRESS_DEPTH_MAX, atCapB = 2000 + ADDRESS_DEPTH_MAX;
+	const pa = addressOf(ix, atCapA), pb = addressOf(ix, atCapB);
+	assert.equal(pa.split("/").length, ADDRESS_DEPTH_MAX);
+	assert.ok(pa.startsWith("alpha/"), pa);
+	assert.ok(pb.startsWith("beta/"), pb);
+	assert.equal(resolveAddress(ix, pa), atCapA);
+	assert.equal(resolveAddress(ix, pb), atCapB);
+	// Every path address has exactly its full ancestry: segment count equals depth below the main chat.
+	for (const r of [...a, ...b]) {
+		const depth = homePath(ix, r.id).length - 1;
+		const addr = maps.byId.get(r.id)!;
+		if (depth > ADDRESS_DEPTH_MAX) assert.equal(addr, String(r.id));
+		else assert.equal(addr.split("/").length, depth, addr);
+	}
+	// Injective both ways.
+	const addrs = [...maps.byId.values()];
+	assert.equal(new Set(addrs).size, addrs.length);
+	for (const [id, addr] of maps.byId) assert.equal(resolveAddress(ix, addr), id, addr);
+	for (const [addr, id] of maps.byAddress) assert.equal(maps.byId.get(id), addr);
+});
+
+test("adversarial: items under an over-cap room and deeper descendants also fall back to numbers", () => {
+	const levels = ADDRESS_DEPTH_MAX + 3;
+	const rooms = chain(5000, levels, (i) => `R${i % 2}`);
+	const ix: ArtifactIndexView = { root: 1, rooms: [{ id: 1, title: "Main chat", home: null }, ...rooms], items: [{ id: 9001, title: "Doc", home: 5000 + ADDRESS_DEPTH_MAX }, { id: 9002, title: "Doc", home: 5000 + ADDRESS_DEPTH_MAX - 1 }] };
+	assert.equal(addressOf(ix, 9001), "9001");
+	assert.equal(addressOf(ix, 9002).split("/").length, ADDRESS_DEPTH_MAX);
+	assert.equal(resolveAddress(ix, addressOf(ix, 9002)), 9002);
+	for (let i = ADDRESS_DEPTH_MAX + 1; i <= levels; i++) assert.equal(addressOf(ix, 5000 + i), String(5000 + i));
+});
+
+test("adversarial: cycles terminate and fall back to numeric ids; descendants of a cycle too", () => {
+	const ix: ArtifactIndexView = {
+		root: 1,
+		rooms: [
+			{ id: 1, title: "Main chat", home: null },
+			{ id: 2, title: "A", home: 3 },
+			{ id: 3, title: "B", home: 4 },
+			{ id: 4, title: "C", home: 2 },
+			{ id: 5, title: "Self", home: 5 },
+			{ id: 6, title: "Fine", home: 1 },
+		],
+		items: [{ id: 7, title: "Leaf", home: 2 }, { id: 8, title: "Leaf", home: 6 }],
+	};
+	const maps = addressMap(ix);
+	for (const id of [2, 3, 4, 5, 7]) assert.equal(maps.byId.get(id), String(id));
+	assert.equal(addressOf(ix, 8), "fine/leaf");
+	assert.equal(resolveAddress(ix, "fine/leaf"), 8);
+	assert.equal(resolveAddress(ix, "7"), 7);
+	// No cycle member is reachable by any path address.
+	for (const id of maps.byAddress.values()) assert.ok(![2, 3, 4, 5, 7].includes(id));
+	// homePath is cycle-safe: each room at most once.
+	const hp = homePath(ix, 7).map((t) => t.id);
+	assert.equal(new Set(hp).size, hp.length);
+});
+
+test("homePath: complete ancestry past the old 64 cap, rooted at the main chat", () => {
+	const rooms = chain(7000, 100, (i) => `N${i}`);
+	const ix: ArtifactIndexView = { root: 1, rooms: [{ id: 1, title: "Main chat", home: null }, ...rooms], items: [] };
+	const hp = homePath(ix, 7100);
+	assert.equal(hp.length, 101);
+	assert.equal(hp[0].id, 1);
+	assert.equal(hp[100].id, 7100);
 });
 
 test("organ aliases: roles plus core, library and log-room", () => {
