@@ -255,24 +255,27 @@ export const routesCollide = (a: PluginRoute, b: PluginRoute): boolean => routeK
 export const routeMatches = (r: PluginRoute, method: string, pathname: string): boolean =>
 	methodsOverlap(r.method, method) && (r.path !== undefined ? r.path === pathname : r.prefix !== undefined && pathname.startsWith(r.prefix));
 
-// The Kernel's own routes in log.ts serve (transport, auth, health, config, files, media, todos, sessions): no plugin
-// may claim one (a route, an ownAuth path or an operation path). Every method. Plugin-owned routes (usage's
-// /api/usage*, /api/q/, /api/cost/, /api/use, /v1/*; library's /api/mentions and provenance; /api/custodian) and the
-// personal plugins' own paths are deliberately absent.
+// The Kernel's own route families: every path log.ts serves itself, directly or through a Kernel module (transport,
+// auth, health, config and the contact card, sessions and queue, tools, todos, jobs and the sheet, secrets, push,
+// mesh, signals, providers, explorer, artifacts and rooms, files, media, static assets). No plugin may claim one as a
+// route, an ownAuth path (which runs before frontDoor, so it would skip auth) or an operation path, for any method.
+// Wildcard-only: each family is one prefix, so it reserves the bare path and everything under it ("/api/runs"
+// covers /api/runs, /api/runs/start and /api/runs/<id>/log), and a new sub-route of a Kernel family is reserved
+// without an edit here. Audited against the Kernel's route sources by plugins.test.ts ("kernel boundary audit"),
+// which fails on any Kernel path left out. Plugin-owned routes are deliberately absent: usage's /api/usage*,
+// /api/q/, /api/cost/, /api/use, /v1/*; library's /api/mentions and provenance; /api/custodian; scoped MCP's /mcp.
 export const KERNEL_RESERVED_ROUTES: readonly PluginRoute[] = Object.freeze([
-	{ path: "/api/health" },
-	{ path: "/api/config" }, { prefix: "/api/config/" },
-	{ prefix: "/api/auth/" },
-	{ path: "/api/events" }, { path: "/api/raw" }, { path: "/api/context" }, { path: "/api/messages" },
-	{ path: "/api/send" }, { path: "/api/steer" }, { path: "/api/retry" }, { path: "/api/stop" }, { path: "/api/restart" },
-	{ path: "/api/dispatch" }, { path: "/api/compact" }, { path: "/api/trace" }, { path: "/api/needs" },
-	{ path: "/api/queue/cancel" }, { path: "/api/queue/mode" }, { path: "/api/mail/deliver" },
-	{ path: "/api/mcp" }, { path: "/api/agy/mcp" },
-	{ prefix: "/api/tool/" }, { prefix: "/api/tool-image/" },
-	{ path: "/api/todos" }, { prefix: "/api/todos/" },
-	{ path: "/api/file" }, { path: "/api/dir" }, { path: "/api/files" }, { prefix: "/api/files/" }, { path: "/api/upload" },
-	{ prefix: "/media/" },
-].map((r) => Object.freeze(r)));
+	"/api/health", "/api/config", "/api/auth", "/api/activity", "/api/sidebar", "/api/visual", "/api/watchers", "/api/origins",
+	"/api/events", "/api/raw", "/api/context", "/api/messages", "/api/send", "/api/steer", "/api/retry", "/api/stop",
+	"/api/restart", "/api/dispatch", "/api/compact", "/api/trace", "/api/needs", "/api/queue", "/api/mail",
+	"/api/mcp", "/api/agy",
+	"/api/tool", // and /api/tool-image/
+	"/api/todos", "/api/jobs", "/api/why", "/api/runs", "/api/sheet", "/api/cel", "/api/blackboard",
+	"/api/secrets", "/api/push", "/api/mesh", "/api/signal", "/api/providers",
+	"/api/explorer", "/api/services", "/api/ui", "/api/artifacts", "/api/rooms", "/api/clothes",
+	"/api/file", // and /api/files
+	"/api/dir", "/api/upload", "/media/", "/assets/",
+].map((prefix) => Object.freeze({ prefix })));
 const reservedBy = (r: PluginRoute) => KERNEL_RESERVED_ROUTES.find((k) => routesCollide(k, r));
 const reservedPath = (path: string) => reservedBy({ path });
 

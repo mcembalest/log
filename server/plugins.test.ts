@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { defineExtension } from "@earendil-works/pi-durable";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { allPluginsListed, change, pluginConf, registerPluginSchema, SCHEMA, unregisterPluginSchema } from "./config.ts";
+import { allPluginsListed, change, pluginConf, pluginOfSetting, registerPluginSchema, SCHEMA, unregisterPluginSchema } from "./config.ts";
 import type { SettingDef } from "./config.ts";
 import { CUSTODIAN_ROUTES } from "./custodian-plugin.ts";
 import { LIBRARY_ROUTES } from "./library-plugin.ts";
@@ -499,12 +499,12 @@ test("kernel-reserved routes: no plugin may claim one as a route, ownAuth path o
 		mkRoutes("hook", undefined, { setup: () => ({ ownAuth: ["/api/file"] }) }),
 	]);
 	assert.deepEqual(failed, [
-		["health", "route GET /api/health is reserved by the Kernel (/api/health)"],
+		["health", "route GET /api/health is reserved by the Kernel (/api/health*)"],
 		["media", "route /media/x/* is reserved by the Kernel (/media/*)"],
-		["wide", "route /api/* is reserved by the Kernel (/api/health)"],
-		["todos", "route /api/todos/mine is reserved by the Kernel (/api/todos/*)"],
-		["config", "route POST /api/config/file is reserved by the Kernel (/api/config/*)"],
-		["hook", "ownAuth /api/file is reserved by the Kernel (/api/file)"],
+		["wide", "route /api/* is reserved by the Kernel (/api/health*)"],
+		["todos", "route /api/todos/mine is reserved by the Kernel (/api/todos*)"],
+		["config", "route POST /api/config/file is reserved by the Kernel (/api/config*)"],
+		["hook", "ownAuth /api/file is reserved by the Kernel (/api/file*)"],
 	]);
 	for (const r of KERNEL_RESERVED_ROUTES) assert.ok(Object.isFrozen(r));
 	// The standard plugins' routes are not the Kernel's.
@@ -697,7 +697,7 @@ test("config and discovery parity across active, failed, disabled, restart-requi
 		["newghost", "removed", false, true],
 	]);
 	assert.equal(byName.broken!.error, "setup threw");
-	assert.equal(byName.claim!.error, "route /api/health is reserved by the Kernel (/api/health)");
+	assert.equal(byName.claim!.error, "route /api/health is reserved by the Kernel (/api/health*)");
 
 	// Config: every admitted plugin's settings are registered, on or off, and discovery names the same owner for each.
 	const declared = declaredConfigSchemas(list);
@@ -752,4 +752,143 @@ test("a same-name imposter never takes the Kernel's admitted instance's id, in t
 	assert.deepEqual(Object.keys(reg.configSchemas().lib!), ["lib.real"]);
 	assert.deepEqual(Object.keys(declaredConfigSchemas(list, [real]).lib!), ["lib.real"], "config picks the same winner");
 	assert.deepEqual(reg.discovery().map((e) => [e.name, e.state, e.settings]), [["lib", "active", ["lib.real"]], ["LIB", "rejected", []], ["lib", "rejected", []]]);
+});
+
+// ---- Astra W1 gates for #307: exact regression fixtures ----
+
+test("W1 fixture: same name, config-first / discovery-second: one manifest, one schema, one status, all the first", () => {
+	const ran: string[] = [];
+	// The first carries the settings (what config registers); the second carries discovery metadata (ui, docThread).
+	const configFirst: LogPlugin<Record<string, never>> = { name: "foo", configSchema: { "foo.level": flag("Level") }, setup: () => void ran.push("config-first") };
+	const discoverySecond: LogPlugin<Record<string, never>> = { name: "foo", description: "discovery twin", ui: { label: "Foo!" }, docThread: 7, setup: () => void ran.push("discovery-second") };
+	const list = [configFirst, discoverySecond];
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL }).registerAll(list).start(NONE);
+	assert.deepEqual(reg.manifests(), [{ name: "foo", required: false, settings: ["foo.level"] }], "exactly one manifest, the config-first plugin's");
+	assert.deepEqual(Object.keys(reg.configSchemas()), ["foo"]);
+	assert.deepEqual(Object.keys(declaredConfigSchemas(list)), ["foo"]);
+	assert.equal(declaredConfigSchemas(list).foo!["foo.level"], configFirst.configSchema!["foo.level"]);
+	assert.deepEqual(reg.status(), [{ name: "foo", ok: true, extensions: [] }], "no discovery twin in status: no description, no second entry");
+	assert.deepEqual(ran, ["config-first"]);
+	assert.deepEqual(reg.discovery().map((e) => [e.name, e.state, e.description]), [["foo", "active", undefined], ["foo", "rejected", "discovery twin"]]);
+});
+
+test("W1 fixture: case variant Foo vs foo: only one registers settings with config", (t) => {
+	unregisterPluginSchema();
+	t.after(() => unregisterPluginSchema());
+	const upper: LogPlugin<Record<string, never>> = { name: "Foo", configSchema: { "foo.upper": flag("Upper") }, setup: () => ({}) };
+	const lower: LogPlugin<Record<string, never>> = { name: "foo", configSchema: { "foo.lower": flag("Lower") }, setup: () => assert.fail("the case variant never runs") };
+	const list = [upper, lower];
+	const report = registerPluginSchema(declaredConfigSchemas(list));
+	assert.deepEqual(report, { registered: ["foo.upper"], rejected: [] });
+	assert.equal(pluginOfSetting("foo.upper"), "Foo");
+	assert.equal(pluginOfSetting("foo.lower"), undefined, "the variant's setting is never registered");
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL }).registerAll(list).start(NONE);
+	assert.deepEqual(reg.configSchemas(), { Foo: { "foo.upper": { group: "system", type: "switch", default: false, label: "Upper", help: "" } } });
+	assert.deepEqual(reg.manifests().map((m) => m.name), ["Foo"]);
+	assert.deepEqual(reg.failed().map((s) => s.name), ["foo"]);
+});
+
+test("W1 fixture: whitespace variant \" foo \" vs \"foo\": only one runs setup, in either order", () => {
+	for (const [a, b] of [[" foo ", "foo"], ["foo", " foo "], ["foo", "\tfoo"]] as const) {
+		const ran: string[] = [];
+		const reg = createPluginRegistry<Record<string, never>>({ enabled: parsePluginFilter("foo") })
+			.register({ name: a, setup: () => void ran.push(a) })
+			.register({ name: b, setup: () => void ran.push(b) })
+			.start(NONE);
+		assert.deepEqual(ran, [a], JSON.stringify([a, b]));
+		assert.deepEqual(reg.names(), [a]);
+		assert.deepEqual(reg.manifests().map((m) => m.name), [a]);
+	}
+});
+
+test("W1 fixture: a disabled plugin's stored overrides are kept readable, and no duplicate takes them over", (t) => {
+	unregisterPluginSchema();
+	t.after(() => unregisterPluginSchema());
+	const home = mkdtempSync(join(tmpdir(), "log-plugin-disabled-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	writeFileSync(join(home, "log.sqlite"), "");
+	const notes: LogPlugin<Record<string, never>> = {
+		name: "notes",
+		configSchema: { "notes.max": { group: "system", type: "number", default: 50, min: 1, max: 500, label: "Kept", help: "" } },
+		setup: () => assert.fail("disabled: never set up"),
+	};
+	// First run: notes on, the user stores an override.
+	registerPluginSchema(declaredConfigSchemas([notes]));
+	change({ set: { "notes.max": 7 } }, "test", home, undefined, { mirror: false });
+	unregisterPluginSchema();
+	// Next run: notes switched off, and a case/space duplicate declaring the same setting (other bounds, other
+	// default) is installed after it and selected.
+	const twin: LogPlugin<Record<string, never>> = {
+		name: " Notes ",
+		configSchema: { "notes.max": { group: "system", type: "number", default: 1, min: 1, max: 3, label: "Twin", help: "" } },
+		setup: () => assert.fail("rejected duplicate: never set up"),
+	};
+	const list = [notes, twin];
+	const report = registerPluginSchema(declaredConfigSchemas(list));
+	assert.deepEqual(report, { registered: ["notes.max"], rejected: [] }, "the disabled owner's declaration is still registered");
+	assert.equal(pluginOfSetting("notes.max"), "notes");
+	assert.equal(pluginConf("notes.max", home), 7, "the stored override survives being turned off");
+	const off = createPluginRegistry<Record<string, never>>({ enabled: parsePluginFilter("none") }).registerAll(list).start(NONE);
+	assert.deepEqual(off.discovery().map((e) => [e.name, e.state, e.settings]), [["notes", "disabled", ["notes.max"]], [" Notes ", "rejected", []]]);
+	assert.deepEqual(off.configSchemas(), {});
+	assert.deepEqual(off.failed().map((s) => s.name), [" Notes "]);
+	// Switched off while running: restart-required, and the setting is still its own.
+	const live = createPluginRegistry<Record<string, never>>({ enabled: parsePluginFilter("notes"), selected: () => parsePluginFilter("none") }).registerAll([{ ...notes, setup: () => ({}) }, twin]).start(NONE);
+	assert.deepEqual(live.discovery().map((e) => [e.name, e.state, e.running, e.settings]), [["notes", "restart-required", true, ["notes.max"]], [" Notes ", "rejected", false, []]]);
+	assert.deepEqual(declaredConfigSchemas(list), declaredConfigSchemas([notes]), "config is unchanged by the on/off state or the twin");
+	assert.equal(pluginConf("notes.max", home), 7);
+});
+
+test("W1 fixture: /api/runs is Kernel-reserved for ownAuth, routes and every sub-route; the owner never runs for it", async () => {
+	const ran: string[] = [];
+	const hook = (name: string, ownAuth: string[]): LogPlugin<Record<string, never>> => ({ name, setup: () => (ran.push(name), { ownAuth, handle: () => true }) });
+	const reg = createPluginRegistry<Record<string, never>>({ enabled: ALL })
+		.registerAll([
+			hook("runs", ["/api/runs"]),
+			hook("runs-start", ["/api/runs/start"]),
+			hook("runs-log", ["/api/runs/abc/log"]),
+			mkRoutes("runs-route", [{ method: "POST", prefix: "/api/runs/" }]),
+			mkRoutes("runs-exact", [{ path: "/api/runs" }]),
+			hook("fine", ["/api/runner-hook"]),
+		])
+		.start(NONE);
+	assert.deepEqual(reg.failed().map((s) => [s.name, s.error]), [
+		["runs", "ownAuth /api/runs is reserved by the Kernel (/api/runs*)"],
+		["runs-start", "ownAuth /api/runs/start is reserved by the Kernel (/api/runs*)"],
+		["runs-log", "ownAuth /api/runs/abc/log is reserved by the Kernel (/api/runs*)"],
+		["runs-route", "route POST /api/runs/* is reserved by the Kernel (/api/runs*)"],
+		["runs-exact", "route /api/runs is reserved by the Kernel (/api/runs*)"],
+	]);
+	assert.deepEqual(reg.names(), ["fine"]);
+	for (const p of ["/api/runs", "/api/runs/start", "/api/runs/abc/log"]) {
+		assert.equal(reg.ownsAuth(p), false, p);
+		assert.equal(await reg.handleOwnAuth({ method: "POST" } as any, {} as any, at(p), noHelpers), false, p);
+	}
+	assert.equal(reg.ownsAuth("/api/runner-hook"), true);
+});
+
+test("kernel boundary audit: reservations are wildcard-only and cover every path the Kernel's route sources serve", () => {
+	for (const r of KERNEL_RESERVED_ROUTES) {
+		assert.equal(r.path, undefined, `wildcard-only: ${JSON.stringify(r)}`);
+		assert.equal(typeof r.prefix, "string", JSON.stringify(r));
+		assert.equal(r.method, undefined, `every method: ${JSON.stringify(r)}`);
+	}
+	const root = new URL("..", import.meta.url).pathname;
+	const dirFiles = (dir: string) => readdirSync(join(root, dir)).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).map((f) => `${dir}/${f}`);
+	// The Kernel's route sources: log.ts and each module whose handler log.ts calls itself (not through plugins).
+	const sources = [
+		"log.ts", "server/config-api.ts", "server/secrets.ts", "server/push.ts", "server/mesh-http.ts", "server/origin.ts", "server/embed.ts", "server/health.ts",
+		"harness/signals.ts", "harness/failover.ts", "workers/sheet.ts", "workers/jobs-store.ts", "workers/jobs-lifecycle.ts",
+		"explorer/http.ts", "library/files.ts", ...dirFiles("files"),
+	];
+	const pluginOwned = [...USAGE_ROUTES, ...LIBRARY_ROUTES, ...CUSTODIAN_ROUTES, { path: "/api/library/provenance" }, { path: "/api/ref/provenance" }];
+	const paths = new Set<string>();
+	for (const f of sources) {
+		const text = readFileSync(join(root, f), "utf8");
+		for (const m of text.matchAll(/["'`](\/(?:api|media|assets)\/[A-Za-z0-9_\-./]*)/g)) paths.add(m[1]!);
+		for (const m of text.matchAll(/\^\\\/api\\\/([A-Za-z0-9_-]+)/g)) paths.add(`/api/${m[1]}`);
+	}
+	assert.ok(paths.has("/api/runs") && paths.has("/api/health") && paths.size > 40, `the scan sees the Kernel's routes (${paths.size})`);
+	const unreserved = [...paths].filter((p) => !pluginOwned.some((r) => routeMatches(r, "GET", p)) && !KERNEL_RESERVED_ROUTES.some((k) => routeMatches(k, "GET", p)));
+	assert.deepEqual(unreserved, [], "every Kernel path is inside a reserved family");
 });

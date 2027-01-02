@@ -87,7 +87,7 @@ Each of the three is read separately on every `/api/config` request, so a regist
 
 - an `ownAuth` path another plugin already owns, so each such path has exactly one owner;
 - a `routes` entry that overlaps another plugin's (or another of its own): some request matches both. Methods overlap when either takes any method or both name the same one; paths when two exact paths are equal, one prefix starts with the other, or an exact path lies under a prefix. This is checked before `setup` runs.
-- a route, `ownAuth` path or operation path on a Kernel route (`KERNEL_RESERVED_ROUTES`: health, config, auth, events and session routes, todos, tools, `/api/file`, `/api/dir`, `/api/upload`, `/media/*` and the like);
+- a route, `ownAuth` path or operation path on a Kernel route. `KERNEL_RESERVED_ROUTES` is the canonical boundary: one wildcard prefix per Kernel route family, so `/api/runs` reserves `/api/runs`, `/api/runs/start` and `/api/runs/<id>/log` alike. The families cover health, config and the contact card, auth, events and sessions, the queue, tools, todos, jobs, the sheet and runs, secrets, push, mesh, signals, providers, explorer, artifacts and rooms, files, uploads, `/media/` and `/assets/`. A test audits it against the Kernel's route sources and fails on any Kernel path outside it. Plugin-owned routes stay claimable;
 - a `configSchema` key an earlier admitted plugin declared (on or off, started or not, as config decides), or an extension tool name another plugin's extensions provide;
 - any ambiguity with a declared operation, described below.
 
