@@ -36,7 +36,7 @@ import { registerOrganigramApp, sharpRasterizer } from "./mcp-organigram-app.ts"
 import { Todos } from "../todos/todos.ts";
 import { Artifact } from "../files/docs.ts";
 import { addressMap, normalizeAddress } from "../files/address.ts";
-import { homePath, type ArtifactIndexView } from "../files/folders.ts";
+import { ancestryVisibility, type ArtifactIndexView } from "../files/folders.ts";
 import { AttachmentError, MCP_MAX_FILE, readStoredAttachmentBytes } from "../files/media.ts";
 import { resolveTitles } from "../usage/congestion.ts";
 
@@ -87,7 +87,10 @@ function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 	const addresses = addressMap(view).byId;
 	const allowed: Set<number> | null = g.threads === "*" ? null : new Set(g.threads);
 	const permits = (cid: number) => allowed === null || allowed.has(cid);
-	const addressVisible = (cid: number) => cid === root || homePath(view, cid).every(x => x.id === root || permits(x.id));
+	// Memoized over one indexed room map: every thing's full ancestry is checked once per snapshot (O(N), even on
+	// pathological deep chains), with homePath's semantics: an address shows only when every ancestor is granted.
+	const visibility = ancestryVisibility(view, cid => cid === root || permits(cid));
+	const addressVisible = (cid: number) => cid === root || visibility(cid);
 	const result = new Map<number, { id: number; title: string; kind: string; parent?: number; address?: string }>();
 	function add(item: Item, kind: string) {
 		if (!permits(item.id)) return;
